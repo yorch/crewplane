@@ -140,6 +140,12 @@ export interface SetupDeps {
   makeIO: () => WizardIO;
   /** Terminal styling for the interactive transcript (stderr); plain when absent. */
   style?: Style;
+  /**
+   * True inside the standalone compiled executable (cli.ts passes
+   * `standaloneBinary()`). `crewplane start` refuses to run from source, so the
+   * closing hint says so when this is false. Absent keeps the plain hint.
+   */
+  standalone?: boolean;
   /** Directory the configuration is installed into, named in the closing summary. */
   installDirectory?: string;
   /** Where one-line notes about side effects go; stderr by default (never stdout). */
@@ -664,7 +670,9 @@ function doneBlock(
     steps.push(
       `Commit crewplane.json and ${tasksPath}/`,
       "Run `crewplane doctor` to check the setup",
-      "Run `crewplane start` to start the supervisor",
+      deps.standalone === false
+        ? "Run `crewplane start` from the compiled executable (bun run build, then dist/crewplane start); start refuses to run from source"
+        : "Run `crewplane start` to start the supervisor",
     );
     text += `\n${style.bold("Next steps")}\n`;
     steps.forEach((step, i) => {

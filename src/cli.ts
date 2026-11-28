@@ -679,6 +679,7 @@ async function main() {
         }),
       style: setupStyle,
       installDirectory: directory,
+      standalone: standaloneBinary(),
     });
     for (const problem of report.problems)
       console.error(
