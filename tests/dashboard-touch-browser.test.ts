@@ -11,6 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { main as coordination } from "../src/engine/agents.mjs";
 import { createDashboard } from "../src/engine/dashboard.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   ALLOWED_EXEMPTIONS,
   auditPage,
@@ -45,7 +46,8 @@ let controlBase = "";
 const controlToken = "44444444-4444-4444-8444-444444444444";
 
 beforeAll(async () => {
-  fixture = await buildViewsFixture();
+  // A heartbeat that goes stale mid-test re-renders the overview under it.
+  fixture = await buildViewsFixture({ staleHeartbeat: true });
   // Messages and an assignment, so the Messages thread, an open question and a
   // task with an owner exist alongside the fixture's traces and evidence.
   const ask = async (...args: string[]) =>
@@ -145,6 +147,7 @@ async function open(
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const page = await context.newPage();
+  await trackLoads(page);
   page.setDefaultTimeout(10000);
   await page.addInitScript(trackClickListeners);
   const errors: string[] = [];
@@ -157,30 +160,7 @@ async function open(
   return { page, errors, context };
 }
 
-const KNOWN_VIEWS = [
-  "overview",
-  "tasks",
-  "agents",
-  "messages",
-  "runs",
-  "relationships",
-  "system",
-  "setup",
-  "usage",
-  "evidence",
-  "audit",
-];
-const go = async (page: Page, hash: string) => {
-  const name = /^#\/([a-z]+)/.exec(hash)?.[1] ?? "";
-  const view = KNOWN_VIEWS.includes(name) ? name : "overview";
-  await page.evaluate((value) => {
-    window.location.hash = value;
-  }, hash);
-  await page.waitForFunction(
-    (expected) => window.crewplane.route.view === expected,
-    view,
-  );
-};
+const go = gotoRoute;
 const noOverflow = (page: Page) =>
   page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -244,7 +224,7 @@ interface Scenario {
   base?: "controls";
   prepare?: (page: Page) => Promise<unknown>;
 }
-const settle = (page: Page) => page.waitForTimeout(500);
+const settle = settleView;
 /** Opens the navigation where it is behind the menu button (phones). */
 const menu = async (page: Page) => {
   const toggle = page.locator("#nav-toggle");
@@ -719,25 +699,37 @@ it("taps a task card's owner link to the agent and the rest of the card to the t
     const card = page.locator('.card[data-task-id="CP-101"]');
     await card.waitFor();
     const owner = card.locator("a.card-owner");
-    await owner.scrollIntoViewIfNeeded();
-    const box = await owner.boundingBox();
-    expect(box?.height, `owner link height (${layout})`).toBeGreaterThanOrEqual(
-      MINIMUM - 0.5,
-    );
-    expect(box?.width, `owner link width (${layout})`).toBeGreaterThanOrEqual(
-      MINIMUM - 0.5,
-    );
-    // The point at the owner link's centre reaches the owner, not the stretched task link.
+    // The board is rebuilt whenever a late read lands (config, controls,
+    // snapshot), so a handle retained across awaits can be detached under
+    // the test. Everything that needs a stable node (scroll, measure, hit
+    // test) therefore runs in ONE page task on a freshly queried element, and
+    // the tap itself is a Playwright action that re-resolves the locator.
+    const probe = await page.evaluate(() => {
+      const node = document.querySelector(
+        '.card[data-task-id="CP-101"] a.card-owner',
+      );
+      if (!node) throw new Error("owner link is not rendered");
+      node.scrollIntoView({ block: "center" });
+      const rect = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      return {
+        width: rect.width,
+        height: rect.height,
+        // The point at the owner link's centre reaches the owner, not the stretched task link.
+        reachesOwner: hit === node || node.contains(hit),
+      };
+    });
     expect(
-      await owner.evaluate((node) => {
-        const rect = node.getBoundingClientRect();
-        const hit = document.elementFromPoint(
-          rect.left + rect.width / 2,
-          rect.top + rect.height / 2,
-        );
-        return hit === node || node.contains(hit);
-      }),
-    ).toBe(true);
+      probe.height,
+      `owner link height (${layout})`,
+    ).toBeGreaterThanOrEqual(MINIMUM - 0.5);
+    expect(probe.width, `owner link width (${layout})`).toBeGreaterThanOrEqual(
+      MINIMUM - 0.5,
+    );
+    expect(probe.reachesOwner, `owner link hit (${layout})`).toBe(true);
     await owner.tap();
     await page.waitForFunction(() => window.crewplane.route.view === "agents");
     expect(
@@ -749,12 +741,16 @@ it("taps a task card's owner link to the agent and the rest of the card to the t
     // The card body (a goal paragraph with no link of its own) opens the task.
     // (a real touch at its centre: the stretched link intercepts it by design,
     // which Playwright's own actionability check would refuse).
-    const goal = await card.locator(".card-goal").boundingBox();
-    if (!goal) throw new Error("the card goal has no box");
-    await page.touchscreen.tap(
-      goal.x + goal.width / 2,
-      goal.y + goal.height / 2,
-    );
+    const goal = await page.evaluate(() => {
+      const node = document.querySelector(
+        '.card[data-task-id="CP-101"] .card-goal',
+      );
+      if (!node) throw new Error("the card goal is not rendered");
+      node.scrollIntoView({ block: "center" });
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.touchscreen.tap(goal.x, goal.y);
     await page.waitForFunction(
       () =>
         window.crewplane.route.view === "tasks" &&
@@ -827,8 +823,12 @@ it("leaves the fine-pointer geometry unchanged and the coarse rules inert", asyn
     const named: Record<string, number> = {};
     for (const hash of ["#/overview", "#/tasks?layout=list", "#/runs"]) {
       await go(page, hash);
-      if (hash.includes("runs"))
+      if (hash.includes("runs")) {
         await page.locator("#run-history .run-row").first().waitFor();
+        // The selected run's timeline is read after the list; the links in
+        // its summary change width until it has arrived.
+        await page.locator("#run-events .timeline-row").first().waitFor();
+      }
       await settle(page);
       for (const [name, selector] of Object.entries(
         FORMER_OFFENDERS[hash] ?? {},

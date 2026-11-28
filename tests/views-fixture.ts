@@ -84,6 +84,15 @@ export interface FixtureOptions {
   log?: Array<Record<string, unknown>>;
   /** Live tuning for the dashboard server. */
   liveMs?: number;
+  /**
+   * The supervisor heartbeat is only "fresh" for ~25 s after the fixture is
+   * built; the board then flips itself to "stale" (a new attention item, a
+   * different Stop control) and every connected page re-renders. A test that
+   * measures or clicks the board must not have that happen under it: "stale"
+   * starts the fixture in the state it would reach anyway, so nothing changes
+   * with elapsed time.
+   */
+  staleHeartbeat?: boolean;
 }
 
 /**
@@ -207,7 +216,9 @@ export async function buildViewsFixture(
     writeState({
       version: 2,
       running: true,
-      checkedAt: new Date(now).toISOString(),
+      checkedAt: new Date(
+        options.staleHeartbeat ? now - 60 * 60000 : now,
+      ).toISOString(),
       pid: process.pid,
       generation: "gen-views",
       draining: false,

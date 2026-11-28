@@ -644,18 +644,46 @@ if (mode === 'malformed') process.stdout.write('{"type":"broken');
           return undefined;
         }
       };
-      const until = async (check: () => Promise<boolean>) => {
-        const deadline = Date.now() + 7000;
-        while (!(await check())) {
-          if (Date.now() > deadline)
-            throw new Error("Strict fixture timed out");
-          await new Promise((r) => setTimeout(r, 25));
-        }
-      };
-      await until(async () => {
+      // state.json can publish the paused record (via any concurrent save)
+      // before trace.finish() has persisted the trace meta, so the trace is
+      // awaited on its own rather than inferred from state.json.
+      const observe = async () => {
         const record = Object.values((await load())?.records ?? {})[0];
-        return !!record?.finishedAt && record.status !== "running";
-      });
+        let trace: string | undefined;
+        if (record?.runId) {
+          try {
+            trace = JSON.parse(
+              await readFile(
+                join(
+                  root,
+                  ".crewplane-state/operational-traces",
+                  `${record.runId}.meta.json`,
+                ),
+                "utf8",
+              ),
+            ).status;
+          } catch {
+            trace = undefined;
+          }
+        }
+        return { record, trace };
+      };
+      const deadline = Date.now() + 7000;
+      for (;;) {
+        const seen = await observe();
+        if (
+          seen.record?.finishedAt &&
+          seen.record.status !== "running" &&
+          seen.trace &&
+          seen.trace !== "running"
+        )
+          break;
+        if (Date.now() > deadline)
+          throw new Error(
+            `Strict fixture timed out: record status=${seen.record?.status} finishedAt=${seen.record?.finishedAt ?? "unset"}, trace status=${seen.trace ?? "unreadable"}`,
+          );
+        await new Promise((r) => setTimeout(r, 25));
+      }
       const record = Object.values((await load())?.records ?? {})[0];
       expect(record?.status).toBe("paused");
       expect(record?.finalState).toBeUndefined();
