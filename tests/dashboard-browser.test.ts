@@ -792,7 +792,7 @@ it("does not turn the detail pane into a nested scroll box below 1100px", async 
   await page.close();
 }, 30000);
 
-it("keeps selected state visible in forced colors and meets coarse-pointer target sizes without overflow", async () => {
+it("keeps selected state visible in forced colors and fits with a coarse pointer without overflow (target sizes: dashboard-touch-browser.test.ts)", async () => {
   const { page, errors } = await open("#/tasks?task=WEB-2&layout=board");
   await page.locator("#tasks .card.is-selected").waitFor();
   await page.emulateMedia({ forcedColors: "active" });
@@ -822,19 +822,6 @@ it("keeps selected state visible in forced colors and meets coarse-pointer targe
     relationships: "Relationships",
     system: "System",
   };
-  const targets =
-    "button, select, input:not([type=checkbox]), a.shortcut, .skip-link, .primary-nav a, .close-link, .panel-link, .legend-link";
-  const smallTargets = () =>
-    touch.locator(targets).evaluateAll((nodes) =>
-      nodes
-        .map((node) => ({
-          name: node.id || node.className || node.tagName,
-          box: node.getBoundingClientRect(),
-        }))
-        .filter(({ box }) => box.width > 0 && box.height > 0)
-        .filter(({ box }) => box.height < 43.5)
-        .map(({ name }) => String(name)),
-    );
   for (const width of [320, 390, 1024, 1440]) {
     await touch.setViewportSize({ width, height: 900 });
     for (const view of views) {
@@ -845,11 +832,6 @@ it("keeps selected state visible in forced colors and meets coarse-pointer targe
         .waitFor();
       await touch.locator(`#view-${view}:not([hidden])`).waitFor();
       expect(await noOverflow(touch), `${view} at ${width}`).toBe(true);
-      if (width === 390) {
-        if (await touch.locator("#nav-toggle").isVisible())
-          await touch.locator("#nav-toggle").click();
-        expect(await smallTargets(), `small targets in ${view}`).toEqual([]);
-      }
     }
   }
   expect(touchErrors).toEqual([]);

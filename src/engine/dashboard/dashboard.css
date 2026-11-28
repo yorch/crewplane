@@ -63,15 +63,20 @@ select {
 input,
 select {
   width: 100%;
-  min-width: 0;
-  min-height: 36px;
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
-button {
+/* Zero specificity, so the coarse-pointer 44px rule below can raise them. */
+:where(input, select) {
+  min-width: 0;
   min-height: 36px;
+}
+:where(button) {
+  min-height: 36px;
+}
+button {
   padding: 6px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1468,14 +1473,39 @@ details.info p {
   }
 }
 
+/*
+ * Touch targets (docs/dashboard-design.md, "Touch targets"). One zero
+ * specificity rule gives every interactive control at least 44 x 44 CSS pixels
+ * on a coarse pointer, so a control added later is covered without a new
+ * selector, and any component rule below can still set a larger size or its
+ * own display. Fine pointers never match it, so the desktop layout is
+ * unchanged. Inline links inside a sentence opt out with
+ * data-touch-exempt="inline"; the graph canvas, whose nodes are all also real
+ * buttons in a list beside it, with data-touch-exempt="equivalent". The
+ * browser test (tests/dashboard-touch-browser.test.ts) measures every view and
+ * dialog and fails on anything smaller or on any other exemption.
+ */
 @media (pointer: coarse) {
-  button,
-  input:not([type="checkbox"]),
-  select {
+  :where(
+    a[href],
+    button,
+    summary,
+    select,
+    textarea,
+    input:not([type="checkbox"], [type="radio"], [type="hidden"]),
+    [role="button"],
+    [role="tab"],
+    [role="option"],
+    [role="menuitem"],
+    [role="link"],
+    label:has(input[type="checkbox"], input[type="radio"])
+  ):where(:not([data-touch-exempt])) {
+    min-width: 44px;
     min-height: 44px;
   }
-  button {
-    min-width: 44px;
+  :where(a[href]):where(:not([data-touch-exempt])) {
+    display: inline-flex;
+    align-items: center;
   }
   .icon-button {
     width: 44px;
