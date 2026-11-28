@@ -11,6 +11,15 @@ import {
   failOnConsoleErrors,
   withoutInjectedFailures,
 } from "./support/console-errors.ts";
+import {
+  auditPage,
+  checkTruncation,
+  formatAudit,
+  hasProblems,
+  TOUCH_MINIMUM,
+  trackClickListeners,
+  unexpectedExemptions,
+} from "./support/touch-audit.ts";
 
 const bin = resolve("dist/crewplane");
 const runId = "1794100000001-00000000-0000-4000-8000-000000000001";
@@ -838,6 +847,112 @@ it("keeps selected state visible in forced colors and fits with a coarse pointer
   await context.close();
   expect(errors).toEqual([]);
 }, 60000);
+
+it("meets the 44px touch target on every view and detail of the compiled executable at 390px with a coarse pointer", async () => {
+  // The same shared audit as tests/dashboard-touch-browser.test.ts (source
+  // execution, synthetic fixture), here against dist/crewplane and this
+  // fixture (WEB tasks, reviewers, STATUS.md), so the compiled assets are
+  // proven too.
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  await page.addInitScript(trackClickListeners);
+  const errors: string[] = [];
+  failOnConsoleErrors(page, errors);
+  const sessionToken = /#token=([A-Za-z0-9_-]+)/.exec(output)?.[1] ?? "";
+  await page.goto(`${base}#token=${sessionToken}`);
+  await page.locator("#connection").filter({ hasText: "Live" }).waitFor();
+  expect(
+    await page.evaluate(() => [
+      matchMedia("(pointer: coarse)").matches,
+      matchMedia("(hover: none)").matches,
+      window.innerWidth,
+    ]),
+  ).toEqual([true, true, 390]);
+  const visit = async (target: string) => {
+    await page.evaluate((value) => {
+      window.location.hash = value;
+    }, target);
+    const view = /^#\/([a-z]+)/.exec(target)?.[1] ?? "overview";
+    await page.waitForFunction(
+      (expected) =>
+        (
+          window as unknown as {
+            crewplane: { route: { view: string } };
+          }
+        ).crewplane.route.view === expected,
+      view,
+    );
+    await page.waitForTimeout(500);
+  };
+  const states: Array<[string, () => Promise<unknown>]> = [];
+  for (const target of [
+    "#/overview",
+    "#/tasks?layout=list",
+    "#/tasks?layout=board",
+    "#/tasks?task=WEB-2",
+    "#/agents",
+    "#/agents?agent=custom-builder",
+    "#/messages",
+    "#/runs",
+    "#/relationships",
+    "#/system",
+    "#/setup",
+    "#/usage",
+    "#/evidence",
+    "#/audit",
+  ])
+    states.push([target, () => visit(target)]);
+  states.push([
+    "message thread",
+    async () => {
+      await visit("#/messages?filter=all");
+      await page.locator("#messages .message-rows a").first().click();
+      await page.waitForFunction(() =>
+        window.location.hash.includes("thread="),
+      );
+    },
+  ]);
+  states.push([
+    "menu and command palette",
+    async () => {
+      await visit("#/overview");
+      await page.locator("#nav-toggle").click();
+      await page.locator("#palette-open").click();
+      await page.locator("#palette").waitFor();
+    },
+  ]);
+  const report: string[] = [];
+  const exempt: string[] = [];
+  for (const [name, enter] of states) {
+    await enter();
+    await page.evaluate(() => {
+      for (const node of document.querySelectorAll("details"))
+        (node as HTMLDetailsElement).open = true;
+    });
+    await page.waitForTimeout(300);
+    const result = await page.evaluate(auditPage, TOUCH_MINIMUM);
+    exempt.push(...result.exempt);
+    if (hasProblems(result)) report.push(`${name}\n${formatAudit(result)}`);
+    else expect(result.measured, name).toBeGreaterThanOrEqual(3);
+    expect(await noOverflow(page), `${name} overflows`).toBe(true);
+    await page.keyboard.press("Escape");
+  }
+  expect(report.join("\n\n")).toBe("");
+  expect(unexpectedExemptions(exempt)).toEqual([]);
+  // The truncating names in the compiled build still end in an ellipsis.
+  await visit("#/overview");
+  const truncation = await checkTruncation(page);
+  expect(truncation.problems).toEqual([]);
+  expect(
+    truncation.checked.some((name) => name.includes("agent-glance-name")),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+  await context.close();
+}, 120000);
 
 it("does not rewrite the URL back to Runs when another view was already navigated to", async () => {
   const { page, errors } = await open("#/overview");

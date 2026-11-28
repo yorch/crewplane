@@ -1474,16 +1474,20 @@ details.info p {
 }
 
 /*
- * Touch targets (docs/dashboard-design.md, "Touch targets"). One zero
- * specificity rule gives every interactive control at least 44 x 44 CSS pixels
- * on a coarse pointer, so a control added later is covered without a new
- * selector, and any component rule below can still set a larger size or its
- * own display. Fine pointers never match it, so the desktop layout is
- * unchanged. Inline links inside a sentence opt out with
- * data-touch-exempt="inline"; the graph canvas, whose nodes are all also real
- * buttons in a list beside it, with data-touch-exempt="equivalent". The
- * browser test (tests/dashboard-touch-browser.test.ts) measures every view and
- * dialog and fails on anything smaller or on any other exemption.
+ * Touch targets (docs/dashboard-design.md, "Touch targets"). Zero specificity
+ * rules give every interactive control at least 44 x 44 CSS pixels on a coarse
+ * pointer, so a control added later is covered without a new selector, and
+ * any component rule below can still set a larger size or its own display.
+ * min-width and min-height do nothing on an inline box, so the same selectors
+ * are also made flex boxes (links, a label that wraps a checkbox or radio, and
+ * a role widget that is an inline element such as a span); block-level
+ * elements keep their own display. Fine pointers never match any of this, so
+ * the desktop layout is unchanged. The one exemption is the graph canvas,
+ * whose nodes are all also real buttons in a list beside it
+ * (data-touch-exempt="equivalent"); there is no exemption for links in
+ * prose. The browser tests (tests/dashboard-touch-browser.test.ts, and the
+ * compiled executable in tests/dashboard-browser.test.ts) measure every view
+ * and dialog and fail on anything smaller or on any other exemption.
  */
 @media (pointer: coarse) {
   :where(
@@ -1498,14 +1502,59 @@ details.info p {
     [role="option"],
     [role="menuitem"],
     [role="link"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="switch"],
+    [role="slider"],
     label:has(input[type="checkbox"], input[type="radio"])
   ):where(:not([data-touch-exempt])) {
     min-width: 44px;
     min-height: 44px;
   }
-  :where(a[href]):where(:not([data-touch-exempt])) {
+  :where(
+    a[href],
+    label:has(input[type="checkbox"], input[type="radio"]),
+    :where(
+      span,
+      em,
+      strong,
+      b,
+      i,
+      small,
+      code,
+      abbr,
+      cite,
+      time,
+      mark,
+      output
+    ):where(
+      [role="button"],
+      [role="tab"],
+      [role="option"],
+      [role="menuitem"],
+      [role="link"],
+      [role="checkbox"],
+      [role="radio"],
+      [role="switch"],
+      [role="slider"]
+    )
+  ):where(:not([data-touch-exempt])) {
     display: inline-flex;
     align-items: center;
+  }
+  :where(label:has(input[type="checkbox"], input[type="radio"])) {
+    gap: 8px;
+  }
+  /*
+   * A link that truncates with an ellipsis keeps a block box (text-overflow
+   * paints nothing inside a flex container) and gets its height from the line
+   * box instead, which also centres the single line. The extra class beats
+   * the older link rules at the end of the file (a.mono and others).
+   */
+  .agent-glance a.agent-glance-name,
+  .agent-glance a.agent-glance-task {
+    display: block;
+    line-height: 44px;
   }
   .icon-button {
     width: 44px;
