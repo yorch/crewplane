@@ -56,14 +56,15 @@ export interface WizardIO {
   write(text: string): void;
   /**
    * Optional arrow-key menu: renders `question` and `options`, returns the
-   * chosen index, or null at Ctrl+C / end of input. Absent on scripted and
-   * non-raw terminals, where `choose` falls back to a typed prompt.
+   * chosen index, or null at Ctrl+C / end of input, or undefined when the menu
+   * cannot be shown now (taller than the terminal) and `choose` should use a
+   * typed prompt. Absent on scripted and non-raw terminals.
    */
   select?(
     question: string,
     options: SelectOption[],
     defaultIndex: number,
-  ): Promise<number | null>;
+  ): Promise<number | null | undefined>;
   close?(): void;
 }
 
@@ -167,9 +168,11 @@ async function choose<T extends string>(
       options.map((option) => ({ label: option, hint: hintFor(option) })),
       Math.max(0, options.indexOf(fallback)),
     );
-    const chosen = picked === null ? undefined : options[picked];
-    if (chosen === undefined) throw new SetupAborted();
-    return chosen;
+    if (picked !== undefined) {
+      const chosen = picked === null ? undefined : options[picked];
+      if (chosen === undefined) throw new SetupAborted();
+      return chosen;
+    }
   }
   io.write(`${question}\n`);
   const names = options.map(

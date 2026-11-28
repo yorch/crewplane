@@ -1,6 +1,7 @@
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
-import { terminalIO } from "./command.ts";
+import { type SignalSource, terminalIO } from "./command.ts";
 import { makeStyle } from "./style.ts";
 
 /** Injected streams stand in for a terminal; prompts and echo go to `output` only. */
@@ -180,4 +181,180 @@ it("uses a > prefix without colour and highlights with colour when styled", asyn
   expect(colored.text()).toContain("\u001b[1m\u001b[36m1) codex (default)");
   expect(colored.text()).not.toContain("> 1)");
   coloredIO.close?.();
+});
+
+const settle = (promise: Promise<unknown>) =>
+  Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve("<waiting>"), 60)),
+  ]);
+
+it("a CR answered by ask and its LF in a later read do not confirm the next menu", async () => {
+  const { input, output } = tty();
+  const io = terminalIO(input, output);
+  const first = io.ask("Q1? ");
+  input.write("x\r");
+  expect(await first).toBe("x");
+  const picked = io.select?.("Pick:", choices, 1);
+  await flush();
+  input.write("\n");
+  expect(await settle(picked as Promise<unknown>)).toBe("<waiting>");
+  input.write("\n"); // a genuine lone LF afterwards is Enter
+  expect(await picked).toBe(1);
+  io.close?.();
+});
+
+it("a CR confirming a menu and its LF in a later read do not answer the next ask", async () => {
+  const { input, output } = tty();
+  const io = terminalIO(input, output);
+  const picked = io.select?.("Pick:", choices, 1);
+  await flush();
+  input.write("\r");
+  expect(await picked).toBe(1);
+  const answer = io.ask("Q2? ");
+  input.write("\n");
+  await flush();
+  expect(await settle(answer)).toBe("<waiting>");
+  input.write("real\n");
+  expect(await answer).toBe("real");
+  io.close?.();
+});
+
+it("ask to ask still drops a separate LF and keeps a genuine one", async () => {
+  const { input, output } = tty();
+  const io = terminalIO(input, output);
+  const a = io.ask("A? ");
+  input.write("x\r");
+  await a;
+  const b = io.ask("B? ");
+  input.write("\n");
+  await flush();
+  expect(await settle(b)).toBe("<waiting>");
+  input.write("y\n");
+  expect(await b).toBe("y");
+  io.close?.();
+});
+
+const fakeProcess = () => {
+  const emitter = new EventEmitter();
+  const kills: Array<[number, string]> = [];
+  return {
+    emitter,
+    kills,
+    proc: {
+      pid: 4242,
+      on: (e: string, l: Parameters<SignalSource["on"]>[1]) => emitter.on(e, l),
+      off: (e: string, l: Parameters<SignalSource["on"]>[1]) =>
+        emitter.off(e, l),
+      kill: (pid: number, signal: string) => kills.push([pid, signal]),
+    },
+  };
+};
+
+it("SIGTERM, SIGINT and SIGHUP during a menu show the cursor, drop raw mode and re-raise", async () => {
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    const { input, output, text, raw } = tty();
+    const { emitter, kills, proc } = fakeProcess();
+    const io = terminalIO(input, output, { process: proc });
+    void io.select?.("Q:", choices, 0);
+    await flush();
+    expect(emitter.listenerCount(signal)).toBe(1);
+    emitter.emit(signal);
+    expect(text().endsWith("\u001b[?25h")).toBe(true);
+    expect(raw.at(-1)).toBe(false);
+    expect(kills).toEqual([[4242, signal]]);
+    // Handlers are gone so the re-raised signal takes its default action.
+    expect(emitter.listenerCount(signal)).toBe(0);
+    expect(emitter.listenerCount("exit")).toBe(0);
+    io.close?.();
+  }
+});
+
+it("exit during a menu shows the cursor, and finishing removes the handlers", async () => {
+  const { input, output, text } = tty();
+  const { emitter, proc } = fakeProcess();
+  const io = terminalIO(input, output, { process: proc });
+  const picked = io.select?.("Q:", choices, 0);
+  await flush();
+  expect(emitter.listenerCount("exit")).toBe(1);
+  emitter.emit("exit");
+  expect(text().endsWith("\u001b[?25h")).toBe(true);
+  input.write("\r");
+  await picked;
+  for (const name of ["exit", "SIGINT", "SIGTERM", "SIGHUP"])
+    expect(emitter.listenerCount(name)).toBe(0);
+  io.close?.();
+});
+
+it("a split escape sequence does not become a digit, and a lone ESC is dropped after a timeout", async () => {
+  const { input, output } = tty();
+  const io = terminalIO(input, output);
+  const picked = io.select?.("Q:", choices, 0);
+  await flush();
+  input.write("\u001b[");
+  await flush();
+  input.write("4~");
+  await flush();
+  input.write("\r");
+  expect(await picked).toBe(3); // End, not digit 4 then Enter on option 4 by chance
+  const second = io.select?.("Q:", choices, 0);
+  await flush();
+  input.write("\u001b");
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  input.write("2\r");
+  expect(await second).toBe(1); // the ESC did not swallow the digit
+  io.close?.();
+});
+
+it("a menu as tall as the terminal is not drawn and answers undefined", async () => {
+  const { input, output, text, raw } = tty();
+  Object.assign(output, { rows: 5, columns: 80 });
+  const io = terminalIO(input, output);
+  const before = raw.length;
+  expect(await io.select?.("Q:", choices, 0)).toBeUndefined();
+  expect(text()).toBe("");
+  expect(raw.length).toBe(before);
+  Object.assign(output, { rows: 6 });
+  const fits = io.select?.("Q:", choices, 0);
+  await flush();
+  input.write("\r");
+  expect(await fits).toBe(0);
+  io.close?.();
+});
+
+it("end of input during a menu leaves raw mode off", async () => {
+  const { input, output, raw } = tty();
+  const io = terminalIO(input, output);
+  const picked = io.select?.("Q:", choices, 0);
+  await flush();
+  input.end();
+  expect(await picked).toBeNull();
+  expect(raw.at(-1)).toBe(false);
+  expect(input.isRaw).toBe(false);
+});
+
+it("an error while drawing rejects the menu after cleanup instead of cancelling", async () => {
+  const { input, raw } = tty();
+  const written: string[] = [];
+  let failDraw = true;
+  const output = new PassThrough();
+  const realWrite = output.write.bind(output);
+  output.write = ((text: string) => {
+    written.push(String(text));
+    if (failDraw && String(text).includes("1) codex")) throw new Error("boom");
+    return realWrite(text);
+  }) as typeof output.write;
+  const io = terminalIO(input, output);
+  await expect(io.select?.("Q:", choices, 0)).rejects.toThrow("boom");
+  expect(written.at(-1)).toBe("\u001b[?25h");
+  expect(raw.at(-1)).toBe(true);
+  failDraw = false;
+  // A later redraw failure (inside onData) rejects too and cannot go uncaught.
+  const second = io.select?.("Q:", choices, 0);
+  await flush();
+  failDraw = true;
+  input.write("j");
+  await expect(second).rejects.toThrow("boom");
+  expect(written.at(-1)).toBe("\u001b[?25h");
+  io.close?.();
 });

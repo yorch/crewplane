@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  createKeyParser,
   parseKeys,
   reduceSelect,
   renderSelect,
@@ -63,8 +64,7 @@ it("parses arrows, application-mode arrows, home/end, vi keys, digits, enter and
     { kind: "up" },
     { kind: "down" },
     { kind: "digit", value: 4 },
-    { kind: "enter" },
-    { kind: "enter" },
+    { kind: "enter" }, // CRLF is one Enter
     { kind: "abort" },
     { kind: "abort" },
   ]);
@@ -102,4 +102,47 @@ it("highlights with colour instead of a prefix when colour is on", () => {
 it("counts wrapped terminal rows", () => {
   expect(rowsFor(["abc", "", "x".repeat(25)], 10)).toBe(1 + 1 + 3);
   expect(rowsFor([`\u001b[1m${"x".repeat(10)}\u001b[22m`], 10)).toBe(1);
+});
+
+it("reassembles escape sequences split across reads", () => {
+  const parser = createKeyParser();
+  expect(parser.push("\u001b[")).toEqual([]);
+  expect(parser.pending()).toBe(true);
+  expect(parser.push("4~")).toEqual([{ kind: "end" }]);
+  expect(parser.pending()).toBe(false);
+  expect(parser.push("\u001b")).toEqual([]);
+  expect(parser.push("[")).toEqual([]);
+  expect(parser.push("A")).toEqual([{ kind: "up" }]);
+  expect(parser.push("\u001bO")).toEqual([]);
+  expect(parser.push("B")).toEqual([{ kind: "down" }]);
+  expect(parser.push("\u001b[1;")).toEqual([]);
+  expect(parser.push("5A")).toEqual([]);
+});
+
+it("ignores modifier sequences and bracketed paste markers instead of reading digits", () => {
+  expect(parseKeys("\u001b[1;5A")).toEqual([]);
+  expect(parseKeys("\u001b[200~")).toEqual([]);
+  expect(parseKeys("\u001b[201~")).toEqual([]);
+  expect(parseKeys("\u001b[200~2\u001b[201~")).toEqual([
+    { kind: "digit", value: 2 },
+  ]);
+});
+
+it("a flushed lone ESC is dropped and does not corrupt the next keys", () => {
+  const parser = createKeyParser();
+  parser.push("\u001b");
+  parser.flush();
+  expect(parser.pending()).toBe(false);
+  expect(parser.push("4~")).toEqual([{ kind: "digit", value: 4 }]);
+});
+
+it("an LF right after a CR, even in another chunk, is not a second Enter", () => {
+  const parser = createKeyParser();
+  expect(parser.push("\r", 1000)).toEqual([{ kind: "enter" }]);
+  expect(parser.push("\n", 1010)).toEqual([]);
+  // A lone LF, or one long after the CR, still counts.
+  expect(parser.push("\n", 1020)).toEqual([{ kind: "enter" }]);
+  expect(parser.push("\r", 2000)).toEqual([{ kind: "enter" }]);
+  expect(parser.push("\n", 2500)).toEqual([{ kind: "enter" }]);
+  expect(parseKeys("\r\n")).toEqual([{ kind: "enter" }]);
 });

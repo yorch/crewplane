@@ -470,7 +470,7 @@ it("renders invalid answers with the error style and uses color only when asked"
   expect(plain.text.join("")).not.toContain("\u001b");
 });
 
-const selecting = (picks: Array<number | null>) => {
+const selecting = (picks: Array<number | null | undefined>) => {
   const calls: Array<{
     question: string;
     labels: string[];
@@ -493,7 +493,7 @@ const selecting = (picks: Array<number | null>) => {
         hints: options.map((o) => o.hint ?? ""),
         defaultIndex,
       });
-      return queue.length ? (queue.shift() as number | null) : null;
+      return queue.length ? queue.shift() : null;
     },
   };
   return { io, calls, asked, text };
@@ -525,4 +525,11 @@ it("a null selection is SetupAborted and asks nothing further", async () => {
   await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
   expect(calls).toHaveLength(1);
   expect(asked).toEqual([]);
+});
+
+it("an undefined selection (menu does not fit) falls back to the typed menu", async () => {
+  const { io, asked, text } = selecting([undefined]);
+  await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
+  expect(text.join("")).toContain("1) codex");
+  expect(asked[0]).toContain("Choice");
 });

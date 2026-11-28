@@ -1019,8 +1019,9 @@ describe("interactive gate", () => {
     await runSetup([], deps);
     const shown = script.stderr.join("");
     expect(shown).toContain(
-      "Run `crewplane start` from the compiled executable (bun run build, then dist/crewplane start); start refuses to run from source",
+      `Run start from the compiled executable: build it in your crewplane checkout (bun run build) and run \`<checkout>/dist/crewplane --project ${deps.root} start\`; start refuses to run from source`,
     );
+    expect(shown).not.toContain("then dist/crewplane start");
     expect(shown).not.toContain(
       "Run `crewplane start` to start the supervisor",
     );

@@ -59,10 +59,8 @@ export function reduceSelect(state: SelectState, key: SelectKey): SelectStep {
 }
 
 const ESC = String.fromCharCode(27);
-const token = new RegExp(
-  `${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|O[@-~])|[\\s\\S]`,
-  "g",
-);
+const complete = new RegExp(`^${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|O[@-~])`);
+const incomplete = new RegExp(`^${ESC}(?:\\[[0-9;?]*[ -/]*|O)?$`);
 const sequenceKeys: Record<string, SelectKey> = {
   "[A": { kind: "up" },
   OA: { kind: "up" },
@@ -78,21 +76,80 @@ const sequenceKeys: Record<string, SelectKey> = {
   "[8~": { kind: "end" },
 };
 
-/** Splits one raw input chunk into known keys; everything else is dropped. */
+/** readline's default crlfDelay: an LF this soon after a CR is its pair. */
+export const CRLF_WINDOW_MS = 100;
+
+/** Time of the last CR, shared so menus and readline asks see each other's. */
+export interface CarriageReturn {
+  at: number;
+}
+
+export interface KeyParser {
+  /** Parses a chunk; an incomplete trailing escape sequence stays buffered. */
+  push(chunk: string, now?: number): SelectKey[];
+  /** True while a partial escape sequence is buffered. */
+  pending(): boolean;
+  /** Drops a buffered partial sequence (a lone ESC that never continued). */
+  flush(): void;
+}
+
+/**
+ * Stateful key parser: escape sequences split across reads are reassembled,
+ * unknown sequences (modifiers, bracketed paste markers) are dropped, and an
+ * LF immediately following a CR (even in another chunk) is not a second Enter.
+ */
+export function createKeyParser(
+  cr: CarriageReturn = { at: Number.NEGATIVE_INFINITY },
+): KeyParser {
+  let buffer = "";
+  return {
+    pending: () => buffer !== "",
+    flush: () => {
+      buffer = "";
+    },
+    push(chunk, now = Date.now()) {
+      const keys: SelectKey[] = [];
+      let text = buffer + chunk;
+      buffer = "";
+      while (text !== "") {
+        const ch = text[0] as string;
+        if (ch === ESC) {
+          const match = complete.exec(text);
+          if (match) {
+            const key = sequenceKeys[match[0].slice(1)];
+            if (key) keys.push(key);
+            text = text.slice(match[0].length);
+          } else if (incomplete.test(text)) {
+            buffer = text;
+            break;
+          } else text = text.slice(1);
+          cr.at = Number.NEGATIVE_INFINITY;
+          continue;
+        }
+        text = text.slice(1);
+        if (ch === "\n" && now - cr.at <= CRLF_WINDOW_MS) {
+          cr.at = Number.NEGATIVE_INFINITY;
+          continue;
+        }
+        cr.at = ch === "\r" ? now : Number.NEGATIVE_INFINITY;
+        if (ch === "\r" || ch === "\n") keys.push({ kind: "enter" });
+        else if (ch === "\u0003" || ch === "\u0004")
+          keys.push({ kind: "abort" });
+        else if (ch === "k") keys.push({ kind: "up" });
+        else if (ch === "j") keys.push({ kind: "down" });
+        else if (ch >= "0" && ch <= "9")
+          keys.push({ kind: "digit", value: Number(ch) });
+      }
+      return keys;
+    },
+  };
+}
+
+/** Splits one complete raw input chunk into known keys; the rest is dropped. */
 export function parseKeys(chunk: string): SelectKey[] {
-  const keys: SelectKey[] = [];
-  for (const part of chunk.match(token) ?? []) {
-    if (part.startsWith(ESC)) {
-      const key = sequenceKeys[part.slice(1)];
-      if (key) keys.push(key);
-    } else if (part === "\r" || part === "\n") keys.push({ kind: "enter" });
-    else if (part === "\u0003" || part === "\u0004")
-      keys.push({ kind: "abort" });
-    else if (part === "k") keys.push({ kind: "up" });
-    else if (part === "j") keys.push({ kind: "down" });
-    else if (part >= "0" && part <= "9")
-      keys.push({ kind: "digit", value: Number(part) });
-  }
+  const parser = createKeyParser();
+  const keys = parser.push(chunk);
+  parser.flush();
   return keys;
 }
 
