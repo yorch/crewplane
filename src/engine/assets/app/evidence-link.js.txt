@@ -1,15 +1,16 @@
 // A compact "Evidence (N)" link for the Task pane ("Task evidence (N)" in the
-// Run pane, since it is the run's task whose evidence is listed). The count comes from
-// the gallery's own route, cached for a short time and shared by every link for
-// the same task, so opening panes does not fetch repeatedly. Before the answer
-// (or when it fails) the link just says "Evidence".
+// Run pane, since it is the run's task whose evidence is listed). N is the
+// exact artifact count from /api/evidence/count ("10,000+" only when the server
+// says it stopped counting), cached for a short time and shared by every link
+// for the same task, so opening panes does not fetch repeatedly. Before the
+// answer (or when it fails) the link just says "Evidence".
 import { link } from "./dom.js";
-import { ID_PATTERNS, listPath } from "./evidence-core.js";
+import { ID_PATTERNS } from "./evidence-core.js";
 import { readJson } from "./resource.js";
 import { hrefFor } from "./route.js";
 
 const TTL_MS = 30000; // also the cooldown after a failed read
-const counts = new Map(); // task -> { label: "(3)" | "(200+)" | null, at }
+const counts = new Map(); // task -> { count: "3" | "10,000+" | null, at }
 const inflight = new Set();
 
 const textFor = (prefix, known) =>
@@ -26,10 +27,13 @@ async function fetchCount(task) {
   if (inflight.has(task)) return;
   inflight.add(task);
   try {
-    const page = await readJson(listPath({ task, limit: 200 }));
-    const n = Array.isArray(page.artifacts) ? page.artifacts.length : 0;
+    const body = await readJson(
+      `/api/evidence/count?task=${encodeURIComponent(task)}`,
+    );
+    if (!Number.isSafeInteger(body?.count) || body.count < 0)
+      throw new Error("The count was not readable.");
     counts.set(task, {
-      count: `${n}${page.nextCursor ? "+" : ""}`,
+      count: `${body.count.toLocaleString("en-US")}${body.capped === true ? "+" : ""}`,
       at: Date.now(),
     });
     paint(task);

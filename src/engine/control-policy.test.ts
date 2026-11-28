@@ -242,3 +242,32 @@ it("rejects process identities that could address every process", () => {
   ])
     expect(validState(record(bad)), JSON.stringify(bad)).toBe(false);
 });
+
+it("bounds the fraction of a command's instant to nanoseconds but keeps loading stored state with longer ones", () => {
+  const at = (fraction: string) => `2026-01-01T00:00:00${fraction}Z`;
+  for (const ok of ["", ".1", ".123", ".123456789"])
+    expect(control({ action: "stop", at: at(ok) }).action, ok).toBe("stop");
+  for (const bad of [".", ".1234567890", `.${"1".repeat(1500)}`])
+    expect(control({ action: "stop", at: at(bad) }).action, bad).toBe(
+      "invalid",
+    );
+  // A state.json written before the bound still loads (fail-closed only for new commands).
+  const value = state();
+  value.controlSeq = 1;
+  value.controlLog = [
+    {
+      id: "00000000-0000-4000-8000-000000000001",
+      seq: 1,
+      action: "stop",
+      scope: "instance",
+      target: null,
+      outcome: "applied",
+      code: "STOPPED",
+      at: at(`.${"1".repeat(1500)}`),
+      issuer: null,
+    },
+  ];
+  expect(validState(value)).toBe(true);
+  value.controlLog[0] = { ...value.controlLog[0], at: "not a date" } as never;
+  expect(validState(value)).toBe(false);
+});

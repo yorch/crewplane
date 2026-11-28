@@ -1,5 +1,6 @@
 // Control log (#/audit): the supervisor's bounded audit trail of operator
-// commands (/api/control-log). Read-only. Refused, out-of-date and invalid
+// commands (/api/control-log): the newest window first, older pages on
+// request, up to a memory bound. Read-only. Refused, out-of-date and invalid
 // commands are highlighted with text as well as colour; reason codes are
 // explained in plain language where known and shown raw (as text) otherwise.
 
@@ -8,6 +9,8 @@ import {
   entryLinks,
   explainReason,
   filterEntries,
+  HISTORY_MIN,
+  KEEP,
   laneChoices,
   needsAttention,
   outcomeCounts,
@@ -15,8 +18,9 @@ import {
   PAGE,
   retentionNote,
   scopeLabel,
+  seqStanding,
 } from "./audit-core.js";
-import { logResource } from "./aux.js";
+import { loadOlderLog, logResource, lookedUp, lookUpCommand } from "./aux.js";
 import { badge } from "./badges.js";
 import {
   closeLink,
@@ -41,6 +45,8 @@ const view = {
   filterKey: "",
   listKey: null,
   detailKey: null,
+  olderBusy: false,
+  olderMessage: null,
 };
 // Text is written only when it changed: re-setting identical text replaces the
 // node, which a live region announces again on every poll.
@@ -133,19 +139,33 @@ function summaryLine(model) {
   return line;
 }
 
+const gone = (seq) =>
+  emptyState(
+    "This command is no longer retained.",
+    `The supervisor keeps a history of at least ${HISTORY_MIN.toLocaleString("en-US")} commands within 4 MiB on disk, so older entries are discarded. Command #${seq} is not in it.`,
+  );
+
 function detailPane(model) {
   const pane = $("audit-detail");
   const split = $("audit-split");
   const seq = store.route.params.seq;
   split.classList.toggle("has-detail", Boolean(seq));
   pane.hidden = !seq;
-  const shown = seq
-    ? model?.entries.find((candidate) => String(candidate.seq) === seq)
-    : null;
+  const number = /^\d{1,9}$/.test(seq ?? "") ? Number(seq) : null;
+  const standing = model ? seqStanding(model, number) : "unknown";
+  // A command older than the loaded list may be in the history: ask for it
+  // alone (never a hole in the list, which would make older pages skip rows).
+  if (standing === "lookup" && lookedUp().seq !== number) lookUpCommand(number);
+  const looked = standing === "lookup" ? lookedUp() : null;
+  const shown =
+    (seq && model?.entries.find((c) => String(c.seq) === seq)) ||
+    (looked?.status === "found" ? looked.entry : null);
   const key = JSON.stringify([
     seq,
     Boolean(model),
     shown ?? null,
+    standing,
+    looked ? [looked.seq, looked.status] : null,
     store.route.params,
   ]);
   if (key === view.detailKey) return;
@@ -156,21 +176,45 @@ function detailPane(model) {
   }
   const closeHref = hrefFor("audit", { ...store.route.params, seq: undefined });
   pane.setAttribute("aria-labelledby", "audit-detail-title");
-  const entry = model?.entries.find(
-    (candidate) => String(candidate.seq) === seq,
-  );
+  const entry = shown;
   if (!entry) {
+    let body;
+    if (!model)
+      body = emptyState(
+        "The control log is not loaded.",
+        "Try again in a moment.",
+      );
+    else if (number === null)
+      body = emptyState(
+        "That is not a command number.",
+        "Command numbers are whole numbers that start at 1.",
+      );
+    else if (standing === "lookup" && looked?.status !== "gone") {
+      if (looked?.status === "error") {
+        body = emptyState("The command could not be read.", looked.message);
+        const again = el("button", "Try again", "text-button");
+        again.type = "button";
+        again.addEventListener("click", () => {
+          lookUpCommand(number, true);
+          view.detailKey = null;
+          renderAudit();
+        });
+        body.append(again);
+      } else
+        body = emptyState(
+          `Looking up command #${seq}…`,
+          "It is older than the commands loaded so far.",
+        );
+    } else if (standing === "unrecorded" || standing === "unknown")
+      body = emptyState(
+        "No command has been recorded with this number.",
+        "Numbers start at 1 and rise by one for every command, so it has not been reached yet or never existed.",
+      );
+    else body = gone(seq);
     pane.replaceChildren(
       closeLink(closeHref, "Close command details"),
       detailHeading(`Command #${seq}`, "audit-detail-title"),
-      emptyState(
-        model
-          ? "This command is no longer retained."
-          : "The control log is not loaded.",
-        model
-          ? "The supervisor keeps only the latest 200 commands, so older entries disappear. It may also be a sequence number that never existed."
-          : "Try again in a moment.",
-      ),
+      body,
     );
     return;
   }
@@ -228,6 +272,61 @@ function detailPane(model) {
   pane.replaceChildren(...nodes);
 }
 
+/**
+ * What reaches further back: more of the loaded rows first, then (when the
+ * server has older ones and the memory bound allows) the next older page.
+ */
+function olderNodes(model, moreLoaded) {
+  const nodes = [];
+  if (moreLoaded > 0) {
+    const older = el(
+      "button",
+      `Show older commands (${moreLoaded} more)`,
+      "more-button",
+    );
+    older.type = "button";
+    older.dataset.focusKey = "audit-older";
+    older.addEventListener("click", () => {
+      view.shown += PAGE;
+      renderAudit();
+    });
+    nodes.push(older);
+  } else if (model.hasOlder && !model.capped) {
+    const older = el(
+      "button",
+      view.olderBusy ? "Loading older commands…" : "Show older commands",
+      "more-button",
+    );
+    older.type = "button";
+    older.disabled = view.olderBusy;
+    older.dataset.focusKey = "audit-older";
+    older.addEventListener("click", async () => {
+      view.olderBusy = true;
+      view.olderMessage = null;
+      renderAudit();
+      const result = await loadOlderLog();
+      view.olderBusy = false;
+      view.olderMessage = result.ok ? null : result.message;
+      if (result.ok) view.shown += PAGE;
+      renderAudit();
+    });
+    nodes.push(older);
+  } else if (model.hasOlder && model.capped)
+    nodes.push(
+      el(
+        "p",
+        `The newest ${KEEP.toLocaleString("en-US")} commands are loaded. Older ones are not loaded; open one by its number (#/audit?seq=N) to read it alone.`,
+        "note",
+      ),
+    );
+  if (view.olderMessage) {
+    const failed = el("p", view.olderMessage, "note");
+    failed.setAttribute("role", "alert");
+    nodes.push(failed);
+  }
+  return nodes;
+}
+
 export function renderAudit() {
   const host = $("audit-list");
   const { status, data: model, error, loadedAt } = logResource.state;
@@ -275,7 +374,7 @@ export function renderAudit() {
   const page = filtered.slice(0, view.shown);
   setText(
     $("audit-count"),
-    `${filtered.length} of ${visibleEntries.length} retained commands`,
+    `${filtered.length} of ${visibleEntries.length} ${model.hasOlder ? "loaded" : "retained"} commands`,
   );
   setText($("audit-note"), retentionNote(model) ?? "");
   // The table is rebuilt only when something it shows changed: a poll that
@@ -286,6 +385,7 @@ export function renderAudit() {
     view.shown,
     params,
     model.available,
+    [model.hasOlder, model.capped, view.olderBusy, view.olderMessage],
     status === "error" ? [error?.message, loadedAt] : null,
   ]);
   if (listKey === view.listKey && host.firstElementChild) {
@@ -333,7 +433,7 @@ export function renderAudit() {
   else if (!filtered.length) {
     const empty = emptyState("No commands match these filters.");
     empty.append(clearButton("audit"));
-    nodes.push(empty);
+    nodes.push(empty, ...olderNodes(model, 0));
   } else {
     nodes.push(summaryLine({ entries: visibleEntries }));
     nodes.push(
@@ -352,20 +452,7 @@ export function renderAudit() {
         className: "audit-table",
       }),
     );
-    if (filtered.length > page.length) {
-      const older = el(
-        "button",
-        `Show older commands (${filtered.length - page.length} more)`,
-        "more-button",
-      );
-      older.type = "button";
-      older.dataset.focusKey = "audit-older";
-      older.addEventListener("click", () => {
-        view.shown += PAGE;
-        renderAudit();
-      });
-      nodes.push(older);
-    }
+    nodes.push(...olderNodes(model, filtered.length - page.length));
   }
   host.replaceChildren(...nodes);
   detailPane(model);

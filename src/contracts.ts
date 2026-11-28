@@ -94,6 +94,14 @@ export interface State {
   laneRev?: Partial<Record<Lane, number>>;
   controlSeq?: number;
   controlLog?: ControlLogEntry[];
+  /** Control history append failures since this supervisor started; absent when none. */
+  controlHistory?: {
+    failures: number;
+    /** Entries too long for a history line, never written (absent in older states). */
+    skipped?: number;
+    lastFailureAt: string;
+    lastCode: string;
+  };
   controlOutcome?: Partial<
     Record<
       Lane,

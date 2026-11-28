@@ -146,5 +146,10 @@ export function createResource({
     clearTimer(timer);
     timer = null;
   }
-  return { state, load, schedule, onChange, cancel };
+  /** Replaces the data from outside a load (a view that extends what was read). */
+  function setData(data) {
+    state.data = data;
+    notify();
+  }
+  return { state, load, schedule, onChange, cancel, setData };
 }

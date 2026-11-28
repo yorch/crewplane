@@ -5,17 +5,23 @@ import {
   entryLinks,
   entrySummary,
   explainReason,
+  FETCH,
   filterEntries,
+  HISTORY_MIN,
   KEEP,
   laneChoices,
   logPath,
   logWasReset,
   mergeLog,
+  mergeOlder,
   needsAttention,
+  olderPath,
   outcomeCounts,
   outcomeInfo,
   retentionNote,
   scopeLabel,
+  seqPath,
+  seqStanding,
 } from "./audit-core.js";
 
 const entry = (seq: number, extra: Record<string, unknown> = {}) => ({
@@ -209,7 +215,8 @@ const held = (seqs: number[], epoch = "a") =>
   );
 
 it("keeps exactly what the supervisor still retains, so counts and details agree", () => {
-  expect(KEEP).toBe(200);
+  expect(KEEP).toBe(2000);
+  expect(FETCH).toBe(200);
   const first = held(Array.from({ length: 200 }, (_, i) => i + 1));
   expect(first.entries).toHaveLength(200);
   // Ten newer commands arrive; the supervisor now retains 11..210.
@@ -342,8 +349,280 @@ it("says plainly that the log is bounded and when it is unavailable", () => {
   expect(retentionNote({ available: true, entries: [] })).toBeNull();
   expect(
     retentionNote({ available: true, entries: [entry(5)], retainedFrom: 5 }),
-  ).toMatch(/latest 200 commands; entries before #5 are no longer retained/);
+  ).toMatch(
+    /at least 2,000 commands.*; entries before #5 are no longer retained/,
+  );
   expect(
     retentionNote({ available: true, entries: [entry(1)], retainedFrom: 1 }),
   ).toMatch(/not a complete history/);
+});
+
+const seqList = (model: { entries: Array<{ seq: number }> }) =>
+  model.entries.map((e) => e.seq);
+const run = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const answer = (from: number, to: number, extra: object = {}) => ({
+  available: true,
+  entries: run(from, to).map((n) => entry(n, { id: uid(n) })),
+  latestSeq: to,
+  retainedFrom: 1,
+  nextAfter: to,
+  ...extra,
+});
+
+it("knows when older commands exist and builds the older page path", () => {
+  const model = mergeLog(emptyLog(), answer(301, 500), { replace: true });
+  expect(model).toMatchObject({
+    hasOlder: true,
+    capped: false,
+    retainedFrom: 1,
+  });
+  expect(olderPath(model)).toBe("/api/control-log?before=301&limit=200");
+  // Everything retained is held: nothing older, no path.
+  const all = mergeLog(emptyLog(), answer(1, 5), { replace: true });
+  expect(all.hasOlder).toBe(false);
+  expect(olderPath(all)).toBeNull();
+  expect(olderPath(emptyLog())).toBeNull();
+});
+
+it("pages older commands in front, contiguously, never past the memory bound", () => {
+  let model = mergeLog(emptyLog(), answer(1801, 2000), { replace: true });
+  expect(model.hasOlder).toBe(true);
+  model = mergeOlder(model, answer(1601, 1800));
+  expect(seqList(model)).toEqual(run(1601, 2000));
+  expect(model.retainedFrom).toBe(1);
+  // Repeated and newer entries in an older answer are ignored.
+  model = mergeOlder(model, answer(1500, 1700));
+  expect(seqList(model)).toEqual(run(1500, 2000));
+  // A page that would overflow the bound takes only what fits, nearest first.
+  let big = mergeLog(emptyLog(), answer(5901, 6000), { replace: true });
+  for (let page = 0; page < 12; page++) {
+    const oldest = big.entries[0]?.seq ?? 0;
+    big = mergeOlder(big, answer(oldest - 200, oldest - 1));
+  }
+  expect(big.entries).toHaveLength(KEEP);
+  expect(seqList(big)).toEqual(run(4001, 6000));
+  expect(big.capped).toBe(true);
+  expect(olderPath(big)).toBeNull();
+  // An older answer with nothing older stops offering more, whatever the span says.
+  const exhausted = mergeOlder(model, {
+    available: true,
+    entries: [],
+    retainedFrom: 1,
+  });
+  expect(exhausted).toMatchObject({ exhausted: true, hasOlder: false });
+  expect(olderPath(exhausted)).toBeNull();
+  // Malformed entries in an older answer are dropped.
+  expect(
+    seqList(
+      mergeOlder(mergeLog(emptyLog(), answer(5, 6), { replace: true }), {
+        entries: [null, 3, { seq: "x" }, entry(4)],
+      }),
+    ),
+  ).toEqual([4, 5, 6]);
+});
+
+it("holds at most KEEP when following newer commands, and can load the dropped ones again", () => {
+  let model = mergeLog(emptyLog(), answer(1, 2000), { replace: true });
+  expect(model.capped).toBe(true);
+  model = mergeLog(model, answer(2001, 2010, { retainedFrom: 1 }), {
+    replace: false,
+  });
+  expect(model.entries).toHaveLength(KEEP);
+  expect(seqList(model)[0]).toBe(11);
+  expect(model.hasOlder).toBe(true);
+  expect(model.exhausted).toBe(false);
+});
+
+it("does not take older history for a reset, but still catches a reset or a gap", () => {
+  const model = mergeLog(emptyLog(), answer(301, 500), { replace: true });
+  // Same log: history reaches back before everything held. Expected, not a reset.
+  expect(
+    logWasReset(model, {
+      latestSeq: 501,
+      retainedFrom: 1,
+      retainedFromId: uid(1),
+      afterId: uid(500),
+    }),
+  ).toBe(false);
+  // Restarted and grown past the cursor: the cursor's id differs.
+  expect(
+    logWasReset(model, {
+      latestSeq: 600,
+      retainedFrom: 1,
+      retainedFromId: uid(1, "b"),
+      afterId: uid(500, "b"),
+    }),
+  ).toBe(true);
+  // Behind the cursor, and a gap before the oldest retained entry.
+  expect(logWasReset(model, { latestSeq: 40, retainedFrom: 1 })).toBe(true);
+  expect(logWasReset(model, { latestSeq: 900, retainedFrom: 700 })).toBe(true);
+  // Everything retained was held and now something older exists: another log.
+  const whole = mergeLog(emptyLog(), answer(10, 12, { retainedFrom: 10 }), {
+    replace: true,
+  });
+  expect(whole.hasOlder).toBe(false);
+  expect(logWasReset(whole, { latestSeq: 12, retainedFrom: 3 })).toBe(true);
+});
+
+it("places a deep-linked command: held, looked up, truly gone or not recorded", () => {
+  const model = mergeLog(emptyLog(), answer(301, 500, { retainedFrom: 100 }), {
+    replace: true,
+  });
+  expect(seqStanding(model, 400)).toBe("held");
+  // Older than what is loaded but retained: fetch it on its own.
+  expect(seqStanding(model, 150)).toBe("lookup");
+  expect(seqStanding(model, 100)).toBe("lookup");
+  // Below the oldest the server retains: truly gone.
+  expect(seqStanding(model, 99)).toBe("gone");
+  expect(seqStanding(model, 0)).toBe("gone");
+  // Past the newest: not recorded (yet).
+  expect(seqStanding(model, 501)).toBe("unrecorded");
+  // A hole inside the held run is not there either.
+  const hole = mergeLog(
+    emptyLog(),
+    {
+      available: true,
+      entries: [entry(1), entry(3)],
+      latestSeq: 3,
+      retainedFrom: 1,
+    },
+    { replace: true },
+  );
+  expect(seqStanding(hole, 2)).toBe("gone");
+  // Everything older is held: nothing to look up.
+  expect(
+    seqStanding(
+      mergeLog(emptyLog(), answer(5, 9, { retainedFrom: 5 }), {
+        replace: true,
+      }),
+      3,
+    ),
+  ).toBe("gone");
+  expect(seqStanding(null, 3)).toBe("unknown");
+  expect(seqStanding(model, Number.NaN)).toBe("unknown");
+  expect(seqStanding(emptyLog(), 3)).toBe("unknown");
+  expect(seqPath(37)).toBe("/api/control-log?before=38&limit=1");
+  expect(seqPath(-1)).toBeNull();
+  expect(seqPath(1_000_000_000)).toBeNull();
+  expect(seqPath(Number.NaN)).toBeNull();
+});
+
+it("tells the operator about history failures, an unreadable history and the memory bound", () => {
+  const base = { available: true, entries: [entry(5)], retainedFrom: 5 };
+  expect(HISTORY_MIN).toBe(2000);
+  expect(
+    retentionNote({ ...base, history: { failures: 2, readable: true } }),
+  ).toMatch(/could not be updated 2 times since the supervisor started/);
+  expect(
+    retentionNote({ ...base, history: { failures: 1, readable: true } }),
+  ).toMatch(/1 time since/);
+  expect(
+    retentionNote({ ...base, history: { failures: 0, readable: false } }),
+  ).toMatch(/could not be read safely/);
+  expect(retentionNote({ ...base, capped: true })).toMatch(
+    /Showing the newest 2,000 commands; older ones are not loaded/,
+  );
+  expect(retentionNote(base)).not.toMatch(/200 commands/);
+});
+
+const ids = (a: number, b: number) =>
+  Array.from({ length: b - a + 1 }, (_, i) =>
+    entry(a + i, { id: `id${a + i}` }),
+  );
+const transient = {
+  available: true,
+  entries: [],
+  latestSeq: 1000,
+  retainedFrom: null,
+  retainedFromId: null,
+  afterId: "id1000",
+  nextAfter: 1000,
+  hasOlder: false,
+  history: { readable: false, unknown: true, failures: null, skipped: null },
+};
+
+it("a transient history fault neither trims what is loaded nor causes a false reset, and recovery is seamless", () => {
+  let model = mergeLog(
+    emptyLog(),
+    {
+      available: true,
+      entries: ids(801, 1000),
+      latestSeq: 1000,
+      retainedFrom: 1,
+      retainedFromId: "id1",
+      nextAfter: 1000,
+    },
+    { replace: true },
+  );
+  model = mergeOlder(model, { entries: ids(601, 800), retainedFrom: 1 });
+  expect(model.entries[0]?.seq).toBe(601);
+  expect(model.hasOlder).toBe(true);
+  // The old server answer for a transient fault (window first as retainedFrom)
+  // would have meant a reset; the unknown flag, or readable:false, must not.
+  for (const body of [
+    transient,
+    {
+      ...transient,
+      retainedFrom: 801,
+      retainedFromId: "id801",
+      history: { readable: false },
+    },
+  ]) {
+    expect(logWasReset(model, body)).toBe(false);
+    const merged = mergeLog(model, body, { replace: false });
+    expect(merged.entries[0]?.seq).toBe(601);
+    expect(merged.entries.length).toBe(400);
+    expect(merged.hasOlder).toBe(true);
+    expect(merged.retainedFrom).toBe(1);
+    expect(retentionNote(merged)).toMatch(
+      body === transient
+        ? /temporarily unreadable/
+        : /could not be read safely/,
+    );
+  }
+  const during = mergeLog(model, transient, { replace: false });
+  // An empty older page while unreadable does not exhaust the history.
+  const older = mergeOlder(during, { ...transient, entries: [] });
+  expect(older.exhausted).toBe(false);
+  expect(older.hasOlder).toBe(true);
+  // Recovery: the same log again, no reset, nothing lost.
+  const ok = {
+    available: true,
+    entries: [],
+    latestSeq: 1000,
+    retainedFrom: 1,
+    retainedFromId: "id1",
+    afterId: "id1000",
+    nextAfter: 1000,
+    history: { readable: true, unknown: false, failures: null, skipped: null },
+  };
+  expect(logWasReset(during, ok)).toBe(false);
+  const recovered = mergeLog(during, ok, { replace: false });
+  expect(recovered.entries.length).toBe(400);
+  expect(recovered.hasOlder).toBe(true);
+  expect(retentionNote(recovered)).not.toMatch(/temporarily unreadable/);
+  // A real restart is still caught while the history is unreadable (latest behind the cursor).
+  expect(logWasReset(during, { ...transient, latestSeq: 3 })).toBe(true);
+});
+
+it("mentions skipped entries and an unknown-versus-unsafe history", () => {
+  const base = { available: true, entries: [entry(5)], retainedFrom: 5 };
+  expect(
+    retentionNote({
+      ...base,
+      history: { readable: true, unknown: false, failures: null, skipped: 2 },
+    }),
+  ).toMatch(/2 commands were too long to record/);
+  expect(
+    retentionNote({
+      ...base,
+      history: {
+        readable: false,
+        unknown: false,
+        failures: null,
+        skipped: null,
+      },
+    }),
+  ).toMatch(/could not be read safely/);
 });
