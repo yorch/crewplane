@@ -120,6 +120,7 @@ export function createEvidenceCounter(
         total = manifest.artifacts.length;
     } else {
       let cursor: string | undefined;
+      let more = false;
       for (let page = 0; page < countMaxPages; page++) {
         const result = await store.list({
           ...(task === undefined ? {} : { task }),
@@ -129,7 +130,10 @@ export function createEvidenceCounter(
         for (const manifest of result.runs) total += manifest.artifacts.length;
         if (total > cap || !result.nextCursor) break;
         cursor = result.nextCursor;
+        // The page limit ends the walk while runs remain: a lower bound.
+        more = page === countMaxPages - 1;
       }
+      if (more && total <= cap) return { count: total, capped: true };
     }
     return total > cap
       ? { count: cap, capped: true }

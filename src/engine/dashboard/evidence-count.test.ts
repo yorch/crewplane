@@ -138,3 +138,22 @@ it("remembers a bounded number of filters", async () => {
   await count({ task: "T0" });
   expect(calls.list).toBe(201);
 });
+
+it("reports a lower bound as capped when the page limit ends the walk with runs remaining", async () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      run("A", 1, i.toString(16).padStart(32, "0").slice(-1) + String(i)),
+    ).map((m, i) => ({ ...m, runId: `qa_${String(i).padStart(32, "0")}` }));
+  // 60 pages hold 60 runs: exact when nothing remains.
+  const exact = fakeStore(many(60), 1);
+  expect(await createEvidenceCounter(exact.store)({})).toEqual({
+    count: 60,
+    capped: false,
+  });
+  // One more run than the walk can reach: the count is only a lower bound.
+  const over = fakeStore(many(61), 1);
+  expect(await createEvidenceCounter(over.store)({})).toEqual({
+    count: 60,
+    capped: true,
+  });
+});

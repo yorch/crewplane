@@ -1918,6 +1918,9 @@ export async function serve(
         "Final state persistence failed; ownership lease retained for inspection",
       );
     await unregister();
+    // An abandoned (timed-out) history append must not outlive the lease; the
+    // wait is bounded and never blocks shutdown beyond it.
+    await history.settled();
     await release();
   }
 }

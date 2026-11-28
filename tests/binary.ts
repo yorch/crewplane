@@ -722,7 +722,9 @@ try {
       assert.equal(older.nextBefore, 96);
       assert.deepEqual(older.history, {
         readable: true,
+        unknown: false,
         failures: null,
+        skipped: null,
         retentionMin: 2000,
       });
       const newer = (await (

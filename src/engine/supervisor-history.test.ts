@@ -530,3 +530,133 @@ it("starts a new history when state.json was reset, and mends a torn last line",
     await cleanup(f);
   }
 });
+
+it("heals a failed append on a later cycle even when no new command arrives", async () => {
+  const f = await fixture();
+  try {
+    let failing = true;
+    let offset = 0;
+    const real = (await import("node:fs/promises")).open;
+    const run = await start(f, {
+      controlHistory: {
+        retryMs: 1,
+        now: () => Date.now() + offset,
+        io: {
+          open: (async (...args: Parameters<typeof real>) => {
+            if (failing)
+              throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+            return real(...args);
+          }) as typeof real,
+        },
+      },
+    });
+    const ids = await Promise.all(four(f));
+    for (const id of ids) await recorded(f, id);
+    await until(
+      async () => (await f.load())?.controlHistory?.failures !== undefined,
+    );
+    expect(f.lines()).toEqual([]);
+    // No further command is ever sent: only the cycle-start sync can heal.
+    failing = false;
+    offset += 60_000;
+    await until(() => f.lines().length === 4);
+    expect(f.lines().map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+    await run.stop();
+  } finally {
+    await cleanup(f);
+  }
+});
+
+it("a command with an oversized instant is refused, and later commands are still recorded", async () => {
+  const f = await fixture();
+  try {
+    const run = await start(f);
+    const id = crypto.randomUUID();
+    await writeFile(
+      join(f.directory, "commands", `${id}.json`),
+      JSON.stringify({
+        v: 2,
+        action: "nudge",
+        lane: "builder",
+        text: "x",
+        at: `2026-01-01T00:00:00.${"1".repeat(1500)}Z`,
+      }),
+    );
+    const outcome = await recorded(f, id);
+    expect(outcome?.outcome).not.toBe("applied");
+    expect(outcome?.at.length).toBeLessThan(40);
+    const next = await send(f, {
+      action: "nudge",
+      lane: "builder",
+      text: "y",
+      issuer: "cli",
+    });
+    await recorded(f, next);
+    await until(() => f.lines().length === 2);
+    expect(f.lines().map((e) => e.id)).toEqual([id, next]);
+    expect((await f.load())?.controlHistory).toBeUndefined();
+    await run.stop();
+  } finally {
+    await cleanup(f);
+  }
+});
+
+it("waits, bounded, for an abandoned history append before releasing the lease", async () => {
+  const f = await fixture();
+  try {
+    // A slow append that outlives its own timeout is awaited at shutdown.
+    let finished = false;
+    const real = (await import("node:fs/promises")).open;
+    const slow = await start(f, {
+      controlHistory: {
+        timeoutMs: 50,
+        io: {
+          open: (async (...args: Parameters<typeof real>) => {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            const handle = await real(...args);
+            finished = true;
+            return handle;
+          }) as typeof real,
+        },
+      },
+    });
+    const id = await send(f, {
+      action: "nudge",
+      lane: "builder",
+      text: "a",
+      issuer: "cli",
+    });
+    await recorded(f, id);
+    await slow.stop();
+    expect(finished).toBe(true);
+  } finally {
+    await cleanup(f);
+  }
+  // A hung append never blocks shutdown beyond the bound.
+  const g = await fixture();
+  try {
+    const real = (await import("node:fs/promises")).open;
+    const hung = await start(g, {
+      controlHistory: {
+        timeoutMs: 50,
+        io: {
+          open: (async () => new Promise(() => {})) as unknown as typeof real,
+        },
+      },
+    });
+    const id = await send(g, {
+      action: "nudge",
+      lane: "builder",
+      text: "a",
+      issuer: "cli",
+    });
+    await recorded(g, id);
+    const started = Date.now();
+    await hung.stop();
+    const took = Date.now() - started;
+    expect(took).toBeGreaterThanOrEqual(2500);
+    expect(took).toBeLessThan(9000);
+  } finally {
+    await cleanup(g);
+  }
+}, 30000);

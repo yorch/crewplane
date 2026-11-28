@@ -102,9 +102,20 @@ const historyOf = (body, previous) =>
         failures: Number.isSafeInteger(body.history.failures)
           ? body.history.failures
           : null,
+        skipped: Number.isSafeInteger(body.history.skipped)
+          ? body.history.skipped
+          : null,
         readable: body.history.readable !== false,
+        unknown: body.history.unknown === true,
       }
     : (previous?.history ?? null);
+/**
+ * The server could not read the history files this time (an unsafe file or a
+ * transient fault): what is older than the window is not known, so nothing
+ * loaded is trimmed and no reset is inferred from the oldest retained entry.
+ */
+const olderUnknown = (body) =>
+  body?.history?.readable === false || body?.history?.unknown === true;
 
 /**
  * Folds an answer into the model. Without a cursor the answer is the newest
@@ -121,9 +132,11 @@ export function mergeLog(previous, body, { replace }) {
   const bySeq = new Map(base.map((entry) => [entry.seq, entry]));
   for (const entry of incoming) bySeq.set(entry.seq, entry);
   // What the server no longer retains is dropped, not kept as "extra".
-  const from = Number.isSafeInteger(body?.retainedFrom)
-    ? body.retainedFrom
-    : null;
+  const unknown = olderUnknown(body);
+  const from =
+    !unknown && Number.isSafeInteger(body?.retainedFrom)
+      ? body.retainedFrom
+      : null;
   const kept = [...bySeq.values()]
     .filter((entry) => from === null || entry.seq >= from)
     .sort((a, b) => a.seq - b.seq);
@@ -133,9 +146,12 @@ export function mergeLog(previous, body, { replace }) {
   const cursor = Number.isSafeInteger(body?.nextAfter)
     ? Math.max(body.nextAfter, last ?? 0)
     : last;
-  const retainedFrom = Number.isSafeInteger(body?.retainedFrom)
-    ? body.retainedFrom
-    : (entries[0]?.seq ?? null);
+  const retainedFrom =
+    from !== null
+      ? from
+      : unknown && !replace && previous.retainedFrom !== null
+        ? previous.retainedFrom
+        : (entries[0]?.seq ?? null);
   const exhausted = !replace && previous.exhausted && !trimmed;
   return {
     available: body?.available === true,
@@ -145,7 +161,9 @@ export function mergeLog(previous, body, { replace }) {
     retained: Number.isSafeInteger(body?.retained) ? body.retained : null,
     cursor,
     exhausted,
-    hasOlder: olderExist(entries, retainedFrom, exhausted),
+    hasOlder: unknown
+      ? previous.hasOlder
+      : olderExist(entries, retainedFrom, exhausted),
     capped: entries.length >= KEEP,
     history: historyOf(body, previous),
   };
@@ -165,16 +183,21 @@ export function mergeOlder(previous, body) {
   const room = Math.max(0, KEEP - previous.entries.length);
   const taken = incoming.slice(Math.max(0, incoming.length - room));
   const entries = [...taken, ...previous.entries];
-  const from = Number.isSafeInteger(body?.retainedFrom)
-    ? body.retainedFrom
-    : previous.retainedFrom;
-  const exhausted = incoming.length === 0;
+  const unknown = olderUnknown(body);
+  const from =
+    !unknown && Number.isSafeInteger(body?.retainedFrom)
+      ? body.retainedFrom
+      : previous.retainedFrom;
+  // An empty page while the history is unreadable proves nothing is older.
+  const exhausted = unknown ? previous.exhausted : incoming.length === 0;
   return {
     ...previous,
     entries,
     retainedFrom: from,
     exhausted,
-    hasOlder: olderExist(entries, from, exhausted),
+    hasOlder: unknown
+      ? previous.hasOlder
+      : olderExist(entries, from, exhausted),
     capped: entries.length >= KEEP,
     history: historyOf(body, previous),
   };
@@ -234,7 +257,8 @@ export function logWasReset(model, body) {
   if (model.cursor === null) return false;
   if (Number.isSafeInteger(body?.latestSeq) && body.latestSeq < model.cursor)
     return true;
-  const from = body?.retainedFrom;
+  // The oldest retained entry says nothing while the history is unreadable.
+  const from = olderUnknown(body) ? null : body?.retainedFrom;
   if (Number.isSafeInteger(from)) {
     if (from > model.cursor + 1) return true;
     const oldest = model.entries[0]?.seq;
@@ -311,9 +335,15 @@ export function retentionNote(model) {
   const failures = model.history?.failures;
   if (Number.isSafeInteger(failures) && failures > 0)
     note += ` The history file could not be updated ${failures} ${failures === 1 ? "time" : "times"} since the supervisor started, so some older commands may be missing.`;
-  if (model.history?.readable === false)
+  if (model.history?.unknown === true)
+    note +=
+      " Older commands are temporarily unreadable (a file error); what is already loaded is kept and they will be shown again when it clears.";
+  else if (model.history?.readable === false)
     note +=
       " The history file could not be read safely, so only the latest commands in the supervisor state are shown.";
+  const skipped = model.history?.skipped;
+  if (Number.isSafeInteger(skipped) && skipped > 0)
+    note += ` ${skipped} ${skipped === 1 ? "command was" : "commands were"} too long to record in the history file and ${skipped === 1 ? "is" : "are"} shown only while in the supervisor state.`;
   if (model.capped)
     note += ` Showing the newest ${KEEP.toLocaleString("en-US")} commands; older ones are not loaded.`;
   return note;

@@ -525,3 +525,104 @@ it("tells the operator about history failures, an unreadable history and the mem
   );
   expect(retentionNote(base)).not.toMatch(/200 commands/);
 });
+
+const ids = (a: number, b: number) =>
+  Array.from({ length: b - a + 1 }, (_, i) =>
+    entry(a + i, { id: `id${a + i}` }),
+  );
+const transient = {
+  available: true,
+  entries: [],
+  latestSeq: 1000,
+  retainedFrom: null,
+  retainedFromId: null,
+  afterId: "id1000",
+  nextAfter: 1000,
+  hasOlder: false,
+  history: { readable: false, unknown: true, failures: null, skipped: null },
+};
+
+it("a transient history fault neither trims what is loaded nor causes a false reset, and recovery is seamless", () => {
+  let model = mergeLog(
+    emptyLog(),
+    {
+      available: true,
+      entries: ids(801, 1000),
+      latestSeq: 1000,
+      retainedFrom: 1,
+      retainedFromId: "id1",
+      nextAfter: 1000,
+    },
+    { replace: true },
+  );
+  model = mergeOlder(model, { entries: ids(601, 800), retainedFrom: 1 });
+  expect(model.entries[0]?.seq).toBe(601);
+  expect(model.hasOlder).toBe(true);
+  // The old server answer for a transient fault (window first as retainedFrom)
+  // would have meant a reset; the unknown flag, or readable:false, must not.
+  for (const body of [
+    transient,
+    {
+      ...transient,
+      retainedFrom: 801,
+      retainedFromId: "id801",
+      history: { readable: false },
+    },
+  ]) {
+    expect(logWasReset(model, body)).toBe(false);
+    const merged = mergeLog(model, body, { replace: false });
+    expect(merged.entries[0]?.seq).toBe(601);
+    expect(merged.entries.length).toBe(400);
+    expect(merged.hasOlder).toBe(true);
+    expect(merged.retainedFrom).toBe(1);
+    expect(retentionNote(merged)).toMatch(
+      body === transient
+        ? /temporarily unreadable/
+        : /could not be read safely/,
+    );
+  }
+  const during = mergeLog(model, transient, { replace: false });
+  // An empty older page while unreadable does not exhaust the history.
+  const older = mergeOlder(during, { ...transient, entries: [] });
+  expect(older.exhausted).toBe(false);
+  expect(older.hasOlder).toBe(true);
+  // Recovery: the same log again, no reset, nothing lost.
+  const ok = {
+    available: true,
+    entries: [],
+    latestSeq: 1000,
+    retainedFrom: 1,
+    retainedFromId: "id1",
+    afterId: "id1000",
+    nextAfter: 1000,
+    history: { readable: true, unknown: false, failures: null, skipped: null },
+  };
+  expect(logWasReset(during, ok)).toBe(false);
+  const recovered = mergeLog(during, ok, { replace: false });
+  expect(recovered.entries.length).toBe(400);
+  expect(recovered.hasOlder).toBe(true);
+  expect(retentionNote(recovered)).not.toMatch(/temporarily unreadable/);
+  // A real restart is still caught while the history is unreadable (latest behind the cursor).
+  expect(logWasReset(during, { ...transient, latestSeq: 3 })).toBe(true);
+});
+
+it("mentions skipped entries and an unknown-versus-unsafe history", () => {
+  const base = { available: true, entries: [entry(5)], retainedFrom: 5 };
+  expect(
+    retentionNote({
+      ...base,
+      history: { readable: true, unknown: false, failures: null, skipped: 2 },
+    }),
+  ).toMatch(/2 commands were too long to record/);
+  expect(
+    retentionNote({
+      ...base,
+      history: {
+        readable: false,
+        unknown: false,
+        failures: null,
+        skipped: null,
+      },
+    }),
+  ).toMatch(/could not be read safely/);
+});

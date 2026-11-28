@@ -40,7 +40,16 @@ const actions = [
   "resolve",
   "nudge",
 ] as const;
+/**
+ * Instants in NEW command files: at most nanosecond precision, so a command's
+ * `at` (copied into its control log entry) can never outgrow a history line.
+ */
 const iso = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(value) &&
+  Number.isFinite(Date.parse(value));
+/** Persisted state keeps loading entries written before the fraction bound. */
+const storedIso = (value: unknown): value is string =>
   typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) &&
   Number.isFinite(Date.parse(value));
@@ -222,7 +231,7 @@ export function validState(value: unknown): value is State {
               entry.outcome,
             ) ||
             typeof entry.code !== "string" ||
-            !iso(entry.at) ||
+            !storedIso(entry.at) ||
             (entry.issuer !== null && typeof entry.issuer !== "string"),
         )))
   )

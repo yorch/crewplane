@@ -78,6 +78,7 @@ const noHistory: HistoryReader = async () => ({
   entries: [],
   oldest: null,
   readable: true,
+  unknown: false,
 });
 /** Reads the history files of one control directory (read-only, bounded). */
 export const historyReaderFor =
@@ -92,8 +93,10 @@ export const historyReaderFor =
  * by `seq`. Without a cursor the newest `limit` entries are returned; with
  * `after`, the first `limit` entries newer than that sequence; with `before`,
  * the newest `limit` entries older than it. The window wins over a history
- * line with the same `seq`. The history file is only read when the window
- * cannot answer, and never more than a bounded amount of it.
+ * line with the same `seq`. While the window starts after #1, EVERY request
+ * opens up to 4 history files and probes each head (at most 4 KiB per file) to
+ * find the oldest retained entry; entries are read only when the window cannot
+ * answer, and then at most 1 MiB in total, whatever the file sizes.
  * `retainedFrom` is the oldest sequence actually available (history or window).
  */
 export async function controlLogView(
@@ -132,8 +135,9 @@ export async function controlLogView(
         entries: [],
         oldest: null,
         readable: false,
+        unknown: true,
       }))
-    : { entries: [], oldest: null, readable: true };
+    : { entries: [], oldest: null, readable: true, unknown: false };
   const bySeq = new Map<number, Entry>();
   for (const item of history.entries) {
     const entry = project(item);
@@ -146,10 +150,15 @@ export async function controlLogView(
   const entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
   const oldest = project(history.oldest);
   const fromHistory = oldest !== null && (first === null || oldest.seq < first);
-  const retainedFrom = fromHistory ? oldest.seq : first;
-  const retainedFromId = fromHistory
-    ? oldest.id
-    : (windowEntries[0]?.id ?? null);
+  // A transient read fault leaves what is older than the window unknown: say
+  // so (null), never "the window is all there is".
+  const unknown = history.unknown && canHaveHistory;
+  const retainedFrom = unknown ? null : fromHistory ? oldest.seq : first;
+  const retainedFromId = unknown
+    ? null
+    : fromHistory
+      ? oldest.id
+      : (windowEntries[0]?.id ?? null);
   const newer =
     query.after === null
       ? entries
@@ -164,7 +173,7 @@ export async function controlLogView(
   // One entry is recorded per sequence number, so the span is the count unless
   // an append failed (`history.failures`); without readable history it is the window.
   const span =
-    latest !== null && retainedFrom !== null && fromHistory
+    latest !== null && retainedFrom !== null && fromHistory && !unknown
       ? Math.max(0, latest - retainedFrom + 1)
       : 0;
   return {
@@ -190,11 +199,19 @@ export async function controlLogView(
     /** Whether entries older than this page are available. */
     hasOlder:
       page.length > 0 &&
+      !unknown &&
       retainedFrom !== null &&
       (page[0]?.seq ?? 0) > retainedFrom,
     history: {
-      /** False when a history file exists but could not be read safely. */
+      /** False when a history file exists but could not be read (unsafe, or a transient fault). */
       readable: history.readable,
+      /**
+       * True when a transient fault left older entries neither present nor gone:
+       * `retainedFrom` is then null and a client must keep what it holds.
+       */
+      unknown,
+      /** Entries too long to record in the history, never written since the supervisor started (null: none). */
+      skipped: count(state?.controlHistory?.skipped) ?? null,
       /** Append failures since the supervisor started (null: none). */
       failures: count(state?.controlHistory?.failures) ?? null,
       /** Entries the history is sized to hold at least. */

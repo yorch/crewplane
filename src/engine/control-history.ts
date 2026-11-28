@@ -32,13 +32,20 @@ export const historyFileName = "control-history.jsonl";
 export const historyFileBytes = 1024 * 1024;
 /** Rotated files kept besides the active one: the on-disk bound is 4 MiB. */
 export const historyRotated = 3;
-/** A line longer than this is never written (entry fields are bounded far below it). */
+/**
+ * A line longer than this is never written: the writer skips the entry and
+ * counts it (`skipped`), so one oversized entry cannot stall later ones. Ordinary
+ * entries are about 200 bytes and every field except `target`, `issuer`, `code`
+ * and `action` has a fixed or bounded form, so this is a safety net, not a limit
+ * normal use reaches.
+ */
 export const historyLineBytes = 1024;
 /**
  * Entries retained at least: after a rotation the files hold at least
  * `historyRotated` full files of `historyFileBytes`, and a line is at most
- * `historyLineBytes`, so 3 MiB / 1 KiB lines is above this floor. Ordinary
- * entries are about 250 bytes, so about 15,000 are normally retained.
+ * `historyLineBytes` (newline included: 1,025 bytes), so 3 MiB / 1,025 bytes is
+ * about 3,069 entries, above this floor. Ordinary entries are about 200 bytes,
+ * so about 15,000 are normally retained.
  */
 export const historyMinEntries = 2000;
 /** Most entries a client should hold (the dashboard's memory bound). */
@@ -48,6 +55,8 @@ const timeoutMs = 2000;
 const retryAfterMs = 30_000;
 const probeBytes = 4096;
 const chunkBytes = 64 * 1024;
+/** A line longer than this is dropped when reading, never truncated. */
+const lineLimit = 64 * 1024;
 /** Most bytes read from history files for one request, whatever the file sizes. */
 export const historyReadBudget = 1024 * 1024;
 
@@ -107,11 +116,19 @@ const ownedByUs = (uid: number) => {
   const current = process.getuid?.();
   return current === undefined || uid === current;
 };
+/** A regular file of ours, private, and not a hard link to some other file. */
 const privateRegular = (info: {
   isFile(): boolean;
   uid: number;
   mode: number;
-}) => info.isFile() && ownedByUs(info.uid) && (info.mode & 0o077) === 0;
+  nlink: number;
+}) =>
+  info.isFile() &&
+  info.nlink === 1 &&
+  ownedByUs(info.uid) &&
+  (info.mode & 0o077) === 0;
+/** Open errors that mean the path is not a plain file we may use (not a transient fault). */
+const unsafeCodes = new Set(["ELOOP", "ENOTDIR", "EISDIR", "ENXIO", "EMLINK"]);
 
 async function readAt(handle: Handle, position: number, length: number) {
   const buffer = Buffer.alloc(length);
@@ -123,10 +140,16 @@ async function readAt(handle: Handle, position: number, length: number) {
 async function openRead(
   directory: string,
   index: number,
-): Promise<{ handle: Handle; size: number } | "absent" | "unsafe"> {
+  opener: typeof open = open,
+): Promise<
+  | { handle: Handle; size: number }
+  | "absent"
+  | "unsafe"
+  | { failed: NodeJS.ErrnoException }
+> {
   let handle: Handle | undefined;
   try {
-    handle = await open(join(directory, name(index)), readFlags);
+    handle = await opener(join(directory, name(index)), readFlags);
     const info = await handle.stat();
     if (!privateRegular(info)) {
       await handle.close();
@@ -135,9 +158,13 @@ async function openRead(
     return { handle, size: info.size };
   } catch (error) {
     await handle?.close().catch(() => {});
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? "absent"
-      : "unsafe";
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return "absent";
+    // A failed check is unsafe; EMFILE, EIO, EACCES and the like are transient
+    // faults whose answer is unknown, never "the file is unsafe".
+    return unsafeCodes.has(code ?? "")
+      ? "unsafe"
+      : { failed: error as NodeJS.ErrnoException };
   }
 }
 
@@ -194,6 +221,9 @@ async function readBackward(
   const found: Raw[] = [];
   let position = end;
   let pending = Buffer.alloc(0);
+  // Inside a line longer than the bound whose end was already discarded: its
+  // head fragment must never be read as a line of its own.
+  let dropping = false;
   while (position > 0 && found.length < want && budget.left > 0) {
     const length = Math.min(chunkBytes, position, budget.left);
     position -= length;
@@ -206,14 +236,24 @@ async function readBackward(
     if (position > 0) {
       const newline = data.indexOf(10);
       if (newline < 0) {
-        pending = data.subarray(0, chunkBytes);
+        // An over-long line is dropped as a whole, never truncated.
+        if (dropping || data.length > lineLimit) {
+          dropping = true;
+          pending = Buffer.alloc(0);
+        } else pending = data;
         continue;
       }
       pending = data.subarray(0, newline);
       body = data.subarray(newline + 1);
     } else pending = Buffer.alloc(0);
     const lines = body.toString("utf8").split("\n");
+    if (dropping) {
+      // The last fragment is the head of the dropped line.
+      lines.pop();
+      dropping = false;
+    }
     for (let i = lines.length - 1; i >= 0 && found.length < want; i--) {
+      if (Buffer.byteLength(lines[i] as string) > lineLimit) continue;
       const entry = parseLine(lines[i] as string);
       if (entry && (sequence(entry) as number) < before) found.push(entry);
     }
@@ -233,6 +273,8 @@ async function readForward(
   const found: Raw[] = [];
   let position = from;
   let carry = Buffer.alloc(0);
+  // Inside a line longer than the bound: its remainder is skipped to the newline.
+  let dropping = false;
   while (position < size && found.length < want && budget.left > 0) {
     const length = Math.min(chunkBytes, size - position, budget.left);
     const data = Buffer.concat([carry, await readAt(handle, position, length)]);
@@ -240,11 +282,21 @@ async function readForward(
     budget.left -= length;
     const last = data.lastIndexOf(10);
     if (last < 0) {
-      carry = data.subarray(0, chunkBytes);
+      if (dropping || data.length > lineLimit) {
+        dropping = true;
+        carry = Buffer.alloc(0);
+      } else carry = data;
       continue;
     }
     carry = data.subarray(last + 1);
-    for (const text of data.toString("utf8", 0, last).split("\n")) {
+    const texts = data.toString("utf8", 0, last).split("\n");
+    if (dropping) {
+      // The first fragment is the end of the dropped line.
+      texts.shift();
+      dropping = false;
+    }
+    for (const text of texts) {
+      if (Buffer.byteLength(text) > lineLimit) continue;
       const entry = parseLine(text);
       if (entry && (sequence(entry) as number) >= atLeast) found.push(entry);
       if (found.length >= want) break;
@@ -264,8 +316,14 @@ export interface HistoryRead {
   entries: Raw[];
   /** The oldest entry the files hold (its sequence and id identify it). */
   oldest: Raw | null;
-  /** False when a history file exists but is unsafe (symlink, wrong owner or mode, not a file). */
+  /** False when a history file exists but is unsafe (symlink, wrong owner or mode, hard link, not a file) or could not be read. */
   readable: boolean;
+  /**
+   * True when a transient fault (EMFILE, EIO, EACCES...) means what the files
+   * hold is not known: older entries are neither present nor gone. Never
+   * set for a failed safety check.
+   */
+  unknown: boolean;
 }
 
 /**
@@ -281,21 +339,39 @@ export interface HistoryRead {
 export async function readControlHistory(
   directory: string,
   request: HistoryRequest | null,
+  /** The open call (tests inject transient faults here). */
+  opener: typeof open = open,
 ): Promise<HistoryRead> {
-  const result: HistoryRead = { entries: [], oldest: null, readable: true };
+  const result: HistoryRead = {
+    entries: [],
+    oldest: null,
+    readable: true,
+    unknown: false,
+  };
   try {
     if (!checkControlDirectory(directory)) return result;
-  } catch {
-    return { ...result, readable: false };
+  } catch (error) {
+    // A failed check is an Error without an errno; an lstat fault (EIO, ...) has one.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    return {
+      ...result,
+      readable: false,
+      unknown: typeof code === "string" && /^E[A-Z0-9]+$/.test(code),
+    };
   }
   const budget = { left: historyReadBudget };
   const bySeq = new Map<number, Raw>();
   let want = request?.want ?? 0;
   for (let index = 0; index <= historyRotated; index++) {
-    const file = await openRead(directory, index);
+    const file = await openRead(directory, index, opener);
     if (file === "absent") continue;
     if (file === "unsafe") {
       result.readable = false;
+      continue;
+    }
+    if ("failed" in file) {
+      result.readable = false;
+      result.unknown = true;
       continue;
     }
     const { handle, size } = file;
@@ -330,6 +406,9 @@ export async function readControlHistory(
         const held = result.oldest ? (sequence(result.oldest) as number) : null;
         if (held === null || seq < held) result.oldest = head.entry;
       }
+    } catch {
+      result.readable = false;
+      result.unknown = true;
     } finally {
       await handle.close().catch(() => {});
     }
@@ -344,6 +423,8 @@ export async function readControlHistory(
 
 export interface HistoryStats {
   failures: number;
+  /** Entries never written because their line exceeded {@link historyLineBytes}. */
+  skipped: number;
   lastFailureAt: string;
   lastCode: string;
 }
@@ -352,8 +433,13 @@ export interface HistoryWriter {
   start(window: readonly ControlLogEntry[], controlSeq: number): Promise<void>;
   /** Appends window entries newer than the history's last sequence; never throws. */
   sync(window: readonly ControlLogEntry[]): Promise<void>;
-  /** Failures since this supervisor started, or null when there were none. */
+  /** Failures and skipped entries since this supervisor started, or null when there were none. */
   stats(): HistoryStats | null;
+  /**
+   * Waits for an append still running, at most `ms` (default 3 s), so an
+   * abandoned (timed-out) append cannot outlive the ownership lease. Never throws.
+   */
+  settled(ms?: number): Promise<void>;
 }
 
 /**
@@ -398,6 +484,7 @@ export function createHistoryWriter(
     const first = stats === null;
     stats = {
       failures: (stats?.failures ?? 0) + 1,
+      skipped: stats?.skipped ?? 0,
       lastFailureAt: new Date(now()).toISOString(),
       lastCode: code || "ERROR",
     };
@@ -405,6 +492,21 @@ export function createHistoryWriter(
     if (first || stats.failures % 100 === 0)
       warn(
         `Control history append failed (${stats.lastCode}); ${stats.failures} failure${stats.failures === 1 ? "" : "s"} since start. The in-state control log is unaffected.`,
+      );
+  };
+
+  /** An entry that can never fit a line: counted, never retried, never blocking later ones. */
+  const skip = () => {
+    const first = stats === null;
+    stats = {
+      failures: stats?.failures ?? 0,
+      skipped: (stats?.skipped ?? 0) + 1,
+      lastFailureAt: new Date(now()).toISOString(),
+      lastCode: "LONG",
+    };
+    if (first)
+      warn(
+        "Control history skipped an entry too long to record; later entries are unaffected. The in-state control log is unaffected.",
       );
   };
 
@@ -427,11 +529,18 @@ export function createHistoryWriter(
     const ids = new Map<number, string>();
     let last: number | null = null;
     let torn = false;
-    for (let index = 0; index <= rotated && last === null; index++) {
+    // Newest file first; older files only add ids (lineage evidence) until a
+    // full sample is held.
+    for (
+      let index = 0;
+      index <= rotated && ids.size < historyLineBytes;
+      index++
+    ) {
       const file = await openRead(directory, index);
       if (file === "absent") continue;
       if (file === "unsafe")
         throw Object.assign(new Error("unsafe"), { code: "UNSAFE" });
+      if ("failed" in file) throw file.failed;
       try {
         if (file.size === 0) continue;
         if (index === 0)
@@ -464,6 +573,77 @@ export function createHistoryWriter(
         });
   };
 
+  const tempName = `${historyFileName}.tmp`;
+  /** Atomically replaces `target` with `content` (temp file in the same directory, then rename). */
+  const replaceFile = async (target: string, content: string) => {
+    const temp = join(directory, tempName);
+    // A planted temp name (even a symlink) is unlinked, never followed.
+    await io.unlink(temp).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const handle = await io.open(
+      temp,
+      constants.O_WRONLY |
+        constants.O_CREAT |
+        constants.O_EXCL |
+        constants.O_NOFOLLOW,
+      0o600,
+    );
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close().catch(() => {});
+    }
+    await io.rename(temp, target);
+  };
+
+  /**
+   * A restored older state.json whose lines are all still in the history:
+   * drops only the lines beyond `limit`, oldest file first, each file replaced
+   * atomically (or unlinked when nothing of it remains). A crash between steps
+   * leaves a prefix-consistent set that the next start finishes. Returns false
+   * when a file is implausibly large (the caller then clears).
+   */
+  const dropAfter = async (limit: number) => {
+    for (let index = rotated; index >= 0; index--) {
+      const file = await openRead(directory, index);
+      if (file === "absent") continue;
+      if (file === "unsafe")
+        throw Object.assign(new Error("unsafe"), { code: "UNSAFE" });
+      if ("failed" in file) throw file.failed;
+      let text: string;
+      try {
+        if (file.size > fileBytes * 2) return false;
+        const data = await readAt(file.handle, 0, file.size);
+        if (data.length !== file.size)
+          throw Object.assign(new Error("short"), { code: "SHORT" });
+        text = data.toString("utf8");
+      } finally {
+        await file.handle.close().catch(() => {});
+      }
+      const lines = text
+        .split("\n")
+        .filter((line) => Buffer.byteLength(line) <= lineLimit);
+      const parsed = lines.map(parseLine);
+      const beyond = (entry: Raw | null) =>
+        entry !== null && (sequence(entry) as number) > limit;
+      if (!parsed.some(beyond)) continue;
+      const kept = lines.filter((_, i) => {
+        const entry = parsed[i] as Raw | null;
+        return entry !== null && !beyond(entry);
+      });
+      const target = join(directory, name(index));
+      if (kept.length === 0)
+        await io.unlink(target).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+      else await replaceFile(target, kept.map((line) => `${line}\n`).join(""));
+    }
+    await syncDirectory(directory).catch(() => {});
+    return true;
+  };
+
   const append = async (entries: ControlLogEntry[]) => {
     let handle: Handle | undefined;
     let size = 0;
@@ -477,12 +657,14 @@ export function createHistoryWriter(
     try {
       await openActive();
       for (const entry of entries) {
-        const line = Buffer.from(
-          `${needsNewline ? "\n" : ""}${lineOf(entry)}`,
-          "utf8",
-        );
-        if (line.length > historyLineBytes + 1)
-          throw Object.assign(new Error("long"), { code: "LONG" });
+        const body = lineOf(entry);
+        if (Buffer.byteLength(body) > historyLineBytes + 1) {
+          // Never retried and never blocking: later entries still append.
+          skip();
+          lastSeq = entry.seq;
+          continue;
+        }
+        const line = Buffer.from(`${needsNewline ? "\n" : ""}${body}`, "utf8");
         if (size > 0 && size + line.length > fileBytes) {
           await handle?.close();
           handle = undefined;
@@ -505,25 +687,31 @@ export function createHistoryWriter(
   const run = async (window: readonly ControlLogEntry[]) => {
     try {
       if (!ready) {
-        const found = await tail();
+        // A temp file left by a crash during a rewrite (unlinks the name only).
+        await io.unlink(join(directory, tempName)).catch(() => {});
+        let found = await tail();
+        const limit = Math.max(knownSeq, ...window.map((e) => e.seq));
         const conflict = window.some((entry) => {
           const id = found.ids.get(entry.seq);
           return id !== undefined && id !== entry.id;
         });
-        if (
-          found.last !== null &&
-          (found.last > Math.max(knownSeq, ...window.map((e) => e.seq)) ||
-            conflict)
-        ) {
-          // A reset state.json starts a new sequence: the old lines would
-          // collide with it, so they go (never the in-state log).
-          await clear();
-          lastSeq = 0;
-          needsNewline = false;
-        } else {
-          lastSeq = found.last ?? 0;
-          needsNewline = found.torn;
+        if (found.last !== null && (found.last > limit || conflict)) {
+          // Lines beyond the state with ids that match the in-state window are
+          // the same history seen from an older backup: only the lines beyond
+          // it go. Anything else (an id conflict, a fresh state, no overlap
+          // to verify) is a reset state.json starting a new sequence: the old
+          // lines would collide with it, so they all go (never the in-state log).
+          const sameLineage =
+            !conflict &&
+            window.some((entry) => found.ids.get(entry.seq) === entry.id);
+          if (sameLineage && (await dropAfter(limit))) found = await tail();
+          else {
+            await clear();
+            found = { last: null, ids: new Map(), torn: false };
+          }
         }
+        lastSeq = found.last ?? 0;
+        needsNewline = found.torn;
         ready = true;
       }
       const fresh = window
@@ -561,5 +749,18 @@ export function createHistoryWriter(
     },
     sync: (window) => guarded(window),
     stats: () => stats,
+    settled: async (ms = 3000) => {
+      const pending = busy;
+      if (!pending) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        pending.catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+    },
   };
 }
