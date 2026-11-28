@@ -1,6 +1,7 @@
 import type {
   EvidenceArtifact,
   EvidenceManifest,
+  EvidenceStore,
 } from "../evidence/contract.ts";
 
 const kinds: Record<string, { kind: "image" | "video"; extension: string }> = {
@@ -79,5 +80,77 @@ export function evidenceArtifactList(
     nextCursor:
       start + options.limit < all.length ? (page.at(-1)?.id ?? null) : null,
     retentionLimited: runs.some((m) => m.truncated),
+  };
+}
+
+/** The count route reports at most this many artifacts; more is `capped`. */
+export const evidenceCountCap = 10_000;
+const countPageLimit = 20;
+const countMaxPages = 60;
+const countTtlMs = 2000;
+const countMaxKeys = 64;
+
+export interface EvidenceCount {
+  count: number;
+  capped: boolean;
+}
+type CountStore = Pick<EvidenceStore, "list" | "manifest">;
+
+/**
+ * Exact artifact counts from manifests alone (no artifact bytes are read),
+ * computed with the store's own listing and so always agreeing with what the
+ * gallery lists. The store keeps no change signal, so a count is reused for a
+ * short TTL (2s) and concurrent requests for one filter share one computation;
+ * a failure is never cached. At most 64 filters are remembered.
+ */
+export function createEvidenceCounter(
+  store: CountStore,
+  options: { now?: () => number; ttlMs?: number; cap?: number } = {},
+) {
+  const now = options.now ?? Date.now;
+  const ttl = options.ttlMs ?? countTtlMs;
+  const cap = options.cap ?? evidenceCountCap;
+  const cache = new Map<string, { value: EvidenceCount; at: number }>();
+  const inflight = new Map<string, Promise<EvidenceCount>>();
+  async function compute(task?: string, run?: string): Promise<EvidenceCount> {
+    let total = 0;
+    if (run !== undefined) {
+      const manifest = await store.manifest(run);
+      if (manifest && (task === undefined || manifest.task === task))
+        total = manifest.artifacts.length;
+    } else {
+      let cursor: string | undefined;
+      for (let page = 0; page < countMaxPages; page++) {
+        const result = await store.list({
+          ...(task === undefined ? {} : { task }),
+          ...(cursor === undefined ? {} : { cursor }),
+          limit: countPageLimit,
+        });
+        for (const manifest of result.runs) total += manifest.artifacts.length;
+        if (total > cap || !result.nextCursor) break;
+        cursor = result.nextCursor;
+      }
+    }
+    return total > cap
+      ? { count: cap, capped: true }
+      : { count: total, capped: false };
+  }
+  return async (filter: { task?: string; run?: string }) => {
+    const key = `${filter.task ?? ""}|${filter.run ?? ""}`;
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttl) return { ...hit.value };
+    let pending = inflight.get(key);
+    if (!pending) {
+      pending = compute(filter.task, filter.run)
+        .then((value) => {
+          if (cache.size >= countMaxKeys && !cache.has(key))
+            cache.delete(cache.keys().next().value as string);
+          cache.set(key, { value, at: now() });
+          return value;
+        })
+        .finally(() => inflight.delete(key));
+      inflight.set(key, pending);
+    }
+    return { ...(await pending) };
   };
 }

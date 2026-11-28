@@ -30,6 +30,7 @@ import { queueControl } from "./control-queue.ts";
 import { configView } from "./dashboard/config-view.ts";
 import {
   controlLogView,
+  historyReaderFor,
   parseControlLogQuery,
 } from "./dashboard/control-log.ts";
 import {
@@ -45,6 +46,7 @@ import {
   wideningVerbs,
 } from "./dashboard/controls.ts";
 import {
+  createEvidenceCounter,
   evidenceArtifactHeaders,
   evidenceArtifactList,
   evidenceListDefaultLimit,
@@ -117,6 +119,9 @@ export function createDashboard(
   );
   const getEvidence = lazyStore(async () =>
     createEvidenceStore(join(await storeOf(root), "evidence")),
+  );
+  const getEvidenceCounter = lazyStore(async () =>
+    createEvidenceCounter(await getEvidence()),
   );
   const routes = assetRoutes();
   const guard = createControlGuard(options.controlGuard);
@@ -502,7 +507,13 @@ export function createDashboard(
           const query = parseControlLogQuery(url.searchParams);
           if (!query)
             return json({ error: "Invalid control-log request" }, 400);
-          return json(controlLogView((await readRuntime(root)).state, query));
+          return json(
+            await controlLogView(
+              (await readRuntime(root)).state,
+              query,
+              historyReaderFor(controlDirectory(root)),
+            ),
+          );
         }
         if (url.pathname === "/api/usage") {
           if (url.search) return json({ error: "Invalid usage request" }, 400);
@@ -607,6 +618,18 @@ export function createDashboard(
                 ...(f.cursor ? { cursor: f.cursor } : {}),
                 ...(f.limit ? { limit: f.limit } : {}),
               });
+          } else if (url.pathname === "/api/evidence/count") {
+            // Exact artifact count for the same filters as the gallery; only
+            // task and run (anything else, including paging, is refused).
+            const f = listParams(["task", "run"]) ? filters() : null;
+            if (!f) {
+              response.writeHead(400).end("Invalid request");
+              return;
+            }
+            result = await (await getEvidenceCounter())({
+              ...(f.task ? { task: f.task } : {}),
+              ...(f.run ? { run: f.run } : {}),
+            });
           } else if (url.pathname === "/api/evidence/artifacts") {
             const f = listParams(["task", "run", "limit", "cursor"])
               ? filters()

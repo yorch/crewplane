@@ -99,6 +99,8 @@ const routes = [
   "/api/control-log",
   "/api/usage",
   "/api/evidence/artifacts",
+  "/api/evidence/count",
+  "/api/control-log?before=5",
 ];
 
 describe("access control on every new route", () => {
@@ -510,6 +512,15 @@ describe("GET /api/control-log", () => {
       "?after=%3Cscript%3E",
       "?cursor=1",
       "?limit=",
+      "?before=-1",
+      "?before=1.5",
+      "?before=1234567890",
+      "?before=%3Cscript%3E",
+      "?before=",
+      "?before=1&before=2",
+      "?after=1&before=2",
+      "?before=0x10",
+      "?before=%00",
     ]) {
       const response = await get(`/api/control-log${query}`);
       expect(response.status, query).toBe(400);
@@ -546,6 +557,249 @@ describe("GET /api/control-log", () => {
     // eslint-disable-next-line no-control-regex
     expect(text).not.toMatch(/\\u0000|\\u001b|\\n/);
     expect(body.entries[1]).toMatchObject({ at: null, action: null });
+  });
+});
+
+describe("GET /api/control-log history paging", () => {
+  const entry = (seq: number, extra: Record<string, unknown> = {}) => ({
+    id: `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`,
+    seq,
+    action: "pause",
+    scope: "lane",
+    target: "builder",
+    outcome: "applied",
+    code: "HELD",
+    at: "2026-11-08T12:00:00.000Z",
+    issuer: "dashboard",
+    ...extra,
+  });
+  const historyFile = () => join(controlDir, "control-history.jsonl");
+  const writeHistory = (entries: unknown[], suffix = "") =>
+    writeFileSync(
+      historyFile(),
+      `${entries.map((e) => JSON.stringify(e)).join("\n")}\n${suffix}`,
+      { mode: 0o600 },
+    );
+  const state = (from: number, to: number, extra: object = {}) =>
+    writeControl("state.json", {
+      version: 2,
+      running: true,
+      controlSeq: to,
+      controlLog: Array.from({ length: to - from + 1 }, (_, i) =>
+        entry(from + i),
+      ),
+      ...extra,
+    });
+  const seqsOf = (body: Body) =>
+    body.entries.map((e: { seq: number }) => e.seq);
+  const range = (a: number, b: number) =>
+    Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  afterAll(() => rmSync(historyFile(), { force: true }));
+
+  it("merges history and the in-state window by sequence, without duplicates", async () => {
+    writeHistory(range(1, 10).map((n) => entry(n)));
+    state(6, 10);
+    const latest = (await json("/api/control-log?limit=8")).body;
+    expect(seqsOf(latest)).toEqual(range(3, 10));
+    expect(new Set(seqsOf(latest)).size).toBe(8);
+    expect(latest).toMatchObject({
+      available: true,
+      latestSeq: 10,
+      retainedFrom: 1,
+      retainedFromId: "00000000-0000-4000-8000-000000000001",
+      retained: 10,
+      hasOlder: true,
+      nextBefore: 3,
+      nextAfter: 10,
+      hasMore: false,
+      history: { readable: true, failures: null, retentionMin: 2000 },
+    });
+    // The whole log in one page crosses the window boundary exactly once.
+    expect(seqsOf((await json("/api/control-log?limit=50")).body)).toEqual(
+      range(1, 10),
+    );
+  });
+  it("pages older with before, newer with after, across the boundary", async () => {
+    writeHistory(range(1, 10).map((n) => entry(n)));
+    state(6, 10);
+    const older = (await json("/api/control-log?before=6&limit=3")).body;
+    expect(seqsOf(older)).toEqual([3, 4, 5]);
+    expect(older).toMatchObject({
+      nextBefore: 3,
+      hasOlder: true,
+      hasMore: false,
+    });
+    const oldest = (await json("/api/control-log?before=3&limit=5")).body;
+    expect(seqsOf(oldest)).toEqual([1, 2]);
+    expect(oldest).toMatchObject({ nextBefore: 1, hasOlder: false });
+    expect((await json("/api/control-log?before=1")).body).toMatchObject({
+      entries: [],
+      nextBefore: null,
+      hasOlder: false,
+      retainedFrom: 1,
+    });
+    // A page that straddles the boundary has no duplicates and no gap.
+    expect(
+      seqsOf((await json("/api/control-log?before=9&limit=7")).body),
+    ).toEqual(range(2, 8));
+    const newer = (await json("/api/control-log?after=2&limit=5")).body;
+    expect(seqsOf(newer)).toEqual(range(3, 7));
+    expect(newer).toMatchObject({
+      hasMore: true,
+      nextAfter: 7,
+      // The id of the entry at the cursor comes from history when it is older than the window.
+      afterId: "00000000-0000-4000-8000-000000000002",
+    });
+    expect(
+      seqsOf((await json("/api/control-log?after=2&limit=200")).body),
+    ).toEqual(range(3, 10));
+    expect(
+      seqsOf((await json("/api/control-log?after=0&limit=2")).body),
+    ).toEqual([1, 2]);
+    // Within the window the history is not needed and a reset is still detectable.
+    expect((await json("/api/control-log?after=9")).body).toMatchObject({
+      entries: [expect.objectContaining({ seq: 10 })],
+      afterId: "00000000-0000-4000-8000-000000000009",
+    });
+  });
+  it("lets the in-state window win over a history line with the same sequence", async () => {
+    writeHistory(range(1, 10).map((n) => entry(n)));
+    writeControl("state.json", {
+      version: 2,
+      controlSeq: 10,
+      controlLog: range(6, 10).map((n) =>
+        entry(n, n === 8 ? { outcome: "refused", code: "HELD_REFUSED" } : {}),
+      ),
+    });
+    const body = (await json("/api/control-log?limit=200")).body;
+    expect(
+      body.entries.find((e: { seq: number }) => e.seq === 8),
+    ).toMatchObject({
+      outcome: "refused",
+      reason: "HELD_REFUSED",
+    });
+    expect(seqsOf(body)).toEqual(range(1, 10));
+  });
+  it("ignores history lines newer than the state (the state is authoritative) and reads repeated lines once", async () => {
+    writeHistory([1, 2, 2, 3, 3, 4, 5, 6, 7, 8, 9].map((n) => entry(n)));
+    state(4, 6);
+    const body = (await json("/api/control-log?limit=50")).body;
+    expect(seqsOf(body)).toEqual(range(1, 6));
+    expect(body).toMatchObject({ retainedFrom: 1, latestSeq: 6 });
+  });
+  it("behaves as before without a history file", async () => {
+    rmSync(historyFile(), { force: true });
+    state(6, 10);
+    const body = (await json("/api/control-log?limit=50")).body;
+    expect(seqsOf(body)).toEqual(range(6, 10));
+    expect(body).toMatchObject({
+      retainedFrom: 6,
+      retained: 5,
+      hasOlder: false,
+      history: { readable: true },
+    });
+    expect((await json("/api/control-log?before=6")).body.entries).toEqual([]);
+  });
+  it("serves the window only, and says so, when the history file is a symlink or readable by others", async () => {
+    const victim = join(root, "victim-history.jsonl");
+    writeFileSync(
+      victim,
+      range(1, 5)
+        .map((n) => `${JSON.stringify(entry(n))}\n`)
+        .join(""),
+      {
+        mode: 0o600,
+      },
+    );
+    rmSync(historyFile(), { force: true });
+    symlinkSync(victim, historyFile());
+    state(6, 10);
+    const linked = (await json("/api/control-log?limit=50")).body;
+    expect(seqsOf(linked)).toEqual(range(6, 10));
+    expect(linked.history.readable).toBe(false);
+    expect(linked.retainedFrom).toBe(6);
+    rmSync(historyFile(), { force: true });
+    writeFileSync(historyFile(), `${JSON.stringify(entry(3))}\n`, {
+      mode: 0o644,
+    });
+    chmodSync(historyFile(), 0o644);
+    const lax = (await json("/api/control-log?limit=50")).body;
+    expect(seqsOf(lax)).toEqual(range(6, 10));
+    expect(lax.history.readable).toBe(false);
+    rmSync(historyFile(), { force: true });
+  });
+  it("sanitizes hostile history lines and never echoes them raw", async () => {
+    const hostile =
+      '<img src=x onerror="alert(1)">\u0000\u001b[31m' + "y".repeat(400);
+    writeHistory(
+      [
+        entry(1, {
+          code: hostile,
+          issuer: hostile,
+          target: hostile,
+          outcome: "boom",
+          scope: "galaxy",
+        }),
+        entry(2, { at: "not a date", action: 42 }),
+        { seq: 3, id: "not-an-id", extra: "<script>", secret: "TOP-SECRET" },
+      ],
+      'garbage\n{"seq":-1}\n{"seq":1.5}\n[1,2]\n',
+    );
+    state(6, 8);
+    const text = await (await get("/api/control-log?limit=50")).text();
+    const body = JSON.parse(text);
+    expect(seqsOf(body)).toEqual([1, 2, 3, 6, 7, 8]);
+    expect(body.entries[0]).toMatchObject({ outcome: "invalid", scope: null });
+    for (const field of ["reason", "issuer", "target"])
+      expect(body.entries[0][field].length).toBeLessThanOrEqual(128);
+    expect(body.entries[1]).toMatchObject({ at: null, action: null });
+    expect(body.entries[2].id).toBeNull();
+    expect(text).not.toContain("TOP-SECRET");
+    expect(text).not.toContain("<script>");
+    expect(text).not.toMatch(/\\u0000|\\u001b/);
+    expect(Object.keys(body.entries[2]).sort()).toEqual(
+      Object.keys(body.entries[1]).sort(),
+    );
+  });
+  it("surfaces the supervisor's append failure counter", async () => {
+    writeHistory(range(1, 10).map((n) => entry(n)));
+    state(6, 10, {
+      controlHistory: {
+        failures: 3,
+        lastFailureAt: "2026-11-08T12:00:00.000Z",
+        lastCode: "ENOSPC",
+      },
+    });
+    const body = (await json("/api/control-log")).body;
+    expect(body.history).toMatchObject({ failures: 3, readable: true });
+    expect(JSON.stringify(body)).not.toContain("ENOSPC");
+  });
+  it("answers from a 50,000 line history file within a time budget, whatever its size", async () => {
+    writeHistory(range(1, 50_000).map((n) => entry(n)));
+    state(49_801, 50_000);
+    const timed = async (query: string) => {
+      const started = performance.now();
+      const result = await json(`/api/control-log${query}`);
+      return { ...result, ms: performance.now() - started };
+    };
+    const latest = await timed("?limit=200");
+    const tail = await timed("?before=49801&limit=200");
+    const middle = await timed("?before=25001&limit=200");
+    const head = await timed("?after=0&limit=200");
+    const deep = await timed("?after=42000&limit=100");
+    expect(seqsOf(latest.body)).toEqual(range(49_801, 50_000));
+    expect(seqsOf(tail.body)).toEqual(range(49_601, 49_800));
+    expect(seqsOf(middle.body)).toEqual(range(24_801, 25_000));
+    expect(seqsOf(head.body)).toEqual(range(1, 200));
+    expect(head.body).toMatchObject({
+      hasMore: true,
+      retainedFrom: 1,
+      retained: 50_000,
+    });
+    expect(seqsOf(deep.body)).toEqual(range(42_001, 42_100));
+    for (const result of [latest, tail, middle, head, deep])
+      expect(result.ms).toBeLessThan(1000);
+    rmSync(historyFile(), { force: true });
   });
 });
 
@@ -797,6 +1051,55 @@ describe("evidence additions", () => {
       expect((await get(`/api/evidence/artifacts${query}`)).status, query).toBe(
         400,
       );
+  });
+  it("counts artifacts exactly for the same filters as the gallery", async () => {
+    expect((await json("/api/evidence/count")).body).toEqual({
+      count: 3,
+      capped: false,
+    });
+    expect((await json("/api/evidence/count?task=CP-2")).body).toEqual({
+      count: 2,
+      capped: false,
+    });
+    expect((await json("/api/evidence/count?task=CP-1")).body.count).toBe(1);
+    expect((await json("/api/evidence/count?task=CP-9")).body.count).toBe(0);
+    expect((await json(`/api/evidence/count?run=${runA}`)).body.count).toBe(1);
+    expect(
+      (await json(`/api/evidence/count?run=${runA}&task=CP-1`)).body.count,
+    ).toBe(1);
+    // A run that belongs to another task, and an unknown run, count nothing.
+    expect(
+      (await json(`/api/evidence/count?run=${runA}&task=CP-2`)).body.count,
+    ).toBe(0);
+    expect(
+      (await json(`/api/evidence/count?run=qa_${"0".repeat(32)}`)).body.count,
+    ).toBe(0);
+    // It agrees with the list it summarises.
+    const listed = (await json("/api/evidence/artifacts?task=CP-2")).body;
+    expect((await json("/api/evidence/count?task=CP-2")).body.count).toBe(
+      listed.artifacts.length,
+    );
+  });
+  it("refuses malformed or extra count parameters without echoing them", async () => {
+    for (const query of [
+      "?run=nope",
+      "?run=",
+      `?run=ev_${"0".repeat(32)}`,
+      "?task=../x",
+      "?task=a%20b",
+      "?limit=1",
+      "?cursor=qa_" + "0".repeat(32),
+      "?bogus=1",
+      "?task=CP-1&task=CP-2",
+      "?run=" + "qa_".repeat(40),
+    ]) {
+      const response = await get(`/api/evidence/count${query}`);
+      expect(response.status, query).toBe(400);
+      const text = await response.text();
+      expect(text).not.toContain("nope");
+      expect(text).not.toContain("bogus");
+    }
+    expect((await get("/api/evidence/count/extra")).status).toBe(404);
   });
   it("serves artifacts with sandboxing headers and exact bytes", async () => {
     const response = await get(`/api/evidence/artifacts/${artifactA}`);

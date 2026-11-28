@@ -30,6 +30,7 @@ import {
 } from "../project.ts";
 import { registerSupervisor } from "../update.ts";
 import { evaluateSchedulingReload } from "./config-reload.ts";
+import { createHistoryWriter } from "./control-history.ts";
 import { control, controlSubject, validState } from "./control-policy.ts";
 import {
   assertSwitch,
@@ -478,6 +479,8 @@ export async function serve(
     stdioGraceMs?: number;
     /** Liveness probe for retained child pids and (negative) process groups. */
     probe?: typeof probeProcess;
+    /** Control history file limits and filesystem seam (tests inject failures and small bounds). */
+    controlHistory?: Parameters<typeof createHistoryWriter>[1];
   } = {},
 ) {
   const probe = options.probe ?? probeProcess;
@@ -525,6 +528,10 @@ export async function serve(
     await release();
     throw error;
   }
+  // Best-effort, derived copy of the control log for paging back (see
+  // control-history.ts). Never throws; a failure is counted into the state.
+  const history = createHistoryWriter(directory, options.controlHistory);
+  await history.start(state.controlLog ?? [], state.controlSeq ?? 0);
   const children = new Map<string, ChildProcess>();
   const cancelTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const clearCancelTimer = (key: string) => {
@@ -591,6 +598,9 @@ export async function serve(
   };
   const save = () => {
     state.checkedAt = new Date().toISOString();
+    const historyStats = history.stats();
+    if (historyStats) state.controlHistory = historyStats;
+    else delete state.controlHistory;
     const copy = structuredClone(state);
     saving = saving
       .catch(() => {})
@@ -699,6 +709,8 @@ export async function serve(
           delete record.processGroupId;
         }
       }
+      // Retry any history append that failed earlier (no I/O when current).
+      await history.sync(state.controlLog ?? []);
       const queuedFiles = (await readdir(commandsDir)).filter((f) =>
         /^[a-f0-9-]{36}\.json$/.test(f),
       );
@@ -1119,6 +1131,9 @@ export async function serve(
         state.commands.push(file);
         state.commands = state.commands.slice(-2000);
         await save();
+        // The outcome is persisted; copy it to the history file (best effort,
+        // never throws) and only then consume the command.
+        await history.sync(state.controlLog ?? []);
         await unlink(join(commandsDir, file)).catch(() => {});
       }
       if (!state.draining) {

@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Browser,
@@ -1599,7 +1599,7 @@ it("asks again for an Evidence (N) count only after a cooldown when the endpoint
   let counts = 0;
   const opened = await open("#/tasks?task=CP-101", {
     prepare: (page) =>
-      page.route("**/api/evidence/artifacts?*", async (route) => {
+      page.route("**/api/evidence/count?*", async (route) => {
         counts += 1;
         await route.fulfill({
           status: 503,
@@ -1623,6 +1623,43 @@ it("asks again for an Evidence (N) count only after a cooldown when the endpoint
   expect(await page.locator("#task-detail a.evidence-link").textContent()).toBe(
     "Evidence",
   );
+  await close(opened);
+}, 30000);
+
+it("shows the exact evidence count, with a plus only when the server says it stopped counting", async () => {
+  const counts = new Map<string, { count: number; capped: boolean }>([
+    ["CP-101", { count: 1234, capped: false }],
+    ["CP-102", { count: 10000, capped: true }],
+  ]);
+  const requests: string[] = [];
+  const opened = await open("#/tasks?task=CP-101", {
+    prepare: (page) =>
+      page.route("**/api/evidence/count?*", async (route) => {
+        const task = new URL(route.request().url()).searchParams.get("task");
+        requests.push(task ?? "");
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(
+            counts.get(task ?? "") ?? { count: 0, capped: false },
+          ),
+        });
+      }),
+  });
+  const { page } = opened;
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#task-detail a.evidence-link")?.textContent ===
+      "Evidence (1,234)",
+  );
+  await go(page, "#/tasks?task=CP-102");
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#task-detail a.evidence-link")?.textContent ===
+      "Evidence (10,000+)",
+  );
+  // The old 200-artifact page is never used for the count.
+  expect(requests.sort()).toEqual(["CP-101", "CP-102"]);
   await close(opened);
 }, 30000);
 
@@ -1726,7 +1763,7 @@ it("lists commands newest first with outcome badges, plain-language reasons and 
   ).toMatch(/^#\/runs\?run=\d{13}-/);
   // Retention is stated, and the count is shown.
   expect(await page.locator("#audit-note").textContent()).toContain(
-    "keeps only the latest 200 commands",
+    "keeps a history of at least 2,000 commands",
   );
   expect(await page.locator("#audit-count").textContent()).toBe(
     "6 of 6 retained commands",
@@ -1842,8 +1879,15 @@ it("opens a command's details from a deep link, with explanation, keyboard close
   expect(page.url()).not.toContain("seq=");
   await page.goBack();
   await pane.waitFor({ state: "visible" });
-  // A sequence number that is not retained is said so.
+  // A sequence number past the newest was never recorded; one below the oldest
+  // retained is gone.
   await go(page, "#/audit?seq=999");
+  await waitText(
+    page,
+    "#audit-detail",
+    "No command has been recorded with this number.",
+  );
+  await go(page, "#/audit?seq=0");
   await waitText(page, "#audit-detail", "This command is no longer retained.");
   // Opening a row focuses the detail heading; closing returns to the row link.
   await go(page, "#/audit");
@@ -1925,7 +1969,7 @@ it("follows newer commands by cursor and can pause following", async () => {
   await close(opened);
 }, 60000);
 
-it("pages older commands locally, says the log is capped, and reads an empty or unavailable log", async () => {
+it("pages loaded commands locally, and reads an empty or unavailable log", async () => {
   const many = Array.from({ length: 70 }, (_, i) => ({
     id: `00000000-0000-4000-8000-${String(100 + i).padStart(12, "0")}`,
     seq: 100 + i,
@@ -1980,7 +2024,7 @@ it("pages older commands locally, says the log is capped, and reads an empty or 
   await close(failing);
 }, 60000);
 
-it("reads a reset log again from the start even when it has grown past the cursor, and never holds more than the supervisor retains", async () => {
+it("reads a reset log again from the start even when it has grown past the cursor, and never holds more than the server retains", async () => {
   const idOf = (epoch: string, n: number) =>
     `${epoch.repeat(8)}-0000-4000-8000-${String(n).padStart(12, "0")}`;
   // A scripted /api/control-log: `current` is what the supervisor retains.
@@ -2047,8 +2091,8 @@ it("reads a reset log again from the start even when it has grown past the curso
   expect(await page.locator("#audit-detail").innerText()).not.toContain(
     idOf("a", 3),
   );
-  // The supervisor keeps 200: 250 recorded means 51..250 are retained, and
-  // the page claims no more than that, whatever it held before.
+  // 250 recorded with the oldest 50 gone: 51..250 are retained, and the page
+  // claims no more than that, whatever it held before.
   current.epoch = "b";
   current.from = 51;
   current.to = 250;
@@ -2060,6 +2104,321 @@ it("reads a reset log again from the start even when it has grown past the curso
   expect(opened.errors).toEqual([]);
   await close(opened);
 }, 60000);
+
+// ---------------------------------------------------------------------------
+// Control log history (older than the supervisor's 200-entry window)
+// ---------------------------------------------------------------------------
+const hid = (seq: number) =>
+  `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
+const hentry = (seq: number, extra: Record<string, unknown> = {}) => ({
+  id: hid(seq),
+  seq,
+  action: "pause",
+  scope: "lane",
+  target: "builder",
+  outcome: seq % 7 === 0 ? "refused" : "applied",
+  code: seq % 7 === 0 ? "HELD_REFUSED" : "HELD",
+  at: new Date(Date.now() - (3000 - seq) * 1000).toISOString(),
+  issuer: "cli",
+  ...extra,
+});
+const span = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => from + i);
+/**
+ * A project whose supervisor state holds the latest 200 of `to` commands and
+ * whose history file holds `historyFrom..to` (less `skip`).
+ */
+async function historyFixture(
+  to: number,
+  historyFrom = 1,
+  skip: number[] = [],
+) {
+  const built = await buildViewsFixture({ noEvidence: true });
+  cleanup.push(built.stop);
+  const state = built.readState();
+  state.controlSeq = to;
+  state.controlLog = span(to - 199, to).map((n) => hentry(n));
+  built.writeState(state);
+  writeFileSync(
+    join(built.controlDir, "control-history.jsonl"),
+    span(historyFrom, to)
+      .filter((n) => !skip.includes(n))
+      .map((n) => `${JSON.stringify(hentry(n))}\n`)
+      .join(""),
+    { mode: 0o600 },
+  );
+  return built;
+}
+const rowCount = (page: Page) =>
+  page.evaluate(
+    () => document.querySelectorAll(".audit-table tbody tr").length,
+  );
+const olderButton = (page: Page) =>
+  page.locator('#audit-list button[data-focus-key="audit-older"]');
+
+it("pages back past the supervisor's 200 commands through the history, stops at the memory bound and says so", async () => {
+  const built = await historyFixture(2600);
+  const requests: string[] = [];
+  const opened = await open("#/audit", {
+    on: built,
+    prepare: async (page) => {
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/control-log") requests.push(url.search);
+      });
+    },
+  });
+  const { page } = opened;
+  await waitText(page, "#audit-count", "200 of 200 loaded commands");
+  expect(await rowCount(page)).toBe(50);
+  expect(await names(page, ".audit-table tbody tr td:first-child a")).toEqual(
+    span(2551, 2600)
+      .reverse()
+      .map((n) => `#${n}`),
+  );
+  // The note no longer claims 200.
+  const note = (await page.locator("#audit-note").textContent()) ?? "";
+  expect(note).toContain("at least 2,000 commands");
+  expect(note).not.toContain("200 commands");
+  // Reveal the loaded rows, then page into the history.
+  for (let i = 0; i < 3; i++)
+    await page
+      .getByRole("button", { name: /^Show older commands \(\d+ more\)$/ })
+      .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".audit-table tbody tr").length === 200,
+  );
+  await olderButton(page).click();
+  await waitText(page, "#audit-count", "400 of 400 loaded commands");
+  expect(requests.some((q) => q === "?before=2401&limit=200")).toBe(true);
+  // Keep paging until the memory bound: 2,000 are held, never more.
+  await page.evaluate(async () => {
+    for (let i = 0; i < 200; i++) {
+      const button = document.querySelector(
+        '#audit-list button[data-focus-key="audit-older"]',
+      ) as HTMLButtonElement | null;
+      if (!button) return;
+      if (!button.disabled) button.click();
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  });
+  await waitText(page, "#audit-count", "2000 of 2000 loaded commands");
+  expect(await page.locator("#audit-note").textContent()).toContain(
+    "Showing the newest 2,000 commands; older ones are not loaded",
+  );
+  await waitText(page, "#audit-list", "The newest 2,000 commands are loaded.");
+  expect(await olderButton(page).count()).toBe(0);
+  expect(await rowCount(page)).toBeGreaterThan(0);
+  // Oldest held is 601 (2600 - 2000 + 1), newest 2600; each older page was 200.
+  const older = requests.filter((q) => q.startsWith("?before="));
+  expect(older).toHaveLength(9);
+  expect(older.at(-1)).toBe("?before=801&limit=200");
+  expect(opened.errors).toEqual([]);
+  await close(opened);
+}, 120000);
+
+it("opens a deep link to a command that only the history holds, without a hole in the list", async () => {
+  const built = await historyFixture(2600, 1, [1500]);
+  const requests: string[] = [];
+  const opened = await open("#/audit?seq=37", {
+    on: built,
+    prepare: async (page) => {
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/control-log") requests.push(url.search);
+      });
+    },
+  });
+  const { page } = opened;
+  const pane = page.locator("#audit-detail");
+  await waitText(page, "#audit-detail", hid(37));
+  const text = (await pane.innerText()).replace(/\s+/g, " ");
+  expect(text).toContain(hid(37));
+  expect(text).toContain("Applied");
+  expect(requests).toContain("?before=38&limit=1");
+  // The list is still the newest window: 50 rows from #2600 down.
+  expect(await rowCount(page)).toBe(50);
+  expect(await names(page, ".audit-table tbody tr td:first-child a")).toEqual(
+    span(2551, 2600)
+      .reverse()
+      .map((n) => `#${n}`),
+  );
+  // A number that was never kept (a hole in the history) is gone, not an error.
+  await go(page, "#/audit?seq=1500");
+  await waitText(page, "#audit-detail", "This command is no longer retained.");
+  // Past the newest: never recorded.
+  await go(page, "#/audit?seq=2601");
+  await waitText(
+    page,
+    "#audit-detail",
+    "No command has been recorded with this number.",
+  );
+  // Looked up once per number, not on every render.
+  expect(requests.filter((q) => q === "?before=38&limit=1")).toHaveLength(1);
+  expect(opened.errors).toEqual([]);
+  await close(opened);
+  // Below the oldest the server keeps: gone, with no lookup at all.
+  const trimmed = await historyFixture(2600, 1000);
+  const lookups: string[] = [];
+  const gone = await open("#/audit?seq=999", {
+    on: trimmed,
+    prepare: async (p) => {
+      p.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/control-log") lookups.push(url.search);
+      });
+    },
+  });
+  await waitText(
+    gone.page,
+    "#audit-detail",
+    "This command is no longer retained.",
+  );
+  expect(lookups.some((q) => q.includes("limit=1"))).toBe(false);
+  await go(gone.page, "#/audit?seq=1000");
+  await waitText(gone.page, "#audit-detail", "Command #1000");
+  await close(gone);
+}, 90000);
+
+it("does not take the older history behind the window for a reset, and still reads a reset log again", async () => {
+  const idOf = (epoch: string, n: number) =>
+    `${epoch.repeat(8)}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const current = { epoch: "a", from: 1, to: 500 };
+  const requests: string[] = [];
+  const opened = await open("#/audit", {
+    prepare: (page) =>
+      page.route("**/api/control-log*", async (route) => {
+        const url = new URL(route.request().url());
+        requests.push(url.search);
+        const after = url.searchParams.get("after");
+        const before = url.searchParams.get("before");
+        const limit = Number(url.searchParams.get("limit") ?? 50);
+        const all = span(current.from, current.to).map((seq) => ({
+          id: idOf(current.epoch, seq),
+          seq,
+          at: new Date().toISOString(),
+          issuer: "cli",
+          action: "pause",
+          scope: "lane",
+          target: "builder",
+          lane: "builder",
+          task: null,
+          run: null,
+          outcome: "applied",
+          reason: "HELD",
+        }));
+        const pool =
+          after !== null
+            ? all.filter((e) => e.seq > Number(after))
+            : before !== null
+              ? all.filter((e) => e.seq < Number(before))
+              : all;
+        const entries =
+          after !== null ? pool.slice(0, limit) : pool.slice(-limit);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            version: 1,
+            available: true,
+            entries,
+            latestSeq: current.to,
+            retainedFrom: current.from,
+            retainedFromId: idOf(current.epoch, current.from),
+            afterId:
+              after === null
+                ? null
+                : (all.find((e) => e.seq === Number(after))?.id ?? null),
+            retained: all.length,
+            hasMore: false,
+            nextAfter:
+              entries.at(-1)?.seq ?? (after === null ? null : Number(after)),
+            nextBefore: entries[0]?.seq ?? null,
+            hasOlder:
+              entries.length > 0 && (entries[0]?.seq ?? 0) > current.from,
+            history: { readable: true, failures: null, retentionMin: 2000 },
+          }),
+        });
+      }),
+  });
+  const { page } = opened;
+  await waitText(page, "#audit-count", "200 of 200 loaded commands");
+  // Keep following: the history reaches back before everything held, which is
+  // the normal state of a log with older pages, not a reset.
+  await go(page, "#/tasks");
+  await go(page, "#/audit");
+  await go(page, "#/tasks");
+  await go(page, "#/audit");
+  await waitText(page, "#audit-count", "200 of 200 loaded commands");
+  const fullReads = (list: string[]) =>
+    list.filter((q) => !q.includes("after=") && !q.includes("before="));
+  expect(fullReads(requests)).toHaveLength(1);
+  expect(requests.some((q) => q.startsWith("?after=500"))).toBe(true);
+  // Older pages are kept across a pruned front, and new commands still arrive.
+  for (let i = 0; i < 3; i++)
+    await page
+      .getByRole("button", { name: /^Show older commands \(\d+ more\)$/ })
+      .click();
+  await olderButton(page).click();
+  await waitText(page, "#audit-count", "400 of 400 loaded commands");
+  current.from = 201;
+  current.to = 503;
+  await go(page, "#/tasks");
+  await go(page, "#/audit");
+  await waitText(page, "#audit-count", "303 of 303 retained commands");
+  expect(fullReads(requests)).toHaveLength(1);
+  // Reset and grown past the cursor: another epoch, read again from the start,
+  // and the older pages loaded before are gone.
+  current.epoch = "b";
+  current.from = 1;
+  current.to = 520;
+  await go(page, "#/tasks");
+  await go(page, "#/audit?seq=450");
+  await waitText(page, "#audit-detail", idOf("b", 450));
+  expect(await page.locator("#audit-detail").innerText()).not.toContain(
+    idOf("a", 450),
+  );
+  expect(fullReads(requests).length).toBeGreaterThanOrEqual(2);
+  expect(opened.errors).toEqual([]);
+  await close(opened);
+}, 90000);
+
+it("follows newer commands past a long history and keeps the older pages already loaded", async () => {
+  const built = await historyFixture(300);
+  const opened = await open("#/audit", { on: built });
+  const { page } = opened;
+  await waitText(page, "#audit-count", "200 of 200 loaded commands");
+  for (let i = 0; i < 3; i++)
+    await page
+      .getByRole("button", { name: /^Show older commands \(\d+ more\)$/ })
+      .click();
+  await olderButton(page).click();
+  await waitText(page, "#audit-count", "300 of 300 retained commands");
+  // Reveal the rest of the loaded rows; nothing older is offered after them.
+  await page.evaluate(async () => {
+    for (let i = 0; i < 20; i++) {
+      const button = document.querySelector(
+        '#audit-list button[data-focus-key="audit-older"]',
+      ) as HTMLButtonElement | null;
+      if (!button) return;
+      button.click();
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  });
+  expect(await olderButton(page).count()).toBe(0);
+  // One more command arrives in the state (and is appended to the history).
+  const state = built.readState() as {
+    controlLog: unknown[];
+    controlSeq: number;
+  };
+  state.controlSeq = 301;
+  state.controlLog = [...state.controlLog.slice(1), hentry(301)];
+  built.writeState(state);
+  await go(page, "#/tasks");
+  await go(page, "#/audit");
+  await waitText(page, "#audit-count", "301 of 301 retained commands");
+  await close(opened);
+}, 90000);
 
 // ---------------------------------------------------------------------------
 // Overview integration

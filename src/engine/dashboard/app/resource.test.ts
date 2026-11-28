@@ -122,3 +122,14 @@ it("cancels a pending scheduled load", async () => {
   resource.cancel();
   expect(timers).toHaveLength(0);
 });
+
+it("lets a view replace the data it holds and tells the listeners", async () => {
+  const { resource } = harness(async () => ({ list: [1] }));
+  await resource.load();
+  const seen: unknown[] = [];
+  resource.onChange((state: { data: unknown }) => seen.push(state.data));
+  resource.setData({ list: [0, 1] });
+  expect(resource.state.data).toEqual({ list: [0, 1] });
+  expect(seen).toEqual([{ list: [0, 1] }]);
+  expect(resource.state.status).toBe("ready");
+});

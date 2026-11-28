@@ -632,6 +632,8 @@ try {
     "/api/control-log",
     "/api/usage",
     "/api/evidence/artifacts",
+    "/api/evidence/count",
+    "/api/control-log?before=5",
     "/api/events",
   ])
     assert.equal(
@@ -656,6 +658,87 @@ try {
   assert.equal(controlLog.version, 1);
   assert(Array.isArray(controlLog.entries));
   assert.equal((await dget("/api/control-log?limit=999")).status, 400);
+  for (const query of [
+    "before=-1",
+    "before=x",
+    "before=1&after=2",
+    "before=1&before=2",
+  ])
+    assert.equal((await dget(`/api/control-log?${query}`)).status, 400, query);
+  // History paging: the state keeps 101..300, the history file 1..300, and the
+  // compiled executable merges them (a state that was there is put back).
+  {
+    const control = controlOf(root);
+    const statePath = join(control, "state.json");
+    const saved = existsSync(statePath) ? readFileSync(statePath) : null;
+    const logged = (seq: number) => ({
+      id: `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`,
+      seq,
+      action: "pause",
+      scope: "lane",
+      target: "builder",
+      outcome: "applied",
+      code: "HELD",
+      at: "2026-11-08T12:00:00.000Z",
+      issuer: "cli",
+    });
+    const span = (a: number, b: number) =>
+      Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    try {
+      writeFileSync(
+        statePath,
+        JSON.stringify({
+          version: 2,
+          running: false,
+          controlSeq: 300,
+          controlLog: span(101, 300).map(logged),
+        }),
+        { mode: 0o600 },
+      );
+      writeFileSync(
+        join(control, "control-history.jsonl"),
+        span(1, 300)
+          .map((n) => `${JSON.stringify(logged(n))}\n`)
+          .join(""),
+        { mode: 0o600 },
+      );
+      const older = (await (
+        await dget("/api/control-log?before=101&limit=5")
+      ).json()) as {
+        entries: Array<{ seq: number }>;
+        retainedFrom: number;
+        retained: number;
+        hasOlder: boolean;
+        nextBefore: number;
+        history: { readable: boolean; retentionMin: number };
+      };
+      assert.deepEqual(
+        older.entries.map((entry) => entry.seq),
+        [96, 97, 98, 99, 100],
+      );
+      assert.equal(older.retainedFrom, 1);
+      assert.equal(older.retained, 300);
+      assert.equal(older.hasOlder, true);
+      assert.equal(older.nextBefore, 96);
+      assert.deepEqual(older.history, {
+        readable: true,
+        failures: null,
+        retentionMin: 2000,
+      });
+      const newer = (await (
+        await dget("/api/control-log?after=98&limit=5")
+      ).json()) as { entries: Array<{ seq: number }>; hasMore: boolean };
+      assert.deepEqual(
+        newer.entries.map((entry) => entry.seq),
+        [99, 100, 101, 102, 103],
+      );
+      assert.equal(newer.hasMore, true);
+    } finally {
+      rmSync(join(control, "control-history.jsonl"), { force: true });
+      if (saved) writeFileSync(statePath, saved, { mode: 0o600 });
+      else rmSync(statePath, { force: true });
+    }
+  }
   const usage = (await (await dget("/api/usage")).json()) as {
     window: { bucketStarts: string[] };
     coverage: { ledger: { connected: boolean } };
@@ -694,6 +777,30 @@ try {
     )
   ).json()) as { artifacts: unknown[] };
   assert.equal(filtered.artifacts.length, 1);
+  // Exact evidence count, same filters as the gallery; bad filters are refused.
+  assert.deepEqual(await (await dget("/api/evidence/count")).json(), {
+    count: 1,
+    capped: false,
+  });
+  assert.deepEqual(
+    await (
+      await dget(`/api/evidence/count?task=CP-101&run=${evidenceRun.runId}`)
+    ).json(),
+    { count: 1, capped: false },
+  );
+  assert.deepEqual(
+    await (await dget("/api/evidence/count?task=CP-999")).json(),
+    {
+      count: 0,
+      capped: false,
+    },
+  );
+  for (const query of ["?limit=1", "?run=nope", "?task=nope%20id", "?x=1"])
+    assert.equal(
+      (await dget(`/api/evidence/count${query}`)).status,
+      400,
+      query,
+    );
   assert.equal(
     (await dget("/api/evidence/artifacts?task=nope%20id")).status,
     400,
