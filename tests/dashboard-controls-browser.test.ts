@@ -19,6 +19,7 @@ import { main as coordination } from "../src/engine/agents.mjs";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { createTraceStore } from "../src/engine/operational-traces.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { gotoRoute } from "./support/route.ts";
 
 // UI tests only: operator controls in a real browser against the real HTTP
 // server. A fake supervisor stands in for the process that consumes commands
@@ -228,30 +229,7 @@ async function open(base: string, fragment: string, view?: string) {
   if (view) await go(page, view);
   return { page, errors, posts };
 }
-const KNOWN_VIEWS = [
-  "overview",
-  "tasks",
-  "agents",
-  "messages",
-  "runs",
-  "system",
-  "setup",
-  "usage",
-  "evidence",
-  "audit",
-];
-/** Writes the hash and waits until the app has applied that route. */
-async function go(page: Page, hash: string) {
-  const name = /^#?\/([a-z]+)/.exec(hash)?.[1] ?? "";
-  const view = KNOWN_VIEWS.includes(name) ? name : "overview";
-  await page.evaluate((h) => {
-    window.location.hash = h;
-  }, hash);
-  await page.waitForFunction(
-    (expected) => window.crewplane.route.view === expected,
-    view,
-  );
-}
+const go = gotoRoute;
 const agentHash = (lane: string) => `/agents?agent=${lane}`;
 const button = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });

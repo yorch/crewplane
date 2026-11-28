@@ -8,6 +8,7 @@ import {
 } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   buildViewsFixture,
   makePng,
@@ -117,6 +118,7 @@ async function open(
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const page = await context.newPage();
+  await trackLoads(page);
   page.setDefaultTimeout(8000);
   await page.addInitScript(spies);
   const errors: string[] = [];
@@ -128,35 +130,7 @@ async function open(
   return { page, errors, context };
 }
 const close = (opened: Opened) => opened.context.close();
-const KNOWN_VIEWS = [
-  "overview",
-  "tasks",
-  "agents",
-  "messages",
-  "runs",
-  "system",
-  "setup",
-  "usage",
-  "evidence",
-  "audit",
-];
-/**
- * Writes the hash and waits until the app has applied that route. A write that
- * returns before the route was applied lets the next write collapse into it
- * (two quick hash changes only ever show the last one), so the second view
- * would never open.
- */
-const go = async (page: Page, hash: string) => {
-  const name = /^#\/([a-z]+)/.exec(hash)?.[1] ?? "";
-  const view = KNOWN_VIEWS.includes(name) ? name : "overview";
-  await page.evaluate((value) => {
-    window.location.hash = value;
-  }, hash);
-  await page.waitForFunction(
-    (expected) => window.crewplane.route.view === expected,
-    view,
-  );
-};
+const go = gotoRoute;
 const noOverflow = (page: Page) =>
   page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -535,7 +509,7 @@ it("starts a fresh read every time a view opens, even while an earlier read is s
   const { page } = opened;
   await page.waitForFunction(() => document.querySelector("#attention"));
   // Let the background read that follows the first snapshot finish.
-  await page.waitForTimeout(500);
+  await settleView(page);
   let reads = 0;
   await page.route("**/api/config", async (route) => {
     reads += 1;
@@ -1140,7 +1114,19 @@ it("never holds more than 12 object URLs: later previews release earlier ones to
     await page.mouse.wheel(0, 400);
     await page.waitForTimeout(40);
   }
-  await page.waitForTimeout(800);
+  // Every card was visible once; wait until the releases have caught up with
+  // the creations (the observable end of the scroll's work) before comparing.
+  await expect
+    .poll(
+      async () => {
+        const seen = await urlStats(page);
+        return (
+          seen.created > 12 && seen.revoked === seen.created - seen.held.length
+        );
+      },
+      { timeout: 10000, message: "previews created and released" },
+    )
+    .toBe(true);
   const stats = await urlStats(page);
   expect(stats.created).toBeGreaterThan(12);
   expect(stats.max).toBeLessThanOrEqual(12);
@@ -1155,8 +1141,11 @@ it("never holds more than 12 object URLs: later previews release earlier ones to
     "Preview released to keep memory use low.",
   );
   // Loading one again works and still respects the cap.
+  const createdBefore = (await urlStats(page)).created;
   await released.click();
-  await page.waitForTimeout(300);
+  await expect
+    .poll(async () => (await urlStats(page)).created, { timeout: 10000 })
+    .toBeGreaterThan(createdBefore);
   expect((await urlStats(page)).max).toBeLessThanOrEqual(12);
   expect(opened.errors).toEqual([]);
   await close(opened);
@@ -2133,7 +2122,7 @@ for (const width of [1440, 390]) {
     for (const hash of hashes) {
       await go(page, hash);
       await page.waitForFunction((h) => window.location.hash === h, hash);
-      await page.waitForTimeout(700);
+      await settleView(page);
       await page.waitForFunction(
         () =>
           !document.querySelector("#view-evidence:not([hidden]) .loading-note"),
@@ -2162,7 +2151,7 @@ it("gives every control and landmark in the new views an accessible name and val
   for (const hash of ["#/setup", "#/usage", "#/evidence", "#/audit?seq=3"]) {
     await go(page, hash);
     await page.waitForFunction((h) => window.location.hash === h, hash);
-    await page.waitForTimeout(900);
+    await settleView(page);
     if (hash === "#/usage")
       await page.locator("summary", { hasText: "Show the same data" }).click();
     const problems = await page.evaluate(() => {
@@ -2245,7 +2234,7 @@ it("restores scroll and the open disclosure after a reload", async () => {
     .locator("summary", { hasText: "How complete is this data?" })
     .click();
   await page.evaluate(() => window.scrollTo(0, 400));
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => window.scrollY >= 399);
   await page.reload();
   await page.locator("#loading").waitFor({ state: "hidden" });
   await waitText(page, "#usage-body h2", "Runs started per hour");
@@ -2268,7 +2257,7 @@ it("keeps keyboard focus and expanded details while snapshots update", async () 
   await page.locator("#usage-lane").focus();
   // Force a render (a finished resource read); focus and the open table stay.
   await page.getByRole("button", { name: "Refresh" }).first().click();
-  await page.waitForTimeout(800);
+  await settleView(page);
   expect(
     await page
       .locator("details[data-key='usage-chart-table']")
@@ -2278,7 +2267,7 @@ it("keeps keyboard focus and expanded details while snapshots update", async () 
   await page.evaluate(() =>
     document.getElementById("refresh")?.dispatchEvent(new Event("click")),
   );
-  await page.waitForTimeout(500);
+  await settleView(page);
   expect(await page.evaluate(() => document.activeElement?.id)).toBe(
     "usage-lane",
   );

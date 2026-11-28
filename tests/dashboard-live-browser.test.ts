@@ -319,10 +319,18 @@ it("a snapshot that fails to render keeps the banner, is asked for again from sc
       window as unknown as { crewplaneLiveTuning: unknown }
     ).crewplaneLiveTuning = { backoffBaseMs: 100, backoffCapMs: 200 };
   });
-  await fresh.route("**/api/events", (route) => {
+  // The retry (call 3) renders a good snapshot, which clears the banner. It is
+  // held until the test has looked at the failed state, so how slowly the test
+  // runs cannot decide whether the "Disconnected" state is still there.
+  let releaseRetry: (() => void) | undefined;
+  const retryHeld = new Promise<void>((done) => {
+    releaseRetry = done;
+  });
+  await fresh.route("**/api/events", async (route) => {
     calls += 1;
     seenIds.push(route.request().headers()["last-event-id"]);
     const n = calls;
+    if (n >= 3) await retryHeld;
     // 1: renders. 2: fails to render (and is followed by a heartbeat naming
     // it). 3 and later: renders again.
     const body =
@@ -345,8 +353,15 @@ it("a snapshot that fails to render keeps the banner, is asked for again from sc
   });
   await fresh.goto(`${base}#token=${token}`);
   await fresh.locator("#error").filter({ hasText: "Render failed" }).waitFor();
+  // The heartbeat that named the failed snapshot must not have turned the
+  // page back to Live, and nothing else can until the retry is released.
   expect(await fresh.locator("#connection").textContent()).toBe("Disconnected");
+  expect(await fresh.locator("#error").textContent()).toContain(
+    "Render failed",
+  );
   await until(async () => calls >= 3, "stream retried");
+  expect(await fresh.locator("#connection").textContent()).toBe("Disconnected");
+  releaseRetry?.();
   // The failed event was never remembered: the retry presents no id.
   expect(seenIds[2]).toBeUndefined();
   await fresh.locator("#error").waitFor({ state: "hidden", timeout: 15000 });
@@ -412,9 +427,27 @@ it("a tab hidden past the grace period closes its stream, polls nothing while hi
     }, hidden);
   // A short absence is not enough to give up the slot, and returning to a
   // live page does not poll.
-  await setHidden(true);
-  await new Promise((done) => setTimeout(done, 100));
-  await setHidden(false);
+  // Hide and show inside ONE page task: the page's own 100 ms timer is always
+  // due before its 300 ms grace timer, so the absence is shorter than the
+  // grace however slow the test process is (two round trips from here are not).
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const set = (value: boolean) => {
+          Object.defineProperty(document, "hidden", {
+            configurable: true,
+            get: () => value,
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        };
+        set(true);
+        setTimeout(() => {
+          set(false);
+          done();
+        }, 100);
+      }),
+  );
+  // Past the grace period (300 ms), so a wrongly closed stream would show.
   await new Promise((done) => setTimeout(done, 600));
   expect(streamClosed).toBe(false);
   expect(log).toEqual([]);

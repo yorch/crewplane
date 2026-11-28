@@ -937,7 +937,12 @@ describe("GET /api/events", () => {
     });
     await new Promise<void>((resolve) => small.listen(0, "127.0.0.1", resolve));
     const smallPort = (small.address() as AddressInfo).port;
+    // Heartbeats are sent whether or not the first computation has finished,
+    // so counting pings says nothing about the resync. Wait for the resync
+    // itself, then for a further heartbeat that arrives after it: only then
+    // has the stream shown it is alive and sending nothing else.
     const received = await new Promise<string>((resolve, reject) => {
+      let buffer = "";
       const req = httpRequest(
         {
           host: "127.0.0.1",
@@ -946,7 +951,6 @@ describe("GET /api/events", () => {
           headers: auth,
         },
         (res) => {
-          let buffer = "";
           res.setEncoding("utf8");
           res.on("data", (chunk: string) => {
             buffer += chunk;
@@ -966,7 +970,14 @@ describe("GET /api/events", () => {
         },
       );
       req.on("error", () => {});
-      req.setTimeout(5000, () => reject(new Error("timed out")));
+      req.setTimeout(5000, () => {
+        req.destroy();
+        reject(
+          new Error(
+            `no resync followed by a heartbeat within 5 s; received ${JSON.stringify(buffer.slice(0, 600))}`,
+          ),
+        );
+      });
       req.end();
     });
     await new Promise<void>((resolve) => small.close(() => resolve()));
@@ -991,8 +1002,9 @@ describe("GET /api/events", () => {
     }
     const current = await openStream({ ...auth, "last-event-id": id });
     try {
-      await current.waitFor((t) => t.includes("event: ping"));
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // A ping reports `kind` only once a computation has completed, so a
+      // snapshot-kind ping proves the board WAS read and still sent nothing.
+      await current.waitFor((t) => t.includes('"kind":"snapshot"'));
       expect(current.events("snapshot")).toHaveLength(0);
     } finally {
       current.close();

@@ -11,6 +11,7 @@ import {
   failOnConsoleErrors,
   withoutInjectedFailures,
 } from "./support/console-errors.ts";
+import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   auditPage,
   checkTruncation,
@@ -201,7 +202,10 @@ beforeAll(async () => {
     JSON.stringify({
       version: 1,
       running: false,
-      checkedAt: new Date().toISOString(),
+      // Aged on purpose: a heartbeat stamped "now" turns the scheduling
+      // observation of every task from "draining" to "unknown" 25 s later,
+      // which re-renders the board under whatever the test is clicking.
+      checkedAt: new Date(Date.now() - 3600000).toISOString(),
       pid: 1,
       draining: false,
       held: [],
@@ -263,6 +267,7 @@ async function open(
   setup?: (page: Page) => Promise<void>,
 ) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
+  await trackLoads(page);
   await setup?.(page);
   const errors: string[] = [];
   failOnConsoleErrors(page, errors);
@@ -358,6 +363,7 @@ it("cross-navigates from overview metrics through threads, tasks, agents and run
   const { page, errors } = await open("#/overview");
   await title(page, "Overview");
   await page.locator('#attention a:has-text("WEB-2")').first().waitFor();
+  await settleView(page);
   await page.locator('a.metric[href="#/messages?filter=open"]').click();
   await title(page, "Messages");
   const openRow = page.locator(`[data-message-id="${openQuestion}"]`);
@@ -365,6 +371,7 @@ it("cross-navigates from overview metrics through threads, tasks, agents and run
   expect(
     await page.locator(`[data-message-id="${answeredQuestion}"]`).count(),
   ).toBe(0);
+  await settleView(page);
   await openRow.click();
   await page
     .locator("#thread-detail")
@@ -377,10 +384,12 @@ it("cross-navigates from overview metrics through threads, tasks, agents and run
   expect(await thread.textContent()).toContain("Which synthetic API applies?");
   await page.locator(`#message-${answeredQuestion}`).waitFor();
 
+  await settleView(page);
   await thread.locator('a[href="#/tasks?task=WEB-1"]').click();
   await title(page, "Tasks");
   const detail = page.locator("#task-detail");
   await detail.filter({ hasText: "Render the synthetic widget" }).waitFor();
+  await settleView(page);
   await detail.locator('a[data-agent-link="custom-builder"]').first().click();
   await title(page, "Agents");
   await page
@@ -389,6 +398,7 @@ it("cross-navigates from overview metrics through threads, tasks, agents and run
     .waitFor();
 
   await page.goto(`${base}#/tasks?task=WEB-1`);
+  await settleView(page);
   await detail.locator('a[href="#/runs?task=WEB-1"]').click();
   await title(page, "Runs");
   expect(await page.locator("#run-task").inputValue()).toBe("WEB-1");
@@ -859,6 +869,7 @@ it("meets the 44px touch target on every view and detail of the compiled executa
     isMobile: true,
   });
   const page = await context.newPage();
+  await trackLoads(page);
   await page.addInitScript(trackClickListeners);
   const errors: string[] = [];
   failOnConsoleErrors(page, errors);
@@ -873,20 +884,8 @@ it("meets the 44px touch target on every view and detail of the compiled executa
     ]),
   ).toEqual([true, true, 390]);
   const visit = async (target: string) => {
-    await page.evaluate((value) => {
-      window.location.hash = value;
-    }, target);
-    const view = /^#\/([a-z]+)/.exec(target)?.[1] ?? "overview";
-    await page.waitForFunction(
-      (expected) =>
-        (
-          window as unknown as {
-            crewplane: { route: { view: string } };
-          }
-        ).crewplane.route.view === expected,
-      view,
-    );
-    await page.waitForTimeout(500);
+    await gotoRoute(page, target);
+    await settleView(page);
   };
   const states: Array<[string, () => Promise<unknown>]> = [];
   for (const target of [
@@ -933,7 +932,7 @@ it("meets the 44px touch target on every view and detail of the compiled executa
       for (const node of document.querySelectorAll("details"))
         (node as HTMLDetailsElement).open = true;
     });
-    await page.waitForTimeout(300);
+    await settleView(page);
     const result = await page.evaluate(auditPage, TOUCH_MINIMUM);
     exempt.push(...result.exempt);
     if (hasProblems(result)) report.push(`${name}\n${formatAudit(result)}`);
@@ -1153,9 +1152,7 @@ it("restores scroll and 'How to read' disclosures after a full reload, but not a
   const disclosure = () =>
     info.evaluate((node: HTMLDetailsElement) => node.open);
 
-  await page.evaluate(() => {
-    window.location.hash = "#/tasks?layout=board";
-  });
+  await gotoRoute(page, "#/tasks?layout=board");
   await page.locator('#tasks[data-scroll-key="task-board"]').waitFor();
   await plant(
     JSON.stringify({

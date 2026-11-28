@@ -430,6 +430,12 @@ export async function checkTruncation(
   const checked: string[] = [];
   for (const { index, name } of candidates) {
     const probe = page.locator(`[data-truncation-probe="${index}"]`);
+    // A re-render of the view (a snapshot that changed under the audit) drops
+    // the marker; say so at once instead of waiting out the action timeout.
+    if ((await probe.count()) === 0)
+      throw new Error(
+        `${name} (probe ${index}) was removed: the view re-rendered during the audit`,
+      );
     const facts = await probe.evaluate((node, longName) => {
       const element = node as HTMLElement;
       element.textContent = longName;

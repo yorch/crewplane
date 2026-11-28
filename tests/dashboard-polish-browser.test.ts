@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { gotoRoute } from "./support/route.ts";
 import { buildViewsFixture, type ViewsFixture } from "./views-fixture.ts";
 
 // Phase 5 polish: command palette, shortcuts, theme, preferences, graph at
@@ -47,9 +48,7 @@ async function open(
   await options.prepare?.(page);
   await page.goto(`${fixture.base}#token=${fixture.session}`);
   await page.locator("#loading").waitFor({ state: "hidden", timeout: 15000 });
-  await page.evaluate((value) => {
-    window.location.hash = value;
-  }, hash);
+  await gotoRoute(page, hash);
   return { page, errors, close: () => context.close() };
 }
 const shot = async (page: Page, name: string) => {
@@ -98,10 +97,13 @@ it("command palette: opens from keyboard and button, searches loaded data, navig
     "palette-open",
   );
   // Slash opens it when not typing, but not from a text field.
-  await page.evaluate(() => {
-    window.location.hash = "#/tasks";
-  });
+  // The route must be applied, and the shell's focus placement finished,
+  // before focusing the field: otherwise focus moves off it and the "/" lands
+  // on the page, which does open the palette.
+  await gotoRoute(page, "#/tasks");
   await page.locator("#search").focus();
+  // Never pass (or fail) vacuously: the "/" must really go into the field.
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("search");
   await page.keyboard.type("/");
   expect(await page.locator("#palette").isVisible()).toBe(false);
   expect(await page.locator("#search").inputValue()).toBe("/");
@@ -280,9 +282,7 @@ it("themes: every view fits 1440 and 390 in both themes, with no overflow", asyn
         "setup",
         "system",
       ]) {
-        await page.evaluate((v) => {
-          window.location.hash = `#/${v}`;
-        }, view);
+        await gotoRoute(page, `#/${view}`);
         await page.locator(`#view-${view}`).waitFor();
         expect(await noOverflow(page), `${view} ${colorScheme} ${width}`).toBe(
           true,
@@ -574,14 +574,7 @@ it("a state file lacking optional fields never prints undefined, NaN or null on 
       for (const width of [1440, 390]) {
         const { page, errors, close } = await open("#/overview", { width });
         for (const view of views) {
-          await page.evaluate((name) => {
-            window.location.hash = `#/${name}`;
-          }, view);
-          await page.waitForFunction(
-            (name) => window.crewplane.route.view === name,
-            view,
-          );
-          await page.waitForTimeout(250);
+          await gotoRoute(page, `#/${view}`);
           await page.waitForFunction(
             () => !document.querySelector("#loading:not([hidden])"),
           );
@@ -788,10 +781,7 @@ it("a comparison still being read stops requesting when the Runs view is left, o
     requests = 0;
     await select.selectOption({ index: 1 });
     await expect.poll(() => requests, { timeout: 5000 }).toBeGreaterThan(1);
-    if (leave === "view")
-      await page.evaluate(() => {
-        window.location.hash = "#/overview";
-      });
+    if (leave === "view") await gotoRoute(page, "#/overview");
     else await page.locator("#run-compare-toggle").click();
     const stopped = await settle();
     // It would otherwise go on for 60 pages (7 s and more).
@@ -799,9 +789,7 @@ it("a comparison still being read stops requesting when the Runs view is left, o
     await page.waitForTimeout(1500);
     expect(requests, leave).toBe(stopped);
     if (leave === "view") {
-      await page.evaluate(() => {
-        window.location.hash = "#/runs";
-      });
+      await gotoRoute(page, "#/runs");
       await page.locator("#run-compare-toggle").waitFor();
     }
   }
