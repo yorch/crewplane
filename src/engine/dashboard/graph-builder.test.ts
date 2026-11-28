@@ -330,17 +330,27 @@ describe("graph model for clusters, focus and paging", () => {
       }),
     );
     const data = input({ tasks, lanes, messages, unansweredIds: ["m1", "m2"] });
-    const started = performance.now();
-    for (const view of ["dependencies", "communication"] as const) {
-      const display = buildGraph(data, view);
-      const model = buildGraphModel(data, view);
-      expect(display.nodes.length).toBeLessThanOrEqual(50);
-      expect(display.edges.length).toBeLessThanOrEqual(100);
-      expect(model.nodes.length).toBeLessThanOrEqual(MODEL_MAX_NODES);
-      expect(model.edges.length).toBeLessThanOrEqual(MODEL_MAX_EDGES);
-    }
+    const buildBoth = () => {
+      for (const view of ["dependencies", "communication"] as const) {
+        const display = buildGraph(data, view);
+        const model = buildGraphModel(data, view);
+        expect(display.nodes.length).toBeLessThanOrEqual(50);
+        expect(display.edges.length).toBeLessThanOrEqual(100);
+        expect(model.nodes.length).toBeLessThanOrEqual(MODEL_MAX_NODES);
+        expect(model.edges.length).toBeLessThanOrEqual(MODEL_MAX_EDGES);
+      }
+    };
+    // One cold build warms the JIT; the median of five timed builds then
+    // ignores a single scheduling stall on a shared runner (the whole suite
+    // runs in parallel), while a real regression still moves every sample.
+    buildBoth();
+    const samples = Array.from({ length: 5 }, () => {
+      const started = performance.now();
+      buildBoth();
+      return performance.now() - started;
+    }).sort((a, b) => a - b);
     // Four builds measured a median of 38 ms; about 10x for shared machines.
-    expect(performance.now() - started).toBeLessThan(400);
+    expect(samples[2]).toBeLessThan(400);
   });
 });
 
