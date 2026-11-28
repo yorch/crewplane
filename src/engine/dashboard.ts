@@ -57,6 +57,15 @@ import {
   type LiveTimers,
   type SseSink,
 } from "./dashboard/live.ts";
+import {
+  createMessageReader,
+  StillLoading,
+} from "./dashboard/message-store.ts";
+import {
+  pageMessages,
+  parseMessagesQuery,
+  threadMessages,
+} from "./dashboard/message-window.ts";
 import { readRuntime } from "./dashboard/runtime-files.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
@@ -99,6 +108,8 @@ export function createDashboard(
      * users.
      */
     session?: { token: string };
+    /** `/api/messages` cache tuning (tests inject a clock and budget). */
+    messages?: Parameters<typeof createMessageReader>[1];
     /** Controls rate limit and replay window (tests inject a clock). */
     controlGuard?: Parameters<typeof createControlGuard>[0];
     /** Live-update tuning; the defaults suit production, tests inject timers. */
@@ -122,6 +133,9 @@ export function createDashboard(
   );
   const getEvidenceCounter = lazyStore(async () =>
     createEvidenceCounter(await getEvidence()),
+  );
+  const getMessages = lazyStore(async () =>
+    createMessageReader(await storeOf(root), options.messages),
   );
   const routes = assetRoutes();
   const guard = createControlGuard(options.controlGuard);
@@ -502,6 +516,28 @@ export function createDashboard(
             Date.now() - Date.parse(state.checkedAt) <=
               ((config?.intervalSeconds ?? 10) * 2 + 5) * 1000;
           return json(controlsView(true, state, config, { running: fresh }));
+        }
+        if (url.pathname === "/api/messages") {
+          const query = parseMessagesQuery(url.searchParams, {
+            task: validTaskId,
+            agent: validId,
+          });
+          if (!query) return json({ error: "Invalid messages request" }, 400);
+          const reader = await getMessages();
+          let list: Awaited<ReturnType<typeof reader.read>>;
+          try {
+            list = await reader.read();
+          } catch (error) {
+            if (!(error instanceof StillLoading)) throw error;
+            response.setHeader("Retry-After", "2");
+            return json({ error: error.message }, 503);
+          }
+          if (query.thread) {
+            const page = threadMessages(list, query.thread);
+            if (!page) return json({ error: "Thread not found" }, 404);
+            return json(page);
+          }
+          return json(pageMessages(list, query));
         }
         if (url.pathname === "/api/control-log") {
           const query = parseControlLogQuery(url.searchParams);

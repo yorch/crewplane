@@ -23,6 +23,11 @@ import {
   normalizeState,
   readHeadless,
 } from "./dashboard/headless.ts";
+import {
+  boundMessages,
+  graphMessages,
+  projectMessage,
+} from "./dashboard/message-window.ts";
 import { schedulingFingerprint, schedulingReason } from "./scheduling.ts";
 import { watchdogHealth } from "./watchdog/dashboard.ts";
 
@@ -296,6 +301,24 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
       acceptedCommit: task?.accepted?.commit ?? null,
     };
   });
+  // Bounding happens once, over the full board, and the aggregates are exact:
+  // every count the pages show comes from `messageCounts` or `unanswered`.
+  const all = board.messages.flatMap((m) => projectMessage(m) ?? []);
+  const open = board.unanswered.flatMap((m) => projectMessage(m) ?? []);
+  const window = boundMessages(
+    all,
+    open,
+    board.tasks.flatMap((t) =>
+      !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
+    ),
+  );
+  const graphSelection = graphMessages(all, open, [
+    "question",
+    "request",
+    "answer",
+    "update",
+    "handoff",
+  ]);
   const graphInput: GraphInput = {
     version: 1,
     tasks: tasks
@@ -346,21 +369,16 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
         taskStatus: lane.taskStatus,
         accepted: Boolean(lane.acceptedCommit),
       })),
-    messages: board.messages
-      .slice(-1000)
-      .filter((m) =>
-        ["question", "request", "answer", "update", "handoff"].includes(m.kind),
-      )
-      .map((m) => ({
-        id: m.id,
-        from: m.from,
-        to: m.to,
-        kind: m.kind as GraphInput["messages"][number]["kind"],
-        task: m.task,
-        replyTo: m.replyTo,
-        at: m.at,
-      })),
-    unansweredIds: board.unanswered.slice(-1000).map((m) => m.id),
+    messages: graphSelection.messages.map((m) => ({
+      id: m.id,
+      from: m.from,
+      to: m.to,
+      kind: m.kind as GraphInput["messages"][number]["kind"],
+      task: m.task,
+      replyTo: m.replyTo,
+      at: m.at,
+    })),
+    unansweredIds: graphSelection.unansweredIds,
   };
   // Display validation must never take down the authoritative board read.
   let graphState = "available";
@@ -395,7 +413,7 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
       lanesIncluded: graphInput.lanes.length,
       tasksTotal: tasks.filter((t) => t.live?.assignment).length,
       tasksIncluded: graphInput.tasks.length,
-      messagesTotal: board.messages.length,
+      messagesTotal: window.messagesTotal,
       messagesIncluded: graphInput.messages.length,
       dependencyMetadata: `${tasks.filter((t) => t.live?.scheduling).length} structured schedules; legacy dependencies unavailable`,
     },
@@ -414,8 +432,13 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
       lanes: agents,
     },
     tasks,
-    messages: board.messages,
-    unanswered: board.unanswered,
+    messages: window.messages,
+    unanswered: window.unanswered,
+    messagesTotal: window.messagesTotal,
+    messagesIncluded: window.messagesIncluded,
+    messagesTruncated: window.messagesTruncated,
+    messagesCursor: window.messagesCursor,
+    messageCounts: window.messageCounts,
     orphanAssignments: board.tasks.filter(
       (t) => !tasks.some((card) => card.id === t.task),
     ),

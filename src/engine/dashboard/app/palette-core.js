@@ -135,7 +135,9 @@ export function entriesFromData({ data, runs = [], artifacts = [] }) {
       href: hrefFor("agents", { agent: name }),
     });
   }
-  // Newest messages first, so a tie prefers a recent thread.
+  // Newest messages first, so a tie prefers a recent thread. Only the
+  // snapshot's bounded window is indexed (the newest messages and every open
+  // thread); history paged into the Messages view is deliberately not.
   const messages = data.messages ?? [];
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];

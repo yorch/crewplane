@@ -121,8 +121,9 @@ export function summarize(data: Snapshot, settings: Settings, now: Date) {
       milestoneStatus: data.milestoneStatus,
     }),
     messageIds: data.messages.map((message) => message.id),
-    messageCount: data.messages.length,
-    unansweredCount: data.unanswered.length,
+    // Exact board totals: the snapshot lists only a bounded window of messages.
+    messageCount: data.messagesTotal,
+    unansweredCount: data.messageCounts.unanswered,
   };
 }
 

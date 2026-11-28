@@ -46,6 +46,9 @@ it("distinguishes unanswered/stale/blocked/review/unclaimed observations without
       task("P1-05", "working", true, true),
     ],
     messages: [{ id: "m" }],
+    // Only a bounded window is listed; the totals are the board's.
+    messagesTotal: 30000,
+    messageCounts: { unanswered: 1 },
     unanswered: [
       {
         id: "m",
@@ -64,6 +67,8 @@ it("distinguishes unanswered/stale/blocked/review/unclaimed observations without
     settings,
     time,
   );
+  expect(result.messageCount).toBe(30000);
+  expect(result.unansweredCount).toBe(1);
   expect(result.alerts.map((a) => a.kind)).toEqual([
     "stale",
     "blocked",

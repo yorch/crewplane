@@ -7,6 +7,7 @@ import { el, emptyState, firstLine, link } from "./dom.js";
 import { instanceHoldNotice } from "./hold-notice.js";
 import { stateLabels, stateTones } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
+import { openCount, unlistedOpen } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
 import { date } from "./time.js";
@@ -25,8 +26,11 @@ function recentRefusals(now = Date.now()) {
 }
 function attentionItems() {
   const items = [];
-  const add = (weight, tone, type, title, note, href) =>
-    items.push({ weight, tone, type, title, note, href });
+  const add = (weight, tone, type, title, note, href) => {
+    const item = { weight, tone, type, title, note, href, count: 1 };
+    items.push(item);
+    return item;
+  };
   const system = hrefFor("system");
   const headless = store.data.headless;
   if (headless?.state === "stale")
@@ -132,6 +136,16 @@ function attentionItems() {
       message.task ?? "General",
       hrefFor("messages", { filter: "open", thread: message.id }),
     );
+  const unlisted = unlistedOpen(store.data);
+  if (unlisted)
+    add(
+      4,
+      "warning",
+      "Question",
+      `${unlisted} more open ${unlisted === 1 ? "question or request" : "questions and requests"} not listed here`,
+      `The newest ${store.data.unanswered.length} are listed; ${openCount(store.data)} are open.`,
+      hrefFor("messages", { filter: "open" }),
+    ).count = unlisted;
   for (const task of store.data.tasks) {
     if (task.state === "review")
       add(
@@ -188,7 +202,8 @@ function attentionRow(item) {
 }
 function renderAttention() {
   const items = attentionItems();
-  $("attention-count").textContent = items.length ? String(items.length) : "";
+  const total = items.reduce((sum, item) => sum + item.count, 0);
+  $("attention-count").textContent = total ? String(total) : "";
   const host = $("attention");
   const decisions = decisionBlock();
   if (!items.length) {
@@ -238,7 +253,7 @@ function renderMetrics() {
         hrefFor("tasks", { state: "completed" }),
       ],
       [
-        store.data.unanswered.length,
+        openCount(store.data),
         "Open questions / requests",
         hrefFor("messages", { filter: "open" }),
       ],
@@ -352,7 +367,7 @@ function renderShortcuts() {
   const links = [
     [
       "Open questions",
-      store.data.unanswered.length,
+      openCount(store.data),
       hrefFor("messages", { filter: "open" }),
     ],
     ["Blocked tasks", count("blocked"), hrefFor("tasks", { state: "blocked" })],

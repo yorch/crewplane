@@ -158,14 +158,23 @@ async function prepare(ctx) {
   }
 }
 async function messages(ctx) {
-  const files = await readdir(join(ctx.store, "messages"));
-  return (
-    await Promise.all(
-      files
-        .filter((f) => /^[a-f0-9-]{36}\.json$/.test(f))
-        .map((f) => read(join(ctx.store, "messages", f))),
-    )
-  ).sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+  const files = (await readdir(join(ctx.store, "messages"))).filter((f) =>
+    /^[a-f0-9-]{36}\.json$/.test(f),
+  );
+  // Bounded concurrency: tens of thousands of messages must not exhaust
+  // file descriptors under Node (the executable's runtime does not).
+  const found = [];
+  for (let i = 0; i < files.length; i += 256)
+    found.push(
+      ...(await Promise.all(
+        files
+          .slice(i, i + 256)
+          .map((f) => read(join(ctx.store, "messages", f))),
+      )),
+    );
+  return found.sort(
+    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+  );
 }
 async function send(ctx, value) {
   const message = {

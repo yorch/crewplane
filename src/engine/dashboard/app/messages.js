@@ -11,20 +11,104 @@ import {
 } from "./dom.js";
 import { clearButton, hasClearable, syncClear } from "./filters.js";
 import { agentLink, taskLink } from "./links.js";
+import {
+  appendOlder,
+  canLoadOlder,
+  capReached,
+  mergeMessages,
+  OLDER_HISTORY_CAP,
+  olderPath,
+  openCount,
+  THREAD_CACHE,
+  totalCount,
+  unlistedOpen,
+  validThreadId,
+  windowNote,
+} from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, hooks, store } from "./store.js";
 import { timeEl } from "./time.js";
 
-function buildThreadIndex() {
-  const byId = new Map(
-    store.data.messages.map((message) => [message.id, message]),
+// The messages this page can show: the snapshot's bounded window plus whatever
+// was paged in. Search, filters and thread lookups work on these only; the
+// command palette and alerts read the snapshot alone, so nothing paged in here
+// is ever indexed or announced.
+const loadedMessages = () =>
+  mergeMessages(store.data.messages, store.older.messages);
+const fetchedThreadMessages = () =>
+  [...store.threads.values()].flatMap((t) =>
+    t.state === "ok" ? t.messages : [],
   );
+
+const FAILED_OLDER = "Could not load older messages. Try again.";
+async function loadOlder() {
+  const older = store.older;
+  if (older.loading) return;
+  const path = olderPath(store.data, older);
+  if (!path) return;
+  older.loading = true;
+  older.error = null;
+  hooks.render();
+  try {
+    const response = await window.crewplaneFetch(path, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    const page = await response.json();
+    const added = appendOlder(older, page, loadedMessages());
+    // The new rows are older: show them without another click.
+    store.messageLimit += added;
+    older.notice =
+      added === 1
+        ? "Loaded 1 older message."
+        : `Loaded ${added} older messages.`;
+  } catch {
+    older.error = FAILED_OLDER;
+  } finally {
+    older.loading = false;
+    hooks.render();
+  }
+}
+const THREAD_FAILED = "Could not load this thread. Try again.";
+async function fetchThread(id) {
+  if (store.threads.get(id)?.state === "loading") return;
+  store.threads.set(id, { state: "loading", messages: [] });
+  while (store.threads.size > THREAD_CACHE)
+    store.threads.delete(store.threads.keys().next().value);
+  let next;
+  try {
+    const response = await window.crewplaneFetch(
+      `/api/messages?thread=${encodeURIComponent(id)}`,
+      { cache: "no-store", signal: AbortSignal.timeout(15000) },
+    );
+    if (response.status === 404 || response.status === 400)
+      next = { state: "missing", messages: [] };
+    else if (!response.ok) throw new Error(String(response.status));
+    else {
+      const body = await response.json();
+      next = {
+        state: "ok",
+        messages: mergeMessages(
+          Array.isArray(body?.messages) ? body.messages : [],
+        ),
+      };
+    }
+  } catch {
+    next = { state: "error", messages: [] };
+  }
+  if (store.threads.has(id)) store.threads.set(id, next);
+  hooks.render();
+}
+
+function buildThreadIndex(list) {
+  const byId = new Map(list.map((message) => [message.id, message]));
   const children = new Map();
-  for (const message of store.data.messages) {
+  for (const message of list) {
     if (!message.replyTo) continue;
-    const list = children.get(message.replyTo) ?? [];
-    list.push(message);
-    children.set(message.replyTo, list);
+    const siblings = children.get(message.replyTo) ?? [];
+    siblings.push(message);
+    children.set(message.replyTo, siblings);
   }
   return { byId, children };
 }
@@ -111,7 +195,27 @@ function messageRow(message, open, index) {
   row.append(anchor);
   return row;
 }
-function renderMessageList(index) {
+function renderNote(loadedCount, filtered) {
+  const note = $("messages-note");
+  const lines = [];
+  const window = windowNote(store.data, loadedCount);
+  if (window) lines.push(window);
+  const unlisted = unlistedOpen(store.data);
+  if (unlisted)
+    lines.push(
+      `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (the newest ${store.data.unanswered.length} are shown).`,
+    );
+  if (filtered && window)
+    lines.push(
+      "Search and filters apply only to the messages loaded here, not the whole board.",
+    );
+  if (store.older.error) lines.push(store.older.error);
+  else if (store.older.notice) lines.push(store.older.notice);
+  note.hidden = !lines.length;
+  const text = lines.join(" ");
+  if (note.textContent !== text) note.textContent = text;
+}
+function renderMessageList(index, list) {
   const params = store.route.params;
   const limitKey = JSON.stringify([params.q, params.agent, params.phase]);
   if (limitKey !== store.messageLimitKey) {
@@ -123,11 +227,16 @@ function renderMessageList(index) {
   const questions = store.data.unanswered.filter((m) =>
     visibleMessage(m, params),
   );
-  const messages = store.data.messages
-    .filter((m) => visibleMessage(m, params))
-    .toReversed();
-  $("question-count").textContent = String(questions.length);
-  $("message-count").textContent = String(messages.length);
+  const messages = list.filter((m) => visibleMessage(m, params)).toReversed();
+  // Exact board totals unless a filter narrows them to what is loaded.
+  const filtered = hasClearable("messages");
+  $("question-count").textContent = String(
+    filtered ? questions.length : openCount(store.data),
+  );
+  $("message-count").textContent = String(
+    filtered ? messages.length : totalCount(store.data),
+  );
+  renderNote(list.length, filtered);
   $("messages-open").setAttribute("aria-pressed", String(showOpen));
   $("messages-all").setAttribute("aria-pressed", String(!showOpen));
   $("questions").hidden = !showOpen;
@@ -138,13 +247,13 @@ function renderMessageList(index) {
     return node;
   };
   if (showOpen) {
-    const list = el("ol", undefined, "message-rows");
-    list.append(...questions.map((m) => messageRow(m, true, index)));
+    const rows = el("ol", undefined, "message-rows");
+    rows.append(...questions.map((m) => messageRow(m, true, index)));
     const decisions = decisionBlock();
     $("questions").replaceChildren(
       ...(decisions ? [decisions] : []),
       questions.length
-        ? list
+        ? rows
         : emptyNode(
             "No open questions in this view.",
             "Questions and requests appear here until they receive an answer.",
@@ -153,11 +262,37 @@ function renderMessageList(index) {
     $("messages").replaceChildren();
   } else {
     const visible = messages.slice(0, store.messageLimit);
-    const list = el("ol", undefined, "message-rows");
-    list.append(...visible.map((m) => messageRow(m, openIds.has(m.id), index)));
+    const rows = el("ol", undefined, "message-rows");
+    rows.append(...visible.map((m) => messageRow(m, openIds.has(m.id), index)));
     const nodes = [
-      messages.length ? list : emptyNode("No messages in this view."),
+      messages.length ? rows : emptyNode("No messages in this view."),
     ];
+    if (messages.length <= visible.length && capReached(store.older))
+      nodes.push(
+        el(
+          "p",
+          `Loaded history is capped at ${OLDER_HISTORY_CAP} older messages to keep this page responsive; ${Math.max(0, totalCount(store.data) - list.length)} older messages are not loaded.`,
+          "note",
+        ),
+      );
+    else if (
+      messages.length <= visible.length &&
+      canLoadOlder(store.data, store.older)
+    ) {
+      const load = el(
+        "button",
+        store.older.loading
+          ? "Loading older messages…"
+          : `Load older messages (${Math.max(0, totalCount(store.data) - list.length)} not loaded)`,
+        "more-button",
+      );
+      load.type = "button";
+      load.dataset.focusKey = "messages-more";
+      load.id = "messages-load-older";
+      if (store.older.loading) load.setAttribute("aria-disabled", "true");
+      load.addEventListener("click", loadOlder);
+      nodes.push(load);
+    }
     if (messages.length > visible.length) {
       const more = el("button", "Show older messages", "more-button");
       more.type = "button";
@@ -195,14 +330,35 @@ function renderThreadDetail(index) {
   const rootId = resolveThreadRoot(index, id);
   pane.setAttribute("aria-labelledby", "thread-detail-title");
   if (!rootId) {
-    pane.replaceChildren(
-      close,
-      detailHeading("Thread unavailable", "thread-detail-title"),
-      emptyState(
-        "This conversation is not in the current snapshot.",
-        "It may be older than the retained message history.",
-      ),
-    );
+    // Not in the bounded window or the loaded history: ask the server for the
+    // whole thread once (a valid id only; anything else is simply not found).
+    const fetched = validThreadId(id) ? store.threads.get(id) : null;
+    if (validThreadId(id) && !fetched) fetchThread(id);
+    const state = !validThreadId(id)
+      ? "missing"
+      : (fetched?.state ?? "loading");
+    const blocks = [close, detailHeading("Thread", "thread-detail-title")];
+    if (state === "loading")
+      blocks.push(
+        emptyState("Loading thread…", "Fetching an older conversation."),
+      );
+    else if (state === "error") {
+      const retry = el("button", "Try again", "text-button");
+      retry.type = "button";
+      retry.dataset.focusKey = "thread-retry";
+      retry.addEventListener("click", () => {
+        store.threads.delete(id);
+        hooks.render();
+      });
+      blocks.push(emptyState(THREAD_FAILED), retry);
+    } else
+      blocks.push(
+        emptyState(
+          "Thread not found",
+          "No message with this id is on the board, or it was removed.",
+        ),
+      );
+    pane.replaceChildren(...blocks);
     return;
   }
   const thread = collectThread(index, rootId);
@@ -260,7 +416,12 @@ function renderThreadDetail(index) {
 }
 export function renderMessages() {
   syncClear("messages");
-  const index = buildThreadIndex();
-  renderMessageList(index);
-  renderThreadDetail(index);
+  const list = loadedMessages();
+  renderMessageList(buildThreadIndex(list), list);
+  const found = fetchedThreadMessages();
+  renderThreadDetail(
+    found.length
+      ? buildThreadIndex(mergeMessages(list, found))
+      : buildThreadIndex(list),
+  );
 }

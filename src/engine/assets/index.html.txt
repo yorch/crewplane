@@ -207,6 +207,7 @@
                 <button id="messages-clear" class="text-button" type="button" hidden>Clear filters</button>
               </div>
             </fieldset>
+            <p id="messages-note" class="note messages-note" role="status" hidden></p>
             <div id="messages-split" class="split split-even">
               <div class="split-main">
                 <div id="questions" class="message-list"></div>

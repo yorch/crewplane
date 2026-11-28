@@ -1,6 +1,8 @@
 // Shared mutable dashboard state and the few late-bound hooks that let lower
 // modules (router, api, filters) ask for a render without importing the view
 // layer, which would create import cycles. dashboard.js wires the hooks once.
+import { createOlder } from "./messages-core.js";
+
 export const $ = (id) => document.getElementById(id);
 
 export const store = {
@@ -17,6 +19,10 @@ export const store = {
   appliedAt: 0,
   internalNavigation: false,
   messageLimit: 100,
+  /** Older messages paged in through /api/messages (never part of `data`). */
+  older: createOlder(),
+  /** Threads fetched for a deep link outside the bounded snapshot: id -> {state, messages}. */
+  threads: new Map(),
   messageLimitKey: "",
   filterMemory: {},
   scrollMemory: new Map(),

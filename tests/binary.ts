@@ -635,12 +635,57 @@ try {
     "/api/evidence/count",
     "/api/control-log?before=5",
     "/api/events",
+    "/api/messages",
   ])
     assert.equal(
       (await fetch(`http://127.0.0.1:${port}${path}`)).status,
       401,
       path,
     );
+  // Message paging: bounded, newest first, strict parameters, GET only.
+  const page = (await (await dget("/api/messages?limit=2")).json()) as {
+    messages: Array<{ id: string; at: string; text: string }>;
+    nextCursor: string | null;
+    hasMore: boolean;
+    total: number;
+  };
+  assert(page.total >= 3, `messages on the board: ${page.total}`);
+  assert.equal(page.messages.length, 2);
+  assert(page.messages[0] && page.messages[1]);
+  assert(page.messages[0].at >= page.messages[1].at);
+  assert.equal(page.hasMore, true);
+  assert.equal(typeof page.nextCursor, "string");
+  const older = (await (
+    await dget(`/api/messages?limit=100&before=${page.nextCursor}`)
+  ).json()) as { messages: Array<{ id: string }>; total: number };
+  assert(older.messages.length >= 1);
+  assert(!older.messages.some((m) => m.id === page.messages[0]?.id));
+  assert.equal(older.total, page.total);
+  const threadReply = await dget(`/api/messages?thread=${page.messages[0].id}`);
+  assert.equal(threadReply.status, 200);
+  assert.equal((await dget("/api/messages?limit=101")).status, 400);
+  assert.equal((await dget("/api/messages?before=%3Cscript%3E")).status, 400);
+  assert.equal(
+    (
+      await dget(
+        `/api/messages?thread=${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}`,
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await fetch(`http://127.0.0.1:${port}/api/messages`, {
+        method: "POST",
+        headers: { "x-crewplane-session": token },
+      })
+    ).status,
+    405,
+  );
+  assert.equal(
+    (await dget("/api/messages", { Origin: "https://example.invalid" })).status,
+    403,
+  );
   const effective = (await (await dget("/api/config")).json()) as {
     version: number;
     lanes: unknown[];

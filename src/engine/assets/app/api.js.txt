@@ -1,3 +1,4 @@
+import { retainSlidOut } from "./messages-core.js";
 import { $, hooks, store } from "./store.js";
 import { date, refreshRelativeTimes } from "./time.js";
 
@@ -148,6 +149,8 @@ export function applySnapshot(next, { stream = false } = {}) {
   const firstLoad = !store.data;
   const previous = store.data;
   if (signature !== store.fingerprint) {
+    // Keep the history paged in below the window gap-free as it slides.
+    retainSlidOut(store.older, previous, next);
     store.data = next;
     try {
       hooks.commitSnapshot(firstLoad);

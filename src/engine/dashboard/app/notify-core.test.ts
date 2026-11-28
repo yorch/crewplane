@@ -469,3 +469,22 @@ describe("alert click targets", () => {
     expect(alertTarget([])).toBe(ALERT_TARGETS.supervisor);
   });
 });
+
+describe("alerts read only the snapshot's open list", () => {
+  it("never take question facts from the bounded message list or paged history", () => {
+    const old = (n: number) => ({ id: `old-${n}`, kind: "question" });
+    const data = {
+      // Thousands of older open-looking messages in the window or paged in
+      // must not become facts; only `unanswered` does.
+      messages: Array.from({ length: 5000 }, (_, n) => old(n)),
+      unanswered: [{ id: "open-1" }, { id: "open-2" }],
+      messageCounts: { unanswered: 50000 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    expect(factsFromSnapshot(data, null).questions).toEqual([
+      "open-1",
+      "open-2",
+    ]);
+  });
+});

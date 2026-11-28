@@ -4,6 +4,7 @@ import { configResource } from "./aux.js";
 import { el } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
 import { renderMessages } from "./messages.js";
+import { openCount } from "./messages-core.js";
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
 import { applyLateScroll } from "./reload-state.js";
@@ -25,7 +26,7 @@ function renderChrome() {
   };
   const blocked = store.data.tasks.filter((t) => t.state === "blocked").length;
   setCount("tasks", blocked, "blocked", blocked ? "danger" : "");
-  setCount("messages", store.data.unanswered.length, "open", "warning");
+  setCount("messages", openCount(store.data), "open", "warning");
   const running = (store.data.headless?.lanes ?? []).filter(
     (lane) => lane.status === "running",
   ).length;

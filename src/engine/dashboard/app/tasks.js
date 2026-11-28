@@ -16,6 +16,7 @@ import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
+import { taskCount } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, compactLayout, store } from "./store.js";
 import { timeEl } from "./time.js";
@@ -267,7 +268,7 @@ function renderTaskDetail() {
   actions.append(
     link(
       hrefFor("messages", { filter: "all", q: task.id }),
-      `All messages (${messages.length})`,
+      `All messages (${taskCount(store.data, task.id, messages.length)})`,
     ),
     link(hrefFor("runs", { task: task.id }), "Runs for this task"),
     ...[evidenceLink(task.id)].filter(Boolean),
