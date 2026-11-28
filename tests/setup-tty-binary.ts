@@ -15,7 +15,8 @@ import { join, resolve } from "node:path";
 
 /**
  * Drives the COMPILED `dist/crewplane setup` wizard inside a real pseudo-terminal
- * (Bun.spawn with `terminal`), once with colour and once with NO_COLOR, and
+ * (Bun.spawn with `terminal`): colour with digit-key menus, NO_COLOR with
+ * arrow-key menus, and CREWPLANE_SETUP_PLAIN=1 with typed menus. Each run
  * checks that the wizard cancels cleanly with nothing installed. The fake
  * harness executables are never run: setup only checks them.
  */
@@ -117,6 +118,7 @@ async function runWizard(
   label: string,
   env: Record<string, string>,
   root: string,
+  menus: "digits" | "arrows" | "typed",
 ): Promise<Transcript> {
   let raw = "";
   const decoder = new TextDecoder();
@@ -179,8 +181,26 @@ async function runWizard(
   };
   try {
     // Template: menu, then the mixed-template reviewer menu.
-    await answer("Choice (number or name)", "template menu", "4");
-    await answer("Choice (number or name)", "reviewer harness menu", "2");
+    // Menus: arrow-key selection on a TTY, typed choices with
+    // CREWPLANE_SETUP_PLAIN=1. Option 4 is mixed, reviewer option 2 is pi;
+    // 0 accepts the default.
+    const menu = async (question: string, what: string, pick: number) => {
+      await waitFor(question, what);
+      const typed = pick ? String(pick) : "";
+      if (menus === "typed")
+        return answer("Choice (number or name)", what, typed);
+      // Every menu marks its default; once it is drawn, keys may arrive.
+      await waitFor("(default)", what);
+      if (menus === "digits" || pick === 0) terminal.write(`${typed}\r`);
+      // Home, then Down (pick - 1) times.
+      else terminal.write(`${ESC}[H${`${ESC}[B`.repeat(pick - 1)}\r`);
+    };
+    const settled = (line: string) =>
+      menus === "typed" ? Promise.resolve() : waitFor(line, `settled ${line}`);
+    await menu("Template:", "template menu", 4);
+    await settled("Template: mixed");
+    await menu("Reviewer harness:", "reviewer harness menu", 2);
+    await settled("Reviewer harness: pi");
     // Executables (claude then pi; Enter keeps the detected path).
     await answer(
       "Absolute path to the claude executable",
@@ -192,7 +212,7 @@ async function runWizard(
     await answer("Claude model (", "Claude model", "claude-opus-5-5");
     await answer("Pi model as PROVIDER/MODEL (blank", "Pi model", "");
     // Claude lane settings: permission mode menu, then MCP, settings sources, cost.
-    await answer("Choice (number or name)", "permission mode menu", "");
+    await menu("Permission mode for implementer", "permission mode menu", 0);
     await answer("MCP servers: strict or inherit", "MCP servers", "");
     await answer("Settings sources (comma list", "settings sources", "");
     await answer("Max spend per Claude run", "max spend", "");
@@ -231,7 +251,7 @@ const run = (label: string, extra: Record<string, string>) => {
 try {
   // (a) default colour.
   const colour = run("colour", {});
-  const coloured = await runWizard("colour", colour.env, colour.root);
+  const coloured = await runWizard("colour", colour.env, colour.root, "digits");
   assert.equal(coloured.code, 1, `colour run exit code\n${coloured.plain}`);
   assert.match(coloured.plain, /Setup cancelled/);
   assert.match(
@@ -255,7 +275,7 @@ try {
 
   // (b) NO_COLOR: no colour SGR, same text.
   const plain = run("no-color", { NO_COLOR: "1" });
-  const mono = await runWizard("no-color", plain.env, plain.root);
+  const mono = await runWizard("no-color", plain.env, plain.root, "arrows");
   assert.equal(mono.code, 1, `NO_COLOR run exit code\n${mono.plain}`);
   assert.match(mono.plain, /Setup cancelled/);
   const sgrParams = [...mono.raw.matchAll(SGR)].map((m) => m[1] ?? "");
@@ -277,9 +297,25 @@ try {
     [],
     "NO_COLOR run installed a config",
   );
+
+  // (c) CREWPLANE_SETUP_PLAIN=1 keeps the typed menus on a real terminal.
+  const typed = run("plain-menus", { CREWPLANE_SETUP_PLAIN: "1" });
+  const typedRun = await runWizard(
+    "plain-menus",
+    typed.env,
+    typed.root,
+    "typed",
+  );
+  assert.equal(typedRun.code, 1, `typed-menu run exit code\n${typedRun.plain}`);
+  assert.match(typedRun.plain, /Setup cancelled/);
+  assert.deepEqual(
+    installedConfigs(typed.state),
+    [],
+    "typed run installed a config",
+  );
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
 console.log(
-  "setup wizard in a pseudo-terminal: colour and NO_COLOR runs cancelled cleanly",
+  "setup wizard in a pseudo-terminal: digit, arrow-key and typed menus, colour and NO_COLOR runs cancelled cleanly",
 );
