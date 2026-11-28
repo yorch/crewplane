@@ -247,7 +247,12 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
   const canvas = make("div");
   canvas.className = "relay-graph-canvas";
   canvas.setAttribute("aria-hidden", "true");
-  const svg = svgElement("svg", { class: "relay-graph-svg" }, canvas);
+  const svg = svgElement(
+    "svg",
+    // The nodes drawn here are also buttons in the list beside the diagram.
+    { class: "relay-graph-svg", "data-touch-exempt": "equivalent" },
+    canvas,
+  );
   const nodesHost = make("div");
   nodesHost.className = "relay-graph-nodes";
   const details = make("details");

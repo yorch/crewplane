@@ -2220,66 +2220,7 @@ it("gives every control and landmark in the new views an accessible name and val
   await close(opened);
 });
 
-it("meets touch target sizes and keeps selected state visible in forced colors", async () => {
-  const opened = await open("#/setup", {
-    width: 390,
-    height: 844,
-    touch: true,
-  });
-  const { page } = opened;
-  // Every interactive element on screen, not a hand-picked list: links,
-  // summaries, buttons, selects and inputs (a checkbox counts through its
-  // label, the thing a finger actually hits). One evaluate queries and
-  // measures, so a re-render cannot detach a node between the two steps.
-  const smallTargets = () =>
-    page.evaluate(() => {
-      const roots = [
-        document.querySelector(".view:not([hidden])"),
-        document.querySelector("dialog[open]"),
-        document.querySelector("#primary-nav"),
-      ].filter(Boolean) as HTMLElement[];
-      const found: string[] = [];
-      for (const root of roots)
-        for (const node of root.querySelectorAll(
-          "a[href], summary, input, button, select, textarea",
-        )) {
-          const style = getComputedStyle(node);
-          if (style.visibility === "hidden" || style.display === "none")
-            continue;
-          if (
-            node.closest("[hidden]") ||
-            (node as HTMLInputElement).type === "hidden"
-          )
-            continue;
-          const target =
-            node instanceof HTMLInputElement &&
-            ["checkbox", "radio"].includes(node.type)
-              ? (node.closest("label") ?? node)
-              : node;
-          const rect = target.getBoundingClientRect();
-          if (rect.width === 0 || rect.height === 0) continue;
-          if (rect.height < 43.5)
-            found.push(
-              `${node.tagName.toLowerCase()}.${(node as HTMLElement).className}[${(node.textContent ?? "").trim().slice(0, 24)}]:${Math.round(rect.height)}`,
-            );
-        }
-      return found;
-    });
-  for (const hash of [
-    "#/setup",
-    "#/usage",
-    "#/evidence",
-    `#/evidence?artifact=${fixture.artifacts[0]}`,
-    "#/audit",
-    "#/audit?seq=4",
-    "#/tasks?task=CP-101",
-  ]) {
-    await go(page, hash);
-    await page.waitForFunction((h) => window.location.hash === h, hash);
-    await page.waitForTimeout(900);
-    await expect.poll(smallTargets, { message: hash }).toEqual([]);
-  }
-  await close(opened);
+it("keeps selected state visible in forced colors (target sizes: dashboard-touch-browser.test.ts)", async () => {
   const forced = await open("#/audit?seq=4", {
     prepare: (page) => page.emulateMedia({ forcedColors: "active" }),
   });
