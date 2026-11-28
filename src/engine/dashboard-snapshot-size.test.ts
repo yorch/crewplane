@@ -111,3 +111,70 @@ describe("snapshot size with large message text", () => {
     ).toBe(false);
   }, 60000);
 });
+
+describe("snapshot size with hostile metadata", () => {
+  // The claim "message history cannot by itself take the page off live" must
+  // hold for hand-written records too: every metadata field is limited in
+  // UTF-8 bytes. 2,000 open questions and 2,500 replies, each field at and
+  // beyond its limit, all distinct so that the count tables fill as well.
+  const uuidOf = (n: number) =>
+    `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+  const worst = async (fill: (k: number, width: number) => string) => {
+    const root = makeProject("crewplane-snapmeta-");
+    roots.push(root);
+    const dir = `${discoverProject(root).store}/messages`;
+    mkdirSync(dir, { recursive: true });
+    const records: Fixture[] = [];
+    let n = 0;
+    const text = "€".repeat(2000);
+    for (let k = 0; k < 2000; k++)
+      records.push({
+        id: uuidOf(n),
+        at: atSecond(n++),
+        from: fill(k, 64),
+        to: fill(k + 1, 64),
+        kind: "question",
+        task: fill(k, 120),
+        replyTo: null,
+        text,
+        reviewCommit: fill(k, 64),
+        assignmentId: fill(k, 64),
+      });
+    for (let k = 0; k < 2500; k++)
+      records.push({
+        id: uuidOf(n),
+        at: atSecond(n++),
+        from: fill(k, 64),
+        to: fill(k, 64),
+        kind: fill(k, 32),
+        task: fill(k + 7, 120),
+        replyTo: uuidOf(1999 - (k % 1000)),
+        text,
+        reviewCommit: fill(k, 64),
+        assignmentId: fill(k, 64),
+      });
+    await writeMessageFiles(dir, records);
+    const data = await dashboardView(root);
+    return { data, bytes: Buffer.byteLength(JSON.stringify(data)) };
+  };
+  // Distinct values whose every character is as costly as it can be.
+  const cjk = (k: number, width: number) =>
+    String.fromCharCode(0x4e00 + (k % 2000)).repeat(width - 6) +
+    String(100000 + k);
+  const quotes = (k: number, width: number) =>
+    '"'.repeat(width - 6) + String(100000 + k);
+
+  it("4,500 records of 3-byte characters in every field (9.89 MiB before)", async () => {
+    const { data, bytes } = await worst(cjk);
+    console.info(`[measure] 3-byte metadata: ${mib(bytes)}`);
+    expect(bytes).toBeLessThan(MAX_EVENT_BYTES * 0.75);
+    expect(data.messages.some((m) => m.metaTruncated)).toBe(true);
+    expect(data.messageCounts.total).toBe(4500);
+  }, 240000);
+
+  it("4,500 records of quote characters, which JSON doubles (7.56 MiB before)", async () => {
+    const { bytes } = await worst(quotes);
+    console.info(`[measure] quote metadata: ${mib(bytes)}`);
+    expect(bytes).toBeLessThan(MAX_EVENT_BYTES * 0.85);
+  }, 240000);
+});

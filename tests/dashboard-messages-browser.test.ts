@@ -700,7 +700,10 @@ it("a failed fetch of the earlier part of a thread says so and offers a retry th
   await page.close();
 }, 120000);
 
-it("the new buttons are at least 44px tall on a touch screen at 390px", async () => {
+// The app-wide coarse-pointer rule (the zero-specificity `:where(...)` block in
+// dashboard.css, #39) gives every control 44px; these buttons are measured as
+// rendered, so the test also catches one that opts out of it.
+it("the new buttons get the app-wide 44px touch target on a touch screen at 390px", async () => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -717,9 +720,10 @@ it("the new buttons are at least 44px tall on a touch screen at 390px", async ()
     const tall = async (selector: string) => {
       const box = await page.locator(selector).first().boundingBox();
       expect(box, selector).not.toBeNull();
-      expect((box?.height ?? 0) >= 43.5, `${selector} ${box?.height}`).toBe(
-        true,
-      );
+      expect(
+        (box?.height ?? 0) >= 43.5,
+        `${selector} is ${box?.height}px tall; the app-wide coarse-pointer rule gives 44px`,
+      ).toBe(true);
     };
     // "Load older open questions" (Open tab) and "Load older messages".
     await page.evaluate(() => {

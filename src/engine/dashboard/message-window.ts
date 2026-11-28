@@ -22,12 +22,41 @@ export const MESSAGE_EXTRA_CAP = 2000;
 export const MESSAGE_ASSIGNMENT_CAP = 20;
 /** Longest message body the snapshot and paging carry; longer text is cut (the board file is untouched). */
 export const MESSAGE_TEXT_MAX = 20000;
-/** Largest message record the dashboard reads: a bigger file is not read (the snapshot and the paging reader both skip it). */
+/** Largest message file, in bytes, the dashboard reads: a bigger file is not read (the snapshot and the paging reader both skip it). */
 export const MESSAGE_FILE_MAX = 1024 * 1024;
 /**
- * Bytes a raw record takes, estimated without serializing the usual case (a
- * record of short strings): enough to tell a megabyte record from a normal one.
+ * The ONE rule for which message files the dashboard reads, applied by the
+ * snapshot (from one directory listing and a stat of each file) and by the
+ * paging reader (from the open handle) alike, so their totals agree:
+ *
+ * - the entry is a regular file (never a symbolic link or anything special);
+ * - its size in BYTES on disk is at most MESSAGE_FILE_MAX;
+ * - its name is `<id>.json` for the id the record carries (the board's own
+ *   store convention; a record under another name is not what a walk or
+ *   `?id=` can reach).
+ *
+ * `bytes` is null when the size is not known (then only the other parts apply).
+ * Core's reader follows links and reads any size, so this is deliberately
+ * stricter: what it leaves out is counted (`messagesUnreadable`), never hidden.
  */
+export function readableMessageFile(file: {
+  name: string;
+  id: unknown;
+  bytes: number | null;
+  isRegular: boolean;
+}): boolean {
+  if (!file.isRegular) return false;
+  if (file.bytes !== null && file.bytes > MESSAGE_FILE_MAX) return false;
+  return typeof file.id === "string" && file.name === `${file.id}.json`;
+}
+/**
+ * A record's size in bytes when no file size is known: the JSON a plain record
+ * takes, estimated without serializing the usual case (a record of short
+ * strings) and measured for real once the estimate passes
+ * MESSAGE_ESTIMATE_EXACT_FROM (one UTF-16 unit is at most 6 bytes of JSON, a
+ * control character, so below that threshold a record cannot reach 1 MiB).
+ */
+export const MESSAGE_ESTIMATE_EXACT_FROM = Math.floor((1024 * 1024) / 6);
 export function recordBytes(raw: unknown): number {
   if (typeof raw !== "object" || raw === null) return 0;
   let bytes = 2;
@@ -38,7 +67,9 @@ export function recordBytes(raw: unknown): number {
       bytes += JSON.stringify(value).length;
     else bytes += 8;
   }
-  return bytes;
+  return bytes > MESSAGE_ESTIMATE_EXACT_FROM
+    ? Buffer.byteLength(JSON.stringify(raw))
+    : bytes;
 }
 /** The board's own limit on a message body: `GET /api/messages?id=` can return all of it. */
 export const MESSAGE_FULL_MAX = 32768;
@@ -103,6 +134,32 @@ const text = (value: unknown, max: number): string | null =>
   typeof value === "string"
     ? cutText(value.replace(controls, ""), max).replace(lone, "\ufffd")
     : null;
+/** `value` cut to at most `max` UTF-8 bytes at a character boundary (a fresh string). */
+export function cutBytes(value: string, max: number): string {
+  const bytes = Buffer.from(value, "utf8");
+  if (bytes.length <= max) return value;
+  let end = max;
+  while (end > 0 && ((bytes[end] as number) & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8");
+}
+/**
+ * Longest metadata field the snapshot and paging carry, in UTF-8 bytes. A
+ * character is up to 3 bytes (and a quote 2 in JSON), so a field limited only
+ * in characters could cost 192 bytes at 64 characters; with 4,500 hand-written
+ * records that put the snapshot at 9.9 MiB. Real values are ASCII ids written
+ * by the CLI and far shorter; a longer one is cut and the message is flagged
+ * `metaTruncated`.
+ */
+export const META_BYTES = {
+  from: 64,
+  to: 64,
+  kind: 32,
+  task: 96,
+  replyTo: 64,
+  reviewCommit: 64,
+  assignmentId: 64,
+} as const;
+
 const validAt = (at: string) =>
   at.length <= 40 && !at.includes("|") && Number.isFinite(Date.parse(at));
 
@@ -125,21 +182,30 @@ export function projectMessage(
   // ever counted: a message needs a UUID-shaped id and a parseable time.
   if (!id || !uuid.test(id) || at === null || !validAt(at)) return null;
   const body = typeof m.text === "string" ? m.text.replace(controls, "") : "";
+  let metaTruncated = false;
+  const meta = (value: unknown, max: number): string | null => {
+    if (typeof value !== "string") return null;
+    const stripped = value.replace(controls, "");
+    const cut = cutBytes(cutText(stripped, max), max).replace(lone, "\ufffd");
+    if (cut.length < stripped.length) metaTruncated = true;
+    return cut;
+  };
   const out: Message = {
     id,
     at,
-    from: text(m.from, 64) ?? "",
-    to: text(m.to, 64) ?? "",
-    kind: text(m.kind, 32) ?? "",
-    task: text(m.task, 128),
-    replyTo: text(m.replyTo, 64),
+    from: meta(m.from, META_BYTES.from) ?? "",
+    to: meta(m.to, META_BYTES.to) ?? "",
+    kind: meta(m.kind, META_BYTES.kind) ?? "",
+    task: meta(m.task, META_BYTES.task),
+    replyTo: meta(m.replyTo, META_BYTES.replyTo),
     text: text(body, max) ?? "",
   };
   if (body.length > max) out.textTruncated = true;
-  const review = text(m.reviewCommit, 64);
+  const review = meta(m.reviewCommit, META_BYTES.reviewCommit);
   if (review) out.reviewCommit = review;
-  const assignment = text(m.assignmentId, 64);
+  const assignment = meta(m.assignmentId, META_BYTES.assignmentId);
   if (assignment) out.assignmentId = assignment;
+  if (metaTruncated) out.metaTruncated = true;
   return out;
 }
 
@@ -539,13 +605,19 @@ export interface MessagesPage {
 const openSets = new WeakMap<readonly Message[], Set<string>>();
 /**
  * Ids of the open questions and requests of `all`: the board's own rule (a
- * question or request is open until an answer replies to it). Memoized per
- * list, which the reader shares between requests.
+ * question or request is open until an answer replies to it). Core reads
+ * every message file, so an answer the dashboard does not read (a link, an
+ * oversized or misnamed file) still counts: `elsewhere` holds the ids such
+ * answers reply to. Memoized per list, which the reader shares between
+ * requests (`elsewhere` belongs to that list).
  */
-export function openIds(all: readonly Message[]): ReadonlySet<string> {
+export function openIds(
+  all: readonly Message[],
+  elsewhere: ReadonlySet<string> = new Set(),
+): ReadonlySet<string> {
   const known = openSets.get(all);
   if (known) return known;
-  const answered = new Set<string>();
+  const answered = new Set<string>(elsewhere);
   for (const m of all)
     if (m.kind === "answer" && m.replyTo) answered.add(m.replyTo);
   const open = new Set<string>();
@@ -563,8 +635,9 @@ export function openIds(all: readonly Message[]): ReadonlySet<string> {
 export function pageMessages(
   all: readonly Message[],
   q: MessagesQuery,
+  answeredElsewhere?: ReadonlySet<string>,
 ): MessagesPage {
-  const open = q.open ? openIds(all) : null;
+  const open = q.open ? openIds(all, answeredElsewhere) : null;
   const matches = (m: Message) =>
     (q.task === null || m.task === q.task) &&
     (q.agent === null || m.from === q.agent || m.to === q.agent) &&

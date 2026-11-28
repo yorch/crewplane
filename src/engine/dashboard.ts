@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { dashboardInput, plannedTasks, snapshot } from "../board.ts";
@@ -59,7 +58,9 @@ import {
   type SseSink,
 } from "./dashboard/live.ts";
 import {
+  answersNotListed,
   createMessageReader,
+  listMessageFiles,
   ReadFailed,
   StillLoading,
 } from "./dashboard/message-store.ts";
@@ -88,32 +89,13 @@ export async function dashboardView(
   root: string,
   options: Parameters<typeof dashboardInput>[1] = {},
 ) {
+  // The store comes from the board read itself: no second discovery.
   const { view, context } = await dashboardInput(root, options);
   return dashboardSnapshot(
     view,
     context,
-    await regularMessageIds(await storeOf(root)),
+    await listMessageFiles(context.store),
   );
-}
-
-/**
- * Ids of the regular message files, from one directory listing with entry
- * types, so the snapshot applies the same rule as the paging reader (links and
- * anything that is not a regular file are not read) without a stat per file.
- * Null when the directory cannot be listed: nothing is then excluded.
- */
-async function regularMessageIds(store: string): Promise<Set<string> | null> {
-  let entries: Dirent[];
-  try {
-    entries = await readdir(join(store, "messages"), { withFileTypes: true });
-  } catch {
-    return null;
-  }
-  const ids = new Set<string>();
-  for (const entry of entries)
-    if (entry.isFile() && /^[a-f0-9-]{36}\.json$/.test(entry.name))
-      ids.add(entry.name.slice(0, -5));
-  return ids;
 }
 
 const tokenMatches = (given: unknown, expected: string) => {
@@ -589,7 +571,7 @@ export function createDashboard(
               if (!page) return json({ error: "Thread not found" }, 404);
               return json(page);
             }
-            return json(pageMessages(list, query));
+            return json(pageMessages(list, query, answersNotListed(list)));
           } catch (error) {
             if (error instanceof StillLoading || error instanceof ReadFailed)
               return retry();

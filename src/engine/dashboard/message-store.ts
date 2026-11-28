@@ -1,14 +1,14 @@
-import { constants } from "node:fs";
+import { constants, type Dirent } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Message } from "../../contracts.ts";
 import {
   compareMessages,
   cutText,
-  MESSAGE_FILE_MAX,
   MESSAGE_FULL_MAX,
   MESSAGE_TEXT_MAX,
   projectMessage,
+  readableMessageFile,
 } from "./message-window.ts";
 
 /**
@@ -34,7 +34,10 @@ import {
  *   that instant (a coarse file system clock could otherwise hide a later
  *   write). Messages are write-once, so a file never changes in place.
  * - a file is skipped only when it is gone (ENOENT), a symlink, not a regular
- *   file, over 1 MiB, not JSON or not a message. Any other failure (too many
+ *   file, over 1 MiB (by its size in bytes), not named `<id>.json` for its own
+ *   id, not JSON or not a message (the one rule is `readableMessageFile`, shared
+ *   with the snapshot). A skipped file that is an answer still counts as one for
+ *   the open filter (`answersNotListed`), as it does for core. Any other failure (too many
  *   open files, I/O or permission errors) fails the whole read with
  *   `ReadFailed`; a partial list is never returned or cached.
  * - the cached list has a byte budget: when the estimate passes it, the text
@@ -81,32 +84,160 @@ const code = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
 const gone = (error: unknown) =>
   ["ENOENT", "ELOOP", "EMLINK"].includes(code(error) ?? "");
 
-async function readOne(
+/** Largest unreadable file still opened, only to learn which question it answers. */
+const ANSWER_PROBE_MAX = 16 * 1024 * 1024;
+const idShape = /^[a-f0-9-]{36}$/;
+
+/** The id a record answers (`kind: "answer"`, `replyTo`), whatever else is wrong with it. */
+function answerOf(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { kind, replyTo } = raw as Record<string, unknown>;
+  return kind === "answer" &&
+    typeof replyTo === "string" &&
+    idShape.test(replyTo)
+    ? replyTo
+    : null;
+}
+
+/**
+ * A file the dashboard does not read as a message (a link, not a regular file,
+ * over 1 MiB, misnamed, not a valid message) can still be an answer, and core
+ * reads it: so that the open filter agrees with core, such a file is opened
+ * once (a link followed, a regular file up to ANSWER_PROBE_MAX) only to learn
+ * which question it answers. Nothing else is taken from it.
+ */
+async function probeAnswer(
   fs: MessageFs,
   path: string,
+): Promise<string | null> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const info = await fs.stat(path);
+    if (!info.isFile() || info.size > ANSWER_PROBE_MAX) return null;
+    handle = await fs.open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.size > ANSWER_PROBE_MAX) return null;
+    return answerOf(JSON.parse(await handle.readFile("utf8")));
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+interface ReadResult {
+  message: Message | null;
+  /** The question a file the dashboard does not read as a message answers. */
+  answered: string | null;
+}
+const nothing: ReadResult = { message: null, answered: null };
+
+async function readOne(
+  fs: MessageFs,
+  directory: string,
+  name: string,
   max: number,
-): Promise<Message | null> {
+): Promise<ReadResult> {
+  const path = join(directory, name);
+  const stem = name.slice(0, -".json".length);
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   let raw: string;
+  let bytes: number;
   try {
     handle = await fs.open(
       path,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const info = await handle.stat();
-    if (!info.isFile() || info.size > MESSAGE_FILE_MAX) return null;
+    bytes = info.size;
+    if (
+      !readableMessageFile({ name, id: stem, bytes, isRegular: info.isFile() })
+    ) {
+      await handle.close().catch(() => undefined);
+      handle = undefined;
+      return { message: null, answered: await probeAnswer(fs, path) };
+    }
     raw = await handle.readFile("utf8");
   } catch (error) {
-    if (gone(error)) return null;
-    throw error;
+    if (!gone(error)) throw error;
+    // A link (O_NOFOLLOW) is unreadable here but core follows it.
+    return code(error) === "ENOENT"
+      ? nothing
+      : { message: null, answered: await probeAnswer(fs, path) };
   } finally {
     await handle?.close().catch(() => undefined);
   }
+  let parsed: unknown;
   try {
-    return projectMessage(JSON.parse(raw), max);
+    parsed = JSON.parse(raw);
   } catch {
-    return null; // not JSON: skipped by design
+    return nothing; // not JSON: skipped by design
   }
+  const message = projectMessage(parsed, max);
+  if (
+    message &&
+    readableMessageFile({ name, id: message.id, bytes, isRegular: true })
+  )
+    return { message, answered: null };
+  // Not a message the dashboard shows (no usable id or time, or filed under
+  // another name): core still counts it, so an answer still answers.
+  return { message: null, answered: answerOf(parsed) };
+}
+
+/**
+ * Ids that answers the dashboard does not list as messages reply to (links,
+ * oversized or misnamed files), per list the reader returned: core counts
+ * them, so the open filter must too.
+ */
+const answeredElsewhere = new WeakMap<readonly Message[], Set<string>>();
+export const answersNotListed = (
+  list: readonly Message[],
+): ReadonlySet<string> => answeredElsewhere.get(list) ?? new Set();
+
+export interface MessageFileInfo {
+  bytes: number;
+  isRegular: boolean;
+}
+/**
+ * What is on disk for the snapshot's one rule: the message files of `store`
+ * by name, from one typed directory listing and one `stat` of each regular
+ * file (at most 256 at once). Null when the listing or a stat fails (the
+ * snapshot then falls back to a size estimate); a file that vanishes meanwhile
+ * is left out.
+ */
+export async function listMessageFiles(
+  store: string,
+  fs: Partial<Pick<MessageFs, "stat">> = {},
+): Promise<Map<string, MessageFileInfo> | null> {
+  const directory = join(store, "messages");
+  let entries: Dirent[];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    return code(error) === "ENOENT" ? new Map() : null;
+  }
+  const out = new Map<string, MessageFileInfo>();
+  const named = entries.filter((e) => /^[a-f0-9-]{36}\.json$/.test(e.name));
+  for (const entry of named)
+    if (!entry.isFile()) out.set(entry.name, { bytes: 0, isRegular: false });
+  const regular = named.filter((e) => e.isFile());
+  const statFile = fs.stat ?? stat;
+  try {
+    for (let i = 0; i < regular.length; i += 256)
+      await Promise.all(
+        regular.slice(i, i + 256).map(async (entry) => {
+          try {
+            const info = await statFile(join(directory, entry.name));
+            out.set(entry.name, { bytes: info.size, isRegular: info.isFile() });
+          } catch (error) {
+            if (code(error) !== "ENOENT") throw error;
+          }
+        }),
+      );
+  } catch {
+    return null;
+  }
+  return out;
 }
 
 export function createMessageReader(
@@ -163,6 +294,7 @@ export function createMessageReader(
       else throw new ReadFailed();
     }
     const list: Message[] = [];
+    const elsewhere = new Set<string>();
     let next = 0;
     let failed = false;
     let step = 0;
@@ -185,11 +317,13 @@ export function createMessageReader(
       while (!failed && next < names.length) {
         const name = names[next++] as string;
         try {
-          const message = await readOne(
+          const { message, answered } = await readOne(
             fs,
-            join(directory, name),
+            directory,
+            name,
             CACHE_TEXT_STEPS[step] as number,
           );
+          if (answered) elsewhere.add(answered);
           if (!message) continue;
           list.push(message);
           bytes += estimate(message);
@@ -208,6 +342,7 @@ export function createMessageReader(
     if (settled.some((result) => result.status === "rejected"))
       throw new ReadFailed();
     list.sort(compareMessages);
+    answeredElsewhere.set(list, elsewhere);
     if (!disposed) {
       const mine: Cached = { signature, loadedAt: startedAt, list };
       cached = mine;
@@ -304,9 +439,10 @@ export function createMessageReader(
       if (singles >= SINGLES) await new Promise<void>((go) => waiting.push(go));
       else singles += 1;
       try {
-        const message = await readOne(
+        const { message } = await readOne(
           fs,
-          join(directory, `${id}.json`),
+          directory,
+          `${id}.json`,
           MESSAGE_FULL_MAX,
         );
         return message?.id === id ? message : null;

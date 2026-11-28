@@ -302,6 +302,12 @@ export function unlistedOpen(data) {
  */
 export function createOpenPager() {
   return {
+    /**
+     * Ids some answer replied to, remembered as soon as the answer was seen in
+     * any snapshot (oldest forgotten past ANSWERED_MEMORY): once the answer
+     * slides out of the window its question must not become open again.
+     */
+    answered: new Set(),
     messages: [],
     paged: 0,
     cursor: null,
@@ -312,10 +318,27 @@ export function createOpenPager() {
     error: null,
   };
 }
+/** Most answered ids remembered (each is one 36-character id). */
+export const ANSWERED_MEMORY = 20000;
+/** Adds the answers of `lists` to the pager's memory (bounded, oldest forgotten). */
+export function rememberAnswered(pager, ...lists) {
+  for (const id of answeredIds(...lists)) {
+    pager.answered.delete(id);
+    pager.answered.add(id);
+  }
+  while (pager.answered.size > ANSWERED_MEMORY)
+    pager.answered.delete(pager.answered.values().next().value);
+}
+/** Ids answered in the current window or remembered by the pager: not open any more. */
+export function answeredNow(data, pager) {
+  const answered = answeredIds(data?.messages);
+  for (const id of pager?.answered ?? []) answered.add(id);
+  return answered;
+}
 /** Paged-in open questions still open and not already listed. */
 export function pagedOpen(data, pager) {
   const listed = new Set((data?.unanswered ?? []).map((m) => m.id));
-  const answered = answeredIds(data?.messages);
+  const answered = answeredNow(data, pager);
   return pager.messages.filter((m) => !listed.has(m.id) && !answered.has(m.id));
 }
 /** Open questions counted on the board that neither the snapshot nor the pager lists. */
@@ -347,7 +370,7 @@ export function appendOpen(pager, page, known) {
   for (const message of Array.isArray(page?.messages) ? page.messages : [])
     if (isMessage(message) && !seen.has(message.id)) fresh.push(message);
   const room = Math.max(0, OLDER_HISTORY_CAP - pager.paged);
-  const taken = fresh.slice(0, room);
+  const taken = fresh.filter((m) => !pager.answered.has(m.id)).slice(0, room);
   pager.messages = mergeMessages(pager.messages, taken);
   pager.paged += taken.length;
   pager.started = true;
@@ -365,24 +388,74 @@ export function appendOpen(pager, page, known) {
  * again.
  */
 export function retainOpen(pager, previous, next) {
+  // Remember every answer seen, started or not: a question answered while the
+  // answer is in the window must stay answered after the answer slides out.
+  rememberAnswered(pager, previous?.messages, next?.messages);
   if (!pager.started) return;
-  if (windowGap(previous, next)) {
+  const restart = () => {
     pager.messages = [];
     pager.paged = 0;
     pager.cursor = null;
     pager.started = false;
     pager.done = false;
     pager.generation += 1;
-    return;
-  }
+  };
+  if (windowGap(previous, next)) return restart();
   const still = new Set((next?.unanswered ?? []).map((m) => m.id));
-  const answered = answeredIds(next?.messages);
+  const answered = answeredNow(next, pager);
   const kept = new Set(pager.messages.map((m) => m.id));
   const gone = (previous?.unanswered ?? []).filter(
     (m) => !still.has(m.id) && !answered.has(m.id) && !kept.has(m.id),
   );
+  // Questions answered since they were paged in leave the pager for good.
+  pager.messages = pager.messages.filter((m) => !answered.has(m.id));
   if (gone.length)
     pager.messages = mergeMessages(pager.messages, gone).slice(
       -2 * OLDER_HISTORY_CAP,
     );
+  pager.paged = Math.min(pager.paged, pager.messages.length);
+  // The board's exact count is the check on all of this: more questions
+  // listed and paged than are open means one was answered where this page
+  // could not see it, so start again rather than show a closed question.
+  if (
+    Number.isSafeInteger(next?.messageCounts?.unanswered) &&
+    (next?.unanswered?.length ?? 0) + pagedOpen(next, pager).length >
+      openCount(next)
+  )
+    restart();
+}
+
+const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+const noun = (n, one, many) => (n === 1 ? one : many);
+/** Open questions and requests the supervisor counts but this dashboard does not read. */
+export const unreadableOpen = (data) => count(data?.messagesUnreadableOpen);
+/** The Overview row's wording (fixed phrase and a count; never message text). */
+export function unreadableOpenText(data) {
+  const n = unreadableOpen(data);
+  return `${n} open ${noun(n, "question or request exists", "questions or requests exist")} that this dashboard will not read (symlinked, oversized, misnamed or malformed files). The supervisor still acts on ${noun(n, "it", "them")}; inspect the board store.`;
+}
+/**
+ * One accurate line for each kind of record the dashboard leaves out:
+ * malformed ones (no usable id or time) and unreadable ones (a symlink, not a
+ * regular file, over 1 MiB, or a name that is not its id), each said as what
+ * it is, and what the supervisor does about open ones.
+ */
+export function unreadableNotes(data) {
+  const lines = [];
+  const invalid = count(data?.messagesInvalid);
+  const unreadable = count(data?.messagesUnreadable);
+  const open = unreadableOpen(data);
+  if (invalid)
+    lines.push(
+      `${invalid} ${noun(invalid, "record", "records")} in the message store ${noun(invalid, "is not a valid message", "are not valid messages")} (no usable id or time) and ${noun(invalid, "is", "are")} not shown or counted.`,
+    );
+  if (unreadable)
+    lines.push(
+      `${unreadable} message ${noun(unreadable, "file", "files")} in the store ${noun(unreadable, "is", "are")} not read by this dashboard (a symbolic link, not a regular file, over 1 MiB, or not named after its id) and ${noun(unreadable, "is", "are")} not shown or counted.`,
+    );
+  if (open)
+    lines.push(
+      `${open} of the records left out ${noun(open, "is an open question or request", "are open questions or requests")} that the supervisor still acts on; inspect the board store.`,
+    );
+  return lines;
 }

@@ -21,6 +21,7 @@ import {
 
 const facts = (extra: Record<string, unknown> = {}) => ({
   questions: [],
+  unreadable: [],
   blocked: [],
   paused: [],
   control: [],
@@ -68,6 +69,7 @@ describe("diffing snapshots", () => {
     observe(state, facts({ stopSeq: 0 }), all, 0);
     const down = facts({
       questions: ["q"],
+      unreadable: ["u"],
       blocked: ["T"],
       paused: ["lane:1"],
       control: ["7"],
@@ -83,6 +85,77 @@ describe("diffing snapshots", () => {
     expect(events.map((e) => e.category).sort()).toEqual(
       [...CATEGORIES].sort(),
     );
+  });
+  it("a new open question the dashboard cannot read raises one alert, an unchanged one none", () => {
+    const state = createAlertState();
+    const read = (data: Record<string, unknown>) =>
+      factsFromSnapshot({ messageCounts: { unanswered: 0 }, ...data });
+    // The first observation is the baseline (one is already there).
+    expect(
+      observe(
+        state,
+        read({
+          messagesUnreadableOpen: 1,
+          messagesUnreadableOpenIds: ["00000000-0000-4000-8000-00000000000a"],
+        }),
+        all,
+      ),
+    ).toEqual([]);
+    expect(
+      observe(
+        state,
+        read({
+          messagesUnreadableOpen: 1,
+          messagesUnreadableOpenIds: ["00000000-0000-4000-8000-00000000000a"],
+        }),
+        all,
+      ),
+    ).toEqual([]);
+    // A second one appears: one alert in the "unreadable" category.
+    const two = read({
+      messagesUnreadableOpen: 2,
+      messagesUnreadableOpenIds: [
+        "00000000-0000-4000-8000-00000000000a",
+        "00000000-0000-4000-8000-00000000000b",
+      ],
+    });
+    expect(observe(state, two, all)).toEqual([
+      { category: "unreadable", id: "00000000-0000-4000-8000-00000000000b" },
+    ]);
+    // One whose id is not named (a count beyond the ids) is a new one too.
+    const unnamed = read({
+      messagesUnreadableOpen: 3,
+      messagesUnreadableOpenIds: [
+        "00000000-0000-4000-8000-00000000000a",
+        "00000000-0000-4000-8000-00000000000b",
+      ],
+    });
+    expect(observe(state, unnamed, all)).toHaveLength(1);
+    // Switched off, it learns without alerting.
+    const off = {
+      ...all,
+      categories: { ...all.categories, unreadable: false },
+    };
+    expect(
+      observe(
+        state,
+        read({ messagesUnreadableOpen: 5, messagesUnreadableOpenIds: [] }),
+        off,
+      ),
+    ).toEqual([]);
+  });
+  it("words an unreadable alert with a count and a fixed phrase, and points at the open messages", () => {
+    const events = [
+      { category: "unreadable", id: "a" },
+      { category: "unreadable", id: "b" },
+    ];
+    expect(describeAlerts(events)?.body).toBe(
+      "2 open questions or requests this dashboard cannot read.",
+    );
+    expect(alertTarget(events)).toEqual({
+      view: "messages",
+      params: { filter: "open" },
+    });
   });
   it("respects a per category switch yet still learns what is present", () => {
     const state = createAlertState();

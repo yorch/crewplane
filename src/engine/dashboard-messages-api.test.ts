@@ -550,7 +550,10 @@ describe("files the board reads but the dashboard skips", () => {
     const api = await serve(root, { settleMs: 0 });
     const snapshot = await api.get("/api/snapshot");
     expect(snapshot.body.messagesTotal).toBe(120);
-    expect(snapshot.body.messagesInvalid).toBe(2);
+    expect(snapshot.body.messagesInvalid).toBe(0);
+    expect(snapshot.body.messagesUnreadable).toBe(2);
+    // Neither is an open question, so nothing needs the operator's attention.
+    expect(snapshot.body.messagesUnreadableOpen).toBe(0);
     const page = await api.get("/api/messages?limit=100");
     expect(page.status).toBe(200);
     expect(page.body.total).toBe(120);

@@ -11,6 +11,7 @@ import {
   pageMessages,
 } from "../message-window.ts";
 import {
+  answeredNow,
   appendOlder,
   appendOpen,
   canLoadOlder,
@@ -37,6 +38,8 @@ import {
   totalCount,
   unlistedOpen,
   unreachedOpen,
+  unreadableNotes,
+  unreadableOpenText,
   validThreadId,
   WINDOW_LIMITS,
   windowGap,
@@ -493,5 +496,213 @@ describe("open question pager", () => {
       id(40),
       id(50),
     ]);
+  });
+});
+
+describe("an answered question stays answered after its answer leaves the window", () => {
+  // 1,100 open questions; the 100 oldest are paged in below the 1,000 listed.
+  // The boards are built here from plain records (the server's rule: a question
+  // is open until some answer replies to it), and the snapshot comes from the
+  // real window function.
+  const T0 = Date.parse("2026-01-01T00:00:00Z");
+  const world = () => {
+    let n = 0;
+    const all: ReturnType<typeof message>[] = [];
+    const add = (over: Record<string, unknown> = {}) => {
+      const m = {
+        ...message(n),
+        id: id(n),
+        at: new Date(T0 + n * 1000).toISOString(),
+        ...over,
+      };
+      n++;
+      all.push(m as ReturnType<typeof message>);
+      return m as ReturnType<typeof message>;
+    };
+    const snapshot = () => {
+      const answered = new Set<string | null>(
+        all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
+      );
+      const open = all.filter(
+        (m) => m.kind === "question" && !answered.has(m.id),
+      );
+      return {
+        ...boundMessages(all, open, []),
+        updatedAt: String(all.length),
+      };
+    };
+    return { all, add, snapshot };
+  };
+  const pagedIn = (
+    w: ReturnType<typeof world>,
+    data: ReturnType<ReturnType<typeof world>["snapshot"]>,
+  ) => {
+    const oldest = data.unanswered[0] as { at: string; id: string };
+    const page = pageMessages(w.all, {
+      before: { at: oldest.at, id: oldest.id },
+      limit: 100,
+      thread: null,
+      id: null,
+      task: null,
+      agent: null,
+      open: true,
+    });
+    const pager = createOpenPager();
+    appendOpen(
+      pager,
+      {
+        messages: page.messages,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+      },
+      data.unanswered,
+    );
+    return pager;
+  };
+  const ids = (list: { id: string }[]) => list.map((m) => m.id);
+
+  it("does not list the question as open again (1,100 open, answer, then 600 more messages)", () => {
+    const w = world();
+    const questions = Array.from({ length: 1100 }, (_, k) =>
+      w.add({ kind: "question", text: `q${k}` }),
+    );
+    let data = w.snapshot();
+    const pager = pagedIn(w, data);
+    expect(openCount(data)).toBe(1100);
+    expect(pagedOpen(data, pager)).toHaveLength(100);
+    const step = () => {
+      const next = w.snapshot();
+      retainOpen(pager, data, next);
+      data = next;
+    };
+    // q5 is among the paged-in ones; it gets answered.
+    const q5 = questions[5] as { id: string };
+    expect(ids(pagedOpen(data, pager))).toContain(q5.id);
+    w.add({ kind: "answer", replyTo: q5.id, text: "answered q5" });
+    step();
+    expect(ids(pagedOpen(data, pager))).not.toContain(q5.id);
+    // 600 further messages push the answer out of the newest 500.
+    for (let k = 0; k < 600; k++) {
+      w.add({ kind: "update" });
+      if (k % 50 === 0) step();
+    }
+    step();
+    expect(data.messages.some((m) => m.replyTo === q5.id)).toBe(false);
+    expect(ids(pagedOpen(data, pager))).not.toContain(q5.id);
+    expect(ids(pager.messages)).not.toContain(q5.id);
+    // Everything listed or paged is open, and nothing is missing: exact.
+    expect(openCount(data)).toBe(1099);
+    expect(data.unanswered.length + pagedOpen(data, pager).length).toBe(1099);
+    expect(unreachedOpen(data, pager)).toBe(0);
+  });
+
+  it("starts again when the count says a closed question is still listed", () => {
+    const w = world();
+    const questions = Array.from({ length: 1100 }, (_, k) =>
+      w.add({ kind: "question", text: `q${k}` }),
+    );
+    let data = w.snapshot();
+    const pager = pagedIn(w, data);
+    const before = pager.generation;
+    w.add({ kind: "answer", replyTo: (questions[5] as { id: string }).id });
+    // The memory missed the answer (as if it had been forgotten): the exact
+    // count still disagrees with what is listed, so the pager starts again.
+    for (let k = 0; k < 600; k++) w.add({ kind: "update" });
+    const next = w.snapshot();
+    pager.answered.clear();
+    const previous = data;
+    data = next;
+    // retainOpen sees an answer-free window and the older answer nowhere.
+    retainOpen(pager, { ...previous, messages: [] }, { ...next, messages: [] });
+    expect(pager.started).toBe(false);
+    expect(pager.messages).toEqual([]);
+    expect(pager.generation).toBe(before + 1);
+    expect(pagedOpen(data, pager)).toEqual([]);
+  });
+
+  it("bounds what it remembers, forgetting the oldest first", () => {
+    const pager = createOpenPager();
+    const replies = Array.from({ length: 20050 }, (_, k) => ({
+      ...message(k),
+      kind: "answer",
+      replyTo: id(100000 + k),
+    }));
+    retainOpen(pager, { messages: replies }, { messages: [] });
+    expect(pager.answered.size).toBe(20000);
+    expect(pager.answered.has(id(100000))).toBe(false);
+    expect(pager.answered.has(id(100000 + 20049))).toBe(true);
+  });
+
+  it("the task view shares the memory, so a fetched open question of a task is not resurrected", () => {
+    const pager = createOpenPager();
+    const question = { ...message(5), kind: "question", task: "P1-01" };
+    // The answer was in the window once, then slid out.
+    retainOpen(
+      pager,
+      { messages: [{ ...message(9), kind: "answer", replyTo: question.id }] },
+      { messages: [message(10)] },
+    );
+    const current = data({ messages: [message(10)] });
+    expect(answeredNow(current, pager).has(question.id)).toBe(true);
+    expect(
+      [question].filter((m) => !answeredNow(current, pager).has(m.id)),
+    ).toEqual([]);
+  });
+});
+
+describe("notes about records the dashboard leaves out", () => {
+  it("says nothing when nothing was left out", () => {
+    expect(unreadableNotes({})).toEqual([]);
+    expect(
+      unreadableNotes({
+        messagesInvalid: 0,
+        messagesUnreadable: 0,
+        messagesUnreadableOpen: 0,
+      }),
+    ).toEqual([]);
+  });
+  it("words malformed records as malformed, not as unreadable files", () => {
+    const [line, ...rest] = unreadableNotes({ messagesInvalid: 2 });
+    expect(line).toBe(
+      "2 records in the message store are not valid messages (no usable id or time) and are not shown or counted.",
+    );
+    expect(rest).toEqual([]);
+    expect(unreadableNotes({ messagesInvalid: 1 })[0]).toBe(
+      "1 record in the message store is not a valid message (no usable id or time) and is not shown or counted.",
+    );
+  });
+  it("words symlinked, oversized and misnamed files as unreadable, never as invalid", () => {
+    const lines = unreadableNotes({ messagesUnreadable: 3 });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toBe(
+      "3 message files in the store are not read by this dashboard (a symbolic link, not a regular file, over 1 MiB, or not named after its id) and are not shown or counted.",
+    );
+    expect(lines[0]).not.toContain("not valid messages");
+    expect(unreadableNotes({ messagesUnreadable: 1 })[0]).toContain(
+      "1 message file in the store is not read",
+    );
+  });
+  it("says that open ones are still acted on by the supervisor", () => {
+    const lines = unreadableNotes({
+      messagesInvalid: 1,
+      messagesUnreadable: 2,
+      messagesUnreadableOpen: 2,
+    });
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toBe(
+      "2 of the records left out are open questions or requests that the supervisor still acts on; inspect the board store.",
+    );
+    expect(unreadableOpenText({ messagesUnreadableOpen: 1 })).toBe(
+      "1 open question or request exists that this dashboard will not read (symlinked, oversized, misnamed or malformed files). The supervisor still acts on it; inspect the board store.",
+    );
+  });
+  it("ignores counts that are not whole numbers", () => {
+    expect(
+      unreadableNotes({
+        messagesInvalid: "9",
+        messagesUnreadable: -1,
+        messagesUnreadableOpen: 1.5,
+      }),
+    ).toEqual([]);
   });
 });

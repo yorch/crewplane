@@ -7,7 +7,12 @@ import { el, emptyState, firstLine, link } from "./dom.js";
 import { instanceHoldNotice } from "./hold-notice.js";
 import { stateLabels, stateTones } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
-import { openCount, unlistedOpen } from "./messages-core.js";
+import {
+  openCount,
+  unlistedOpen,
+  unreadableOpen,
+  unreadableOpenText,
+} from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
 import { date } from "./time.js";
@@ -127,6 +132,16 @@ function attentionItems() {
         hrefFor("tasks", { task: task.id }),
       );
   }
+  const hidden = unreadableOpen(store.data);
+  if (hidden)
+    add(
+      0,
+      "danger",
+      "Attention",
+      `${hidden} open ${hidden === 1 ? "question or request" : "questions or requests"} this dashboard cannot read`,
+      unreadableOpenText(store.data),
+      hrefFor("messages", { filter: "open" }),
+    ).count = hidden;
   for (const message of store.data.unanswered)
     add(
       4,

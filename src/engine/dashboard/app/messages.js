@@ -31,6 +31,7 @@ import {
   THREAD_CACHE,
   totalCount,
   unreachedOpen,
+  unreadableNotes,
   validThreadId,
   windowNote,
 } from "./messages-core.js";
@@ -285,13 +286,7 @@ function renderNote(loadedCount, filtered) {
       `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (${store.data.unanswered.length + pagedOpen(store.data, store.openOlder).length} are shown).`,
     );
   if (store.openOlder.error) lines.push(store.openOlder.error);
-  const invalid = Number.isSafeInteger(store.data.messagesInvalid)
-    ? store.data.messagesInvalid
-    : 0;
-  if (invalid)
-    lines.push(
-      `${invalid} ${invalid === 1 ? "record" : "records"} in the message store ${invalid === 1 ? "is" : "are"} not valid messages (no usable id or time) and ${invalid === 1 ? "is" : "are"} not shown or counted.`,
-    );
+  lines.push(...unreadableNotes(store.data));
   if (filtered && window)
     lines.push(
       "Search and filters apply only to the messages loaded here, not the whole board.",

@@ -1,4 +1,4 @@
-import type { Board } from "../../contracts.ts";
+import type { Board, Message } from "../../contracts.ts";
 import { coordinatorOf, reviewerRoleOf, reviewersOf } from "../../project.ts";
 import type { SnapshotContext, snapshot } from "../read-model.ts";
 import {
@@ -6,11 +6,12 @@ import {
   buildGraphBundle,
   type GraphInput,
 } from "./graph-builder.ts";
+import type { MessageFileInfo } from "./message-store.ts";
 import {
   boundMessages,
   graphMessages,
-  MESSAGE_FILE_MAX,
   projectMessage,
+  readableMessageFile,
   recordBytes,
 } from "./message-window.ts";
 
@@ -22,34 +23,85 @@ import {
  */
 type CoreSnapshot = Awaited<ReturnType<typeof snapshot>>;
 
+/** Most ids of unread open messages the snapshot names (ids only, never text). */
+export const UNREADABLE_OPEN_IDS = 20;
+const idShape = /^[a-f0-9-]{36}$/;
+
 /**
  * One rule for what the dashboard reads, shared with the paging reader
- * (`GET /api/messages`): a record that is not a message, a file that is a link
- * or not a regular file (a message is read only when `regularFiles`, the ids
- * of the regular message files, holds its id; null when unknown) and a record over
- * MESSAGE_FILE_MAX are all left out of every total and counted in
- * `messagesInvalid`, so the snapshot's totals and a walk through the pages
- * agree. (Core still reads them: the board's own reader follows links.)
+ * (`GET /api/messages`, see `readableMessageFile`): a record that is not a
+ * message (no usable id or time) is `messagesInvalid`; a message file that is
+ * a link or not a regular file, over 1 MiB by its size in bytes, or not named
+ * `<id>.json` is `messagesUnreadable` (`files` is the one typed directory
+ * listing with each file's size; null when unknown, then a size estimate
+ * stands in). Both are left out of every total, so the snapshot's totals and a
+ * walk through the pages agree. Core still reads them (the board's own reader
+ * follows links and has no size limit) and the supervisor acts on them, so
+ * `messagesUnreadableOpen` says how many of the open questions and requests
+ * core counts (its own `unanswered` list) the dashboard leaves out, with up to
+ * UNREADABLE_OPEN_IDS of their ids (never their text).
  */
 export function dashboardSnapshot(
   view: CoreSnapshot,
   context: SnapshotContext,
-  regularFiles: ReadonlySet<string> | null = null,
+  files: ReadonlyMap<string, MessageFileInfo> | null = null,
 ) {
   const { configured, policy } = context;
   const tasks = view.tasks;
   const agents = view.headless.lanes;
   // Bounding happens once, over the full board, and the aggregates are exact:
   // every count the pages show comes from `messageCounts` or `unanswered`.
-  const readable = (m: Board["messages"][number]) =>
-    (regularFiles === null || regularFiles.has(m?.id)) &&
-    recordBytes(m) <= MESSAGE_FILE_MAX;
-  const all = (view.messages as Board["messages"]).flatMap((m) =>
-    readable(m) ? (projectMessage(m) ?? []) : [],
-  );
-  const open = (view.unanswered as Board["unanswered"]).flatMap((m) =>
-    readable(m) ? (projectMessage(m) ?? []) : [],
-  );
+  const status = new Map<object, "invalid" | "unreadable" | Message>();
+  const classify = (raw: Board["messages"][number]) => {
+    if (typeof raw !== "object" || raw === null) return "invalid" as const;
+    const known = status.get(raw);
+    if (known) return known;
+    const message = projectMessage(raw);
+    let result: "invalid" | "unreadable" | Message;
+    if (!message) result = "invalid";
+    else {
+      const name = `${message.id}.json`;
+      const info = files?.get(name);
+      const readable = files
+        ? info !== undefined &&
+          readableMessageFile({
+            name,
+            id: message.id,
+            bytes: info.bytes,
+            isRegular: info.isRegular,
+          })
+        : readableMessageFile({
+            name,
+            id: message.id,
+            bytes: recordBytes(raw),
+            isRegular: true,
+          });
+      result = readable ? message : "unreadable";
+    }
+    status.set(raw, result);
+    return result;
+  };
+  let invalid = 0;
+  let unreadable = 0;
+  const all: Message[] = [];
+  for (const raw of view.messages as Board["messages"]) {
+    const result = classify(raw);
+    if (result === "invalid") invalid++;
+    else if (result === "unreadable") unreadable++;
+    else all.push(result);
+  }
+  const open: Message[] = [];
+  let hiddenOpen = 0;
+  const hiddenIds: string[] = [];
+  for (const raw of view.unanswered as Board["unanswered"]) {
+    const result = classify(raw);
+    if (typeof result === "string") {
+      hiddenOpen++;
+      if (typeof raw?.id === "string" && idShape.test(raw.id))
+        hiddenIds.push(raw.id);
+    } else open.push(result);
+  }
+  hiddenIds.sort();
   const window = boundMessages(all, open, context.assignmentIds);
   const graphSelection = graphMessages(all, open, [
     "question",
@@ -163,9 +215,15 @@ export function dashboardSnapshot(
     messagesIncluded: window.messagesIncluded,
     messagesTruncated: window.messagesTruncated,
     messagesShortened: window.messagesShortened,
-    // Records that are not valid messages (no UUID-shaped id, no parseable
-    // time): left out of every total, so the totals and the paging agree.
-    messagesInvalid: view.messages.length - all.length,
+    // Left out of every total, so the totals and the paging agree: records
+    // that are not valid messages (no UUID-shaped id, no parseable time), and
+    // message files the dashboard will not read (links, oversized, misnamed).
+    messagesInvalid: invalid,
+    messagesUnreadable: unreadable,
+    // Open questions/requests core counts that the dashboard leaves out of
+    // both (the supervisor still acts on them).
+    messagesUnreadableOpen: hiddenOpen,
+    messagesUnreadableOpenIds: hiddenIds.slice(0, UNREADABLE_OPEN_IDS),
     messagesCursor: window.messagesCursor,
     messageCounts: window.messageCounts,
   };

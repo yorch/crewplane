@@ -17,7 +17,7 @@ import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
 import {
-  answeredIds,
+  answeredNow,
   mergeMessages,
   taskCountLabel,
   taskOpen,
@@ -254,7 +254,7 @@ function renderTaskDetail() {
   const messages = relatedMessages(task.id);
   const info = taskOpen(store.data, task.id);
   const fetched = loadedOpen(task.id);
-  const answered = answeredIds(store.data.messages);
+  const answered = answeredNow(store.data, store.openOlder);
   const open = mergeMessages(
     info.listed,
     fetched?.state === "ok"

@@ -150,6 +150,8 @@ export interface Message {
   text: string;
   /** Present (true) only when the dashboard shortened `text`; read it whole with `GET /api/messages?id=`. */
   textTruncated?: boolean;
+  /** Present (true) only when the dashboard cut a metadata field (from, to, kind, task, replyTo, reviewCommit, assignmentId) to its byte limit. */
+  metaTruncated?: boolean;
 }
 export interface LiveTask {
   scope?: { version: 1; paths: string[] } | null;

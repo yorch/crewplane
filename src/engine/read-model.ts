@@ -186,6 +186,8 @@ export interface SnapshotContext {
   policy: ReturnType<typeof projectPolicy>;
   /** Ids of the assignments not yet accepted (the board's, cards or not). */
   assignmentIds: string[];
+  /** The coordination store the board was read from (so a presentation layer never rediscovers it). */
+  store: string;
 }
 
 /**
@@ -344,6 +346,7 @@ export async function snapshotWithContext(
     assignmentIds: board.tasks.flatMap((t) =>
       !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
     ),
+    store: board.store,
   };
   return { view, context };
 }

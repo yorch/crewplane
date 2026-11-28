@@ -4,7 +4,11 @@ import { configResource } from "./aux.js";
 import { el } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
 import { leaveMessages, renderMessages } from "./messages.js";
-import { openCount } from "./messages-core.js";
+import {
+  openCount,
+  unreadableOpen,
+  unreadableOpenText,
+} from "./messages-core.js";
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
 import { applyLateScroll } from "./reload-state.js";
@@ -16,17 +20,38 @@ import { captureUi, restoreUi } from "./ui-state.js";
 import { openUsage, renderUsage } from "./usage.js";
 
 function renderChrome() {
-  const setCount = (view, count, label, tone) => {
+  const setCount = (view, count, label, tone, extra = 0) => {
     const node = document.querySelector(`[data-count="${view}"]`);
     if (!node) return;
-    node.hidden = !count;
+    node.hidden = !count && !extra;
     node.className = `nav-count${tone ? ` nav-count-${tone}` : ""}`;
     node.replaceChildren();
+    node.removeAttribute("title");
     if (count) node.append(String(count), el("span", ` ${label}`, "sr-only"));
+    // Open questions the supervisor counts but this dashboard will not read:
+    // never silent, so the badge says so to the eye, the tooltip and a screen reader.
+    if (extra) {
+      node.append(
+        el("span", `${count ? " +" : ""}${extra}!`),
+        el(
+          "span",
+          ` ${count ? "more " : ""}open, not readable here`,
+          "sr-only",
+        ),
+      );
+      node.title = unreadableOpenText(store.data);
+    }
   };
   const blocked = store.data.tasks.filter((t) => t.state === "blocked").length;
   setCount("tasks", blocked, "blocked", blocked ? "danger" : "");
-  setCount("messages", openCount(store.data), "open", "warning");
+  const hiddenOpen = unreadableOpen(store.data);
+  setCount(
+    "messages",
+    openCount(store.data),
+    "open",
+    hiddenOpen ? "danger" : "warning",
+    hiddenOpen,
+  );
   const running = (store.data.headless?.lanes ?? []).filter(
     (lane) => lane.status === "running",
   ).length;

@@ -8,6 +8,7 @@
 
 export const CATEGORIES = [
   "questions",
+  "unreadable",
   "blocked",
   "paused",
   "control",
@@ -15,6 +16,7 @@ export const CATEGORIES = [
 ];
 export const CATEGORY_LABELS = {
   questions: "New open question or request",
+  unreadable: "Open question or request this dashboard cannot read",
   blocked: "Task becomes blocked",
   paused: "Agent paused after a failure or decision",
   control: "Command refused, out of date or not applied",
@@ -90,7 +92,19 @@ export function factsFromSnapshot(data, logEntries) {
       questionAt[message.id] = at;
   }
   const open = data?.messageCounts?.unanswered;
+  // Open questions and requests the supervisor counts but this dashboard will
+  // not read (symlinked, oversized, misnamed or malformed files): the ids the
+  // snapshot names (never text), then one placeholder per further one, so a
+  // new one is a new id whether or not its id is named.
+  const hidden = Number.isSafeInteger(data?.messagesUnreadableOpen)
+    ? Math.min(Math.max(data.messagesUnreadableOpen, 0), MAX_FACT_IDS)
+    : 0;
+  const named = ids(data?.messagesUnreadableOpenIds, (id) => id);
+  const unreadable = named.slice(0, hidden);
+  for (let n = unreadable.length; n < hidden; n++)
+    unreadable.push(`unread-${n + 1}`);
   return {
+    unreadable,
     questions,
     questionAt,
     questionsComplete: !(
@@ -330,6 +344,7 @@ export function observe(
  */
 export const ALERT_TARGETS = {
   questions: { view: "messages", params: { filter: "open" } },
+  unreadable: { view: "messages", params: { filter: "open" } },
   blocked: { view: "tasks", params: { state: "blocked" } },
   paused: { view: "agents", params: { status: "paused" } },
   control: { view: "audit", params: { outcome: "refused" } },
@@ -359,6 +374,10 @@ export function describeAlerts(events) {
   if (counts.questions)
     parts.push(
       `${counts.questions} new open ${plural(counts.questions, "question", "questions")}`,
+    );
+  if (counts.unreadable)
+    parts.push(
+      `${counts.unreadable} open ${plural(counts.unreadable, "question or request", "questions or requests")} this dashboard cannot read`,
     );
   if (counts.blocked)
     parts.push(

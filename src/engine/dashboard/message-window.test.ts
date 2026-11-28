@@ -20,6 +20,8 @@ import {
   pageMessages,
   parseMessagesQuery,
   projectMessage,
+  readableMessageFile,
+  recordBytes,
   threadMessages,
   WINDOW_TEXT_BUDGET,
 } from "./message-window.ts";
@@ -426,6 +428,71 @@ describe("query and cursor parsing", () => {
   });
 });
 
+describe("metadata byte limits", () => {
+  const base = {
+    id: "00000000-0000-4000-8000-000000000001",
+    at: "2026-01-01T00:00:00Z",
+    text: "t",
+  };
+  it("cuts each field to its UTF-8 byte limit at a character boundary and flags it", () => {
+    const m = projectMessage({
+      ...base,
+      from: "€".repeat(64),
+      to: "a".repeat(64),
+      kind: "k".repeat(40),
+      task: "t".repeat(100),
+      replyTo: "😀".repeat(40),
+      reviewCommit: "c".repeat(64),
+    }) as Message;
+    expect(Buffer.byteLength(m.from)).toBe(63); // 21 whole 3-byte characters
+    expect(m.from).toBe("€".repeat(21));
+    expect(m.to).toBe("a".repeat(64));
+    expect(m.kind).toBe("k".repeat(32));
+    expect(m.task).toBe("t".repeat(96));
+    expect(Buffer.byteLength(m.replyTo ?? "")).toBe(64); // 16 emoji, never half of one
+    expect(m.replyTo).toBe("😀".repeat(16));
+    expect(m.metaTruncated).toBe(true);
+  });
+  it("leaves ordinary records unflagged, control characters stripped without a flag", () => {
+    const m = projectMessage({
+      ...base,
+      from: "mate\u0001",
+      to: "captain",
+      kind: "update",
+      task: "P1-01",
+    }) as Message;
+    expect(m.from).toBe("mate");
+    expect(m).not.toHaveProperty("metaTruncated");
+  });
+});
+describe("readableMessageFile", () => {
+  const ok = {
+    name: "00000000-0000-4000-8000-000000000001.json",
+    id: "00000000-0000-4000-8000-000000000001",
+    bytes: 1000,
+    isRegular: true,
+  };
+  it("is the one rule: regular, at most 1 MiB in bytes, named after its id", () => {
+    expect(readableMessageFile(ok)).toBe(true);
+    expect(readableMessageFile({ ...ok, bytes: 1024 * 1024 })).toBe(true);
+    expect(readableMessageFile({ ...ok, bytes: 1024 * 1024 + 1 })).toBe(false);
+    expect(readableMessageFile({ ...ok, isRegular: false })).toBe(false);
+    expect(
+      readableMessageFile({
+        ...ok,
+        id: "00000000-0000-4000-8000-000000000009",
+      }),
+    ).toBe(false);
+    expect(readableMessageFile({ ...ok, id: 5 })).toBe(false);
+    // Size unknown: the other parts still apply.
+    expect(readableMessageFile({ ...ok, bytes: null })).toBe(true);
+  });
+  it("measures a record whose estimate is large in real bytes", () => {
+    // 400,000 three-byte characters: the estimate counts 400,000 units.
+    expect(recordBytes({ text: "€".repeat(400000) })).toBeGreaterThan(1.1e6);
+    expect(recordBytes({ text: "x".repeat(1000) })).toBeLessThan(1100);
+  });
+});
 describe("projectMessage", () => {
   const base = {
     id: uuidOf(1),
