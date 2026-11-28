@@ -2962,3 +2962,9 @@ body:has(.modal[open]) {
     text-decoration: underline;
   }
 }
+
+/* Message window note: how much of the board is loaded */
+.messages-note {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}

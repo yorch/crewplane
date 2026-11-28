@@ -1,3 +1,4 @@
+import { retainOpen, retainSlidOut } from "./messages-core.js";
 import { $, hooks, store } from "./store.js";
 import { date, refreshRelativeTimes } from "./time.js";
 
@@ -114,6 +115,11 @@ function paintChecked() {
   $("connection-time").textContent =
     `Checked ${checkedAt} · ${modeLabel[store.mode]}`;
 }
+/** The server asked the page to poll (the board is too large to push). */
+export function markResync() {
+  store.resyncs += 1;
+  $("connection-wrap").dataset.resync = String(store.resyncs);
+}
 export function setMode(mode) {
   store.mode = mode;
   $("connection-wrap").dataset.mode = mode;
@@ -148,6 +154,9 @@ export function applySnapshot(next, { stream = false } = {}) {
   const firstLoad = !store.data;
   const previous = store.data;
   if (signature !== store.fingerprint) {
+    // Keep the history paged in below the window gap-free as it slides.
+    retainSlidOut(store.older, previous, next);
+    retainOpen(store.openOlder, previous, next);
     store.data = next;
     try {
       hooks.commitSnapshot(firstLoad);

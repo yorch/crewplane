@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { controlDirectory } from "../src/control.ts";
 import { main } from "../src/engine/agents.mjs";
+import { dashboardView } from "../src/engine/dashboard.ts";
 import { evaluateOrchestration } from "../src/engine/orchestration.ts";
 import { parseTask, snapshot } from "../src/engine/read-model.ts";
 import { projectPolicy } from "../src/project.ts";
@@ -57,7 +58,7 @@ it("keeps real snapshots available when task history exceeds graph input limits"
           }),
         );
     }
-    const view = await snapshot(root);
+    const view = await dashboardView(root);
     expect(view.tasks).toHaveLength(1002);
     expect(view.graphCoverage).toMatchObject({
       tasksTotal: 1002,
@@ -103,7 +104,7 @@ it("isolates invalid graph display data and inherited Git context from board rea
       }),
     );
     process.env.GIT_DIR = join(root, "missing-git-directory");
-    let view = await snapshot(root);
+    let view = await dashboardView(root);
     expect(view.tasks[0]?.title).toBe("T1");
     expect(view.graphCoverage.state).toBe("available");
     const scheduled = () =>
@@ -140,16 +141,19 @@ it("isolates invalid graph display data and inherited Git context from board rea
       join(store, "messages", "11111111-1111-4111-8111-111111111111.json"),
       JSON.stringify({
         id: "11111111-1111-4111-8111-111111111111",
-        from: "builder",
+        // No sender: a record the dashboard shows but the graph rejects. (A
+        // message without a usable time is not a message at all and is left
+        // out of the board's totals, so it cannot be the invalid input.)
+        from: "",
         to: "captain",
         kind: "update",
         task: null,
         replyTo: null,
-        at: "",
+        at: "2026-11-08T00:00:00Z",
         text: "Synthetic legacy display",
       }),
     );
-    view = await snapshot(root);
+    view = await dashboardView(root);
     expect(view.tasks).toHaveLength(1);
     expect(view.graphCoverage.state).toBe("unavailable");
     expect(view.graphs.dependencies.nodes).toEqual([]);

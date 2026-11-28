@@ -4,6 +4,7 @@ import {
   plannedTasks as plannedTasksWith,
   snapshot as readSnapshot,
   type SnapshotOptions,
+  snapshotWithContext,
 } from "./engine/read-model.ts";
 import type { PlanParser } from "./ports.ts";
 import { planParsers } from "./profiles/index.ts";
@@ -33,4 +34,13 @@ export function plannedTasks(
     ? planParsers[format]
     : undefined;
   return parser ? plannedTasksWith(parser, plan, existingIds) : [];
+}
+
+/** The raw board plus what a presentation layer (the dashboard) needs to build its own views. */
+export async function dashboardInput(
+  root: string,
+  options: SnapshotOptions = {},
+) {
+  assertRoadmapFormat(projectPolicy(root).roadmapFormat);
+  return snapshotWithContext(root, { planParsers, ...options });
 }

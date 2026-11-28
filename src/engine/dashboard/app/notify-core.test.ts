@@ -21,6 +21,7 @@ import {
 
 const facts = (extra: Record<string, unknown> = {}) => ({
   questions: [],
+  unreadable: [],
   blocked: [],
   paused: [],
   control: [],
@@ -68,6 +69,7 @@ describe("diffing snapshots", () => {
     observe(state, facts({ stopSeq: 0 }), all, 0);
     const down = facts({
       questions: ["q"],
+      unreadable: ["u"],
       blocked: ["T"],
       paused: ["lane:1"],
       control: ["7"],
@@ -83,6 +85,77 @@ describe("diffing snapshots", () => {
     expect(events.map((e) => e.category).sort()).toEqual(
       [...CATEGORIES].sort(),
     );
+  });
+  it("a new open question the dashboard cannot read raises one alert, an unchanged one none", () => {
+    const state = createAlertState();
+    const read = (data: Record<string, unknown>) =>
+      factsFromSnapshot({ messageCounts: { unanswered: 0 }, ...data });
+    // The first observation is the baseline (one is already there).
+    expect(
+      observe(
+        state,
+        read({
+          messagesUnreadableOpen: 1,
+          messagesUnreadableOpenIds: ["00000000-0000-4000-8000-00000000000a"],
+        }),
+        all,
+      ),
+    ).toEqual([]);
+    expect(
+      observe(
+        state,
+        read({
+          messagesUnreadableOpen: 1,
+          messagesUnreadableOpenIds: ["00000000-0000-4000-8000-00000000000a"],
+        }),
+        all,
+      ),
+    ).toEqual([]);
+    // A second one appears: one alert in the "unreadable" category.
+    const two = read({
+      messagesUnreadableOpen: 2,
+      messagesUnreadableOpenIds: [
+        "00000000-0000-4000-8000-00000000000a",
+        "00000000-0000-4000-8000-00000000000b",
+      ],
+    });
+    expect(observe(state, two, all)).toEqual([
+      { category: "unreadable", id: "00000000-0000-4000-8000-00000000000b" },
+    ]);
+    // One whose id is not named (a count beyond the ids) is a new one too.
+    const unnamed = read({
+      messagesUnreadableOpen: 3,
+      messagesUnreadableOpenIds: [
+        "00000000-0000-4000-8000-00000000000a",
+        "00000000-0000-4000-8000-00000000000b",
+      ],
+    });
+    expect(observe(state, unnamed, all)).toHaveLength(1);
+    // Switched off, it learns without alerting.
+    const off = {
+      ...all,
+      categories: { ...all.categories, unreadable: false },
+    };
+    expect(
+      observe(
+        state,
+        read({ messagesUnreadableOpen: 5, messagesUnreadableOpenIds: [] }),
+        off,
+      ),
+    ).toEqual([]);
+  });
+  it("words an unreadable alert with a count and a fixed phrase, and points at the open messages", () => {
+    const events = [
+      { category: "unreadable", id: "a" },
+      { category: "unreadable", id: "b" },
+    ];
+    expect(describeAlerts(events)?.body).toBe(
+      "2 open questions or requests this dashboard cannot read.",
+    );
+    expect(alertTarget(events)).toEqual({
+      view: "messages",
+      params: { filter: "open" },
+    });
   });
   it("respects a per category switch yet still learns what is present", () => {
     const state = createAlertState();
@@ -467,5 +540,153 @@ describe("alert click targets", () => {
       ]),
     ).toBe(ALERT_TARGETS.blocked);
     expect(alertTarget([])).toBe(ALERT_TARGETS.supervisor);
+  });
+});
+
+describe("alerts read only the snapshot's open list", () => {
+  it("never take question facts from the bounded message list or paged history", () => {
+    const old = (n: number) => ({ id: `old-${n}`, kind: "question" });
+    const data = {
+      // Thousands of older open-looking messages in the window or paged in
+      // must not become facts; only `unanswered` does.
+      messages: Array.from({ length: 5000 }, (_, n) => old(n)),
+      unanswered: [{ id: "open-1" }, { id: "open-2" }],
+      messageCounts: { unanswered: 50000 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    expect(factsFromSnapshot(data, null).questions).toEqual([
+      "open-1",
+      "open-2",
+    ]);
+  });
+});
+
+describe("open questions beyond the 1,000 the snapshot lists", () => {
+  const t0 = Date.parse("2026-01-01T00:00:00Z");
+  const q = (n: number) => ({
+    id: `q${n}`,
+    at: new Date(t0 + n * 1000).toISOString(),
+  });
+  const snapshot = (nums: number[], open: number) => ({
+    unanswered: nums.map(q),
+    messageCounts: { unanswered: open },
+    tasks: [],
+    headless: { lanes: [] },
+  });
+  it("an older open question re-entering the list after answers is not news", () => {
+    const state = createAlertState();
+    // 1,100 open; the snapshot lists the newest 1,000 (q100..q1099).
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 100);
+    observe(state, factsFromSnapshot(snapshot(listed, 1100), []), all);
+    // Five listed ones are answered: q99..q95 slide in from the unlisted ones.
+    const answered = new Set([1099, 1098, 1097, 1096, 1095]);
+    const after = [
+      ...[99, 98, 97, 96, 95],
+      ...listed.filter((n) => !answered.has(n)),
+    ];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
+    ).toEqual([]);
+    // A genuinely new question is newer than everything seen: it alerts.
+    const fresh = [...after.filter((n) => n !== 95), 5000];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(fresh, 1095), []), all),
+    ).toEqual([{ category: "questions", id: "q5000" }]);
+  });
+  it("answering the oldest listed ones also raises no alert", () => {
+    const state = createAlertState();
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 100);
+    observe(state, factsFromSnapshot(snapshot(listed, 1100), []), all);
+    const after = [...[99, 98, 97, 96, 95], ...listed.slice(5)];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
+    ).toEqual([]);
+  });
+  it("with every open question listed, a new id alerts whatever its time", () => {
+    const state = createAlertState();
+    observe(state, factsFromSnapshot(snapshot([10, 11], 2), []), all);
+    // Older time than q11 but the whole list is visible: still news.
+    expect(
+      observe(state, factsFromSnapshot(snapshot([5, 10, 11], 3), []), all),
+    ).toEqual([{ category: "questions", id: "q5" }]);
+    expect(factsFromSnapshot(snapshot([1], 1), []).questionsComplete).toBe(
+      true,
+    );
+    expect(factsFromSnapshot(snapshot([1], 9), []).questionsComplete).toBe(
+      false,
+    );
+  });
+
+  it("a real new question stamped behind the newest one still alerts (clock skew)", () => {
+    const state = createAlertState();
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 200);
+    observe(state, factsFromSnapshot(snapshot(listed, 1200), []), all);
+    // 60 seconds behind the newest listed, but far newer than the oldest.
+    const skewed = {
+      id: "qskew",
+      at: new Date(t0 + 1199 * 1000 - 60000).toISOString(),
+    };
+    const next = {
+      unanswered: [...listed.map(q), skewed].sort((a, b) =>
+        a.at.localeCompare(b.at),
+      ),
+      messageCounts: { unanswered: 1201 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    expect(observe(state, factsFromSnapshot(next, []), all)).toEqual([
+      { category: "questions", id: "qskew" },
+    ]);
+  });
+  it("one question stamped 2099 does not silence real new questions, before or after it is answered", () => {
+    const state = createAlertState();
+    const listed = Array.from({ length: 999 }, (_, i) => i + 200);
+    const poison = { id: "q2099", at: "2099-01-01T00:00:00.000Z" };
+    const withPoison = {
+      unanswered: [...listed.map(q), poison],
+      messageCounts: { unanswered: 1200 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    observe(state, factsFromSnapshot(withPoison, []), all);
+    const fresh = {
+      id: "qfresh",
+      at: new Date(t0 + 999999 * 1000).toISOString(),
+    };
+    const next = {
+      unanswered: [...listed.map(q), fresh, poison].slice(-1000),
+      messageCounts: { unanswered: 1201 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    expect(observe(state, factsFromSnapshot(next, []), all)).toEqual([
+      { category: "questions", id: "qfresh" },
+    ]);
+    // The poisoned question is answered: later real questions still alert.
+    const after = {
+      unanswered: [
+        ...listed.slice(2).map(q),
+        fresh,
+        { id: "qlater", at: new Date(t0 + 1999999 * 1000).toISOString() },
+      ],
+      messageCounts: { unanswered: 1201 },
+      tasks: [],
+      headless: { lanes: [] },
+    };
+    expect(observe(state, factsFromSnapshot(after, []), all)).toEqual([
+      { category: "questions", id: "qlater" },
+    ]);
+    // Nothing a snapshot carried outlives the next one.
+    expect(state.oldestQuestionAt).toBe(t0 + 202 * 1000);
+  });
+  it("five old questions re-entering after five answers raise no alert", () => {
+    const state = createAlertState();
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 100);
+    observe(state, factsFromSnapshot(snapshot(listed, 1100), []), all);
+    const after = [...[99, 98, 97, 96, 95], ...listed.slice(0, -5)];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
+    ).toEqual([]);
   });
 });

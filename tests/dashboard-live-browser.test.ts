@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import {
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -229,7 +229,10 @@ async function launch(project: string) {
 }
 
 it("a board too large to push keeps one stream and bounded polling, truthfully labelled, then returns to live", async () => {
-  // 32k messages of ~600 bytes: a snapshot of well over 16 MiB.
+  // Messages are bounded in the snapshot (the newest few hundred plus what is
+  // open; see docs/CONTRACTS.md), so they can no longer exceed the stream's
+  // 8 MiB cap. Task cards still can: each is carried whole (up to 1 MiB), so
+  // ten of nearly 1 MB each make a snapshot of about 10 MB.
   const big = realpathSync(mkdtempSync(join(tmpdir(), "crewplane-live-big-")));
   cleanup.push(big);
   const git = (...args: string[]) =>
@@ -240,70 +243,122 @@ it("a board too large to push keeps one stream and bounded polling, truthfully l
   writeFileSync(join(big, "seed.txt"), "seed\n");
   git("add", ".");
   git("commit", "-qm", "test: seed");
-  const bigStore = ((await coordination(["init"], big)) as { store: string })
-    .store;
-  const dir = join(bigStore, "messages");
-  const added: string[] = [];
-  const t0 = Date.parse("2026-01-01T00:00:00Z");
-  for (let i = 0; i < 32000; i++) {
-    const id = randomUUID();
-    writeFileSync(
-      join(dir, `${id}.json`),
-      JSON.stringify({
-        schemaVersion: 1,
-        id,
-        at: new Date(t0 + i * 1000).toISOString(),
-        from: "captain",
-        to: "all",
-        kind: "update",
-        task: null,
-        replyTo: null,
-        text: `bulk ${i} ${"y".repeat(560)}`,
-      }),
-    );
-    added.push(join(dir, `${id}.json`));
+  await coordination(["init"], big);
+  mkdirSync(join(big, "tasks"));
+  const cards: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const card = join(big, "tasks", `BIG-${String(i).padStart(2, "0")}.md`);
+    writeFileSync(card, `# Big card ${i}\n${"z".repeat(1_000_000)}\n`);
+    cards.push(card);
   }
   const dashboard = await launch(big);
   const page = await browser.newPage();
   try {
-    const counts = { events: 0, snapshots: 0 };
+    // Every value the page ever gives its mode attribute, in order, and every
+    // stream and snapshot request: so nothing is inferred from sampling.
+    await page.addInitScript(() => {
+      const seen: Array<string | null> = [];
+      (window as unknown as { __modes: typeof seen }).__modes = seen;
+      addEventListener("DOMContentLoaded", () => {
+        const wrap = document.getElementById("connection-wrap");
+        if (!wrap) return;
+        new MutationObserver(() =>
+          seen.push(wrap.getAttribute("data-mode")),
+        ).observe(wrap, { attributes: true, attributeFilter: ["data-mode"] });
+      });
+    });
+    // The poll timer is made fast and counted, so how many polls were allowed
+    // is known from the page's own clock and not from how fast the server is.
+    await page.addInitScript(() => {
+      (
+        window as unknown as { crewplaneLiveTuning: unknown }
+      ).crewplaneLiveTuning = { pollMs: 200 };
+      const ticks = { count: 0 };
+      (window as unknown as { __ticks: typeof ticks }).__ticks = ticks;
+      const original = window.setInterval.bind(window);
+      window.setInterval = ((
+        handler: TimerHandler,
+        delay?: number,
+        ...rest: unknown[]
+      ) =>
+        original(
+          delay === 200
+            ? (...args: unknown[]) => {
+                ticks.count += 1;
+                if (typeof handler === "function") handler(...args);
+              }
+            : handler,
+          delay,
+          ...rest,
+        )) as typeof window.setInterval;
+    });
+    const counts = { events: 0, snapshots: 0, inFlight: 0, overlap: 0 };
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
       if (pathname === "/api/events") counts.events += 1;
-      if (pathname === "/api/snapshot") counts.snapshots += 1;
+      if (pathname === "/api/snapshot") {
+        counts.snapshots += 1;
+        counts.inFlight += 1;
+        counts.overlap = Math.max(counts.overlap, counts.inFlight);
+      }
     });
+    const done = (request: { url(): string }) => {
+      if (new URL(request.url()).pathname === "/api/snapshot")
+        counts.inFlight -= 1;
+    };
+    page.on("requestfinished", done);
+    page.on("requestfailed", done);
+    const ticks = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __ticks: { count: number } }).__ticks.count,
+      );
     await page.goto(dashboard.url);
     await page.locator("#connection").filter({ hasText: "Live" }).waitFor();
-    // "Live" comes from the first poll; the mode is only settled once the
-    // stream's resync has been read, which on a loaded machine (a snapshot of
-    // over 16 MiB is built first) can be well after. Sample the window from
-    // there, so only a later claim of live updates counts as a failure.
-    await modeIs(page, "polling", 60000);
-    // Over 20 seconds the page never claims live updates, and neither the
-    // stream nor the snapshot is requested in a loop.
-    const seen = new Set<string | null>();
-    const end = Date.now() + 20000;
-    while (Date.now() < end) {
-      seen.add(await mode(page));
-      await new Promise((done) => setTimeout(done, 250));
-    }
-    // The attribute is set a moment after "Live" first shows (a busy machine
-    // can sample it before then): "not set yet" is not a claim of live updates.
-    seen.delete(null);
-    expect([...seen]).toEqual(["polling"]);
-    expect(counts.events).toBeLessThanOrEqual(2);
-    expect(counts.snapshots).toBeLessThanOrEqual(8);
+    // The server's `resync` (the board is too large to push) makes it
+    // "polling": the page records it, so no other reason can pass for it.
+    await page.locator('#connection-wrap[data-resync="1"]').waitFor({
+      timeout: 90000,
+    });
+    await modeIs(page, "polling", 90000);
+    // The page keeps polling the snapshot (two more answered polls), and at no
+    // point has it claimed live updates.
+    const polled = counts.snapshots;
+    await until(
+      async () => counts.snapshots >= polled + 2,
+      "two more snapshot polls",
+      60000,
+    );
+    const modes = await page.evaluate(
+      () => (window as unknown as { __modes: unknown[] }).__modes,
+    );
+    expect(modes).toContain("polling");
+    expect(modes).not.toContain("live");
+    // One stream, opened once and never reconnected; one resync marker.
+    expect(counts.events).toBe(1);
+    expect(
+      await page.locator("#connection-wrap").getAttribute("data-resync"),
+    ).toBe("1");
+    // Polls are bounded by the page's own timer, never overlap, and a slow
+    // answer skips ticks instead of queueing requests: at most the first load
+    // plus one request per tick.
+    expect(counts.overlap).toBe(1);
+    expect(counts.snapshots).toBeLessThanOrEqual((await ticks()) + 1);
     expect(await page.locator("#connection").textContent()).toBe("Live");
     expect(await page.locator("#error").isVisible()).toBe(false);
     // The board shrinks: the same stream pushes a snapshot and the page is live.
-    for (const file of added) unlinkSync(file);
-    await modeIs(page, "live", 60000);
-    expect(counts.events).toBeLessThanOrEqual(3);
+    for (const card of cards) unlinkSync(card);
+    await modeIs(page, "live", 90000);
+    expect(counts.events).toBe(1);
+    expect(counts.overlap).toBe(1);
+    expect(
+      await page.locator("#connection-wrap").getAttribute("data-resync"),
+    ).toBe("1");
   } finally {
     await page.close();
     await dashboard.stop();
   }
-}, 180000);
+}, 240000);
 
 it("a snapshot that fails to render keeps the banner, is asked for again from scratch and clears once it renders", async () => {
   const good = JSON.parse(await snapshotBody()) as Record<string, unknown>;

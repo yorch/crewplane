@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { plannedTasks, snapshot } from "../board.ts";
+import { dashboardInput, plannedTasks, snapshot } from "../board.ts";
 import {
   bindControl,
   controlDirectory,
@@ -57,7 +57,20 @@ import {
   type LiveTimers,
   type SseSink,
 } from "./dashboard/live.ts";
+import {
+  answersNotListed,
+  createMessageReader,
+  listMessageFiles,
+  ReadFailed,
+  StillLoading,
+} from "./dashboard/message-store.ts";
+import {
+  pageMessages,
+  parseMessagesQuery,
+  threadMessages,
+} from "./dashboard/message-window.ts";
 import { readRuntime } from "./dashboard/runtime-files.ts";
+import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { createEvidenceStore, evidenceRejected } from "./evidence/store.ts";
@@ -66,6 +79,24 @@ import { createTraceStore, traceIdPattern } from "./operational-traces.ts";
 
 export { headlessStatus, monitorStatus, parseTask } from "./read-model.ts";
 export { plannedTasks, snapshot };
+
+/**
+ * What the browser gets: the raw board (`snapshot`, which core policy reads
+ * whole) projected, bounded and summarized for display. The only place the
+ * message window is applied to a board read.
+ */
+export async function dashboardView(
+  root: string,
+  options: Parameters<typeof dashboardInput>[1] = {},
+) {
+  // The store comes from the board read itself: no second discovery.
+  const { view, context } = await dashboardInput(root, options);
+  return dashboardSnapshot(
+    view,
+    context,
+    await listMessageFiles(context.store),
+  );
+}
 
 const tokenMatches = (given: unknown, expected: string) => {
   if (typeof given !== "string") return false;
@@ -99,6 +130,8 @@ export function createDashboard(
      * users.
      */
     session?: { token: string };
+    /** `/api/messages` cache tuning (tests inject a clock and budget). */
+    messages?: Parameters<typeof createMessageReader>[1];
     /** Controls rate limit and replay window (tests inject a clock). */
     controlGuard?: Parameters<typeof createControlGuard>[0];
     /** Live-update tuning; the defaults suit production, tests inject timers. */
@@ -123,6 +156,11 @@ export function createDashboard(
   const getEvidenceCounter = lazyStore(async () =>
     createEvidenceCounter(await getEvidence()),
   );
+  let messageReader: ReturnType<typeof createMessageReader> | undefined;
+  const getMessages = lazyStore(async () => {
+    messageReader = createMessageReader(await storeOf(root), options.messages);
+    return messageReader;
+  });
   const routes = assetRoutes();
   const guard = createControlGuard(options.controlGuard);
   const unreadable =
@@ -134,7 +172,7 @@ export function createDashboard(
     ...options.live,
     errorMessage: unreadable,
     compute: async () => {
-      const full = await snapshot(root);
+      const full = await dashboardView(root);
       const { updatedAt: _updatedAt, ...content } = full;
       return {
         hash: sha256Hex(JSON.stringify(content)),
@@ -503,6 +541,43 @@ export function createDashboard(
               ((config?.intervalSeconds ?? 10) * 2 + 5) * 1000;
           return json(controlsView(true, state, config, { running: fresh }));
         }
+        if (url.pathname === "/api/messages") {
+          const query = parseMessagesQuery(url.searchParams, {
+            task: validTaskId,
+            agent: validId,
+          });
+          if (!query) return json({ error: "Invalid messages request" }, 400);
+          const reader = await getMessages();
+          // A history that cannot be read completely is never half-served: 503
+          // and a hint to retry, nothing cached.
+          const retry = () => {
+            response.setHeader("Retry-After", "2");
+            return json({ error: "Message history is not available yet" }, 503);
+          };
+          try {
+            if (query.id) {
+              const message = await reader.readMessage(query.id);
+              if (!message) return json({ error: "Message not found" }, 404);
+              return json({
+                messages: [message],
+                nextCursor: null,
+                hasMore: false,
+                total: 1,
+              });
+            }
+            const list = await reader.read();
+            if (query.thread) {
+              const page = threadMessages(list, query.thread);
+              if (!page) return json({ error: "Thread not found" }, 404);
+              return json(page);
+            }
+            return json(pageMessages(list, query, answersNotListed(list)));
+          } catch (error) {
+            if (error instanceof StillLoading || error instanceof ReadFailed)
+              return retry();
+            throw error;
+          }
+        }
         if (url.pathname === "/api/control-log") {
           const query = parseControlLogQuery(url.searchParams);
           if (!query)
@@ -552,7 +627,7 @@ export function createDashboard(
       }
       if (request.url === "/api/snapshot") {
         response.setHeader("Content-Type", "application/json; charset=utf-8");
-        response.end(JSON.stringify(await snapshot(root)));
+        response.end(JSON.stringify(await dashboardView(root)));
         return;
       }
       if (request.url?.startsWith("/api/evidence")) {
@@ -774,6 +849,7 @@ export function createDashboard(
   const close = server.close.bind(server);
   server.close = (callback) => {
     live.close();
+    messageReader?.dispose();
     const result = close(callback);
     server.closeIdleConnections();
     return result;

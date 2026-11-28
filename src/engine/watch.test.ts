@@ -64,6 +64,8 @@ it("distinguishes unanswered/stale/blocked/review/unclaimed observations without
     settings,
     time,
   );
+  expect(result.messageCount).toBe(1);
+  expect(result.unansweredCount).toBe(1);
   expect(result.alerts.map((a) => a.kind)).toEqual([
     "stale",
     "blocked",

@@ -8,6 +8,7 @@
 
 export const CATEGORIES = [
   "questions",
+  "unreadable",
   "blocked",
   "paused",
   "control",
@@ -15,6 +16,7 @@ export const CATEGORIES = [
 ];
 export const CATEGORY_LABELS = {
   questions: "New open question or request",
+  unreadable: "Open question or request this dashboard cannot read",
   blocked: "Task becomes blocked",
   paused: "Agent paused after a failure or decision",
   control: "Command refused, out of date or not applied",
@@ -78,8 +80,36 @@ export function factsFromSnapshot(data, logEntries) {
   const headless = data?.headless;
   const held = new Set(list(headless?.held));
   const lanes = Array.isArray(headless?.lanes) ? headless.lanes : [];
+  // When the board has more open questions than the snapshot lists, answering
+  // listed ones lets older ones re-enter the list: those are not news. So the
+  // times of the listed ones travel with the ids, and `questionsComplete` says
+  // whether re-entry is possible at all.
+  const questions = ids(data?.unanswered, (message) => message?.id);
+  const questionAt = {};
+  for (const message of list(data?.unanswered).slice(0, MAX_FACT_IDS)) {
+    const at = timeOf(message?.at);
+    if (at !== null && typeof message?.id === "string" && ID.test(message.id))
+      questionAt[message.id] = at;
+  }
+  const open = data?.messageCounts?.unanswered;
+  // Open questions and requests the supervisor counts but this dashboard will
+  // not read (symlinked, oversized, misnamed or malformed files): the ids the
+  // snapshot names (never text), then one placeholder per further one, so a
+  // new one is a new id whether or not its id is named.
+  const hidden = Number.isSafeInteger(data?.messagesUnreadableOpen)
+    ? Math.min(Math.max(data.messagesUnreadableOpen, 0), MAX_FACT_IDS)
+    : 0;
+  const named = ids(data?.messagesUnreadableOpenIds, (id) => id);
+  const unreadable = named.slice(0, hidden);
+  for (let n = unreadable.length; n < hidden; n++)
+    unreadable.push(`unread-${n + 1}`);
   return {
-    questions: ids(data?.unanswered, (message) => message?.id),
+    unreadable,
+    questions,
+    questionAt,
+    questionsComplete: !(
+      Number.isSafeInteger(open) && open > list(data?.unanswered).length
+    ),
     blocked: ids(
       list(data?.tasks).filter((task) => task?.state === "blocked"),
       (task) => task.id,
@@ -134,9 +164,21 @@ export function createAlertState() {
     known: Object.fromEntries(CATEGORIES.map((name) => [name, false])),
     present: Object.fromEntries(CATEGORIES.map((name) => [name, new Set()])),
     alerted: Object.fromEntries(CATEGORIES.map((name) => [name, []])),
+    /**
+     * The previous snapshot's OLDEST listed open question (server ms) and
+     * whether that snapshot listed every open question. Replaced on every
+     * observation, never accumulated: one odd timestamp cannot outlive the
+     * snapshot that carried it. Only a question older than the oldest listed
+     * one can be an old question re-entering the list.
+     */
+    oldestQuestionAt: null,
+    questionsComplete: true,
     supervisor: createSupervisorWatch(),
   };
 }
+
+/** Timestamps further ahead than this are clock skew, never evidence. */
+export const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 /** A supervisor must look down this long apart in two observations to alert. */
 export const SUPERVISOR_CONFIRM_MS = 3000;
@@ -257,13 +299,37 @@ export function observe(
     const first = !state.known[category];
     const current = new Set(facts[category].slice(0, MAX_FACT_IDS));
     const memory = state.alerted[category];
+    // With open questions the snapshot could not list, answering listed ones
+    // lets older ones slide in: such a question is not newer than the oldest
+    // one listed before. Anything newer is a real new question (whatever the
+    // clock skew), and with nothing unlisted nothing can re-enter.
+    const reentry = (id) => {
+      if (category !== "questions") return false;
+      if (state.questionsComplete !== false || state.oldestQuestionAt === null)
+        return false;
+      const at = facts.questionAt?.[id];
+      return typeof at === "number" && at <= state.oldestQuestionAt;
+    };
     for (const id of current) {
       if (state.present[category].has(id) || memory.includes(id)) continue;
       memory.push(id);
       if (memory.length > MAX_ALERTED)
         memory.splice(0, memory.length - MAX_ALERTED);
-      if (!first && prefs.categories?.[category] !== false)
+      if (!first && prefs.categories?.[category] !== false && !reentry(id))
         events.push({ category, id });
+    }
+    if (category === "questions") {
+      // Timestamps in the future are clock skew or a bad record: they say
+      // nothing about where the list is cut, so they are not considered.
+      const limit = now + FUTURE_TOLERANCE_MS;
+      const times = Object.values(facts.questionAt ?? {}).filter(
+        (at) => at <= limit,
+      );
+      state.oldestQuestionAt = times.reduce(
+        (least, at) => (least === null || at < least ? at : least),
+        null,
+      );
+      state.questionsComplete = facts.questionsComplete !== false;
     }
     state.present[category] = current;
     state.known[category] = true;
@@ -278,6 +344,7 @@ export function observe(
  */
 export const ALERT_TARGETS = {
   questions: { view: "messages", params: { filter: "open" } },
+  unreadable: { view: "messages", params: { filter: "open" } },
   blocked: { view: "tasks", params: { state: "blocked" } },
   paused: { view: "agents", params: { status: "paused" } },
   control: { view: "audit", params: { outcome: "refused" } },
@@ -307,6 +374,10 @@ export function describeAlerts(events) {
   if (counts.questions)
     parts.push(
       `${counts.questions} new open ${plural(counts.questions, "question", "questions")}`,
+    );
+  if (counts.unreadable)
+    parts.push(
+      `${counts.unreadable} open ${plural(counts.unreadable, "question or request", "questions or requests")} this dashboard cannot read`,
     );
   if (counts.blocked)
     parts.push(

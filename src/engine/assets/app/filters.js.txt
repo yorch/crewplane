@@ -68,6 +68,8 @@ export function fillFilterOptions() {
     ...new Set([
       ...agents,
       ...store.data.messages.flatMap((message) => [message.from, message.to]),
+      // Agents only seen in older messages: the snapshot's bounded aggregate.
+      ...Object.keys(store.data.messageCounts?.byAgent ?? {}),
     ]),
   ]
     .filter((id) => id !== "all")

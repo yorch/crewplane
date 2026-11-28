@@ -101,6 +101,7 @@ const routes = [
   "/api/evidence/artifacts",
   "/api/evidence/count",
   "/api/control-log?before=5",
+  "/api/messages",
 ];
 
 describe("access control on every new route", () => {
