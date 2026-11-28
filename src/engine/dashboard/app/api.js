@@ -115,6 +115,11 @@ function paintChecked() {
   $("connection-time").textContent =
     `Checked ${checkedAt} · ${modeLabel[store.mode]}`;
 }
+/** The server asked the page to poll (the board is too large to push). */
+export function markResync() {
+  store.resyncs += 1;
+  $("connection-wrap").dataset.resync = String(store.resyncs);
+}
 export function setMode(mode) {
   store.mode = mode;
   $("connection-wrap").dataset.mode = mode;

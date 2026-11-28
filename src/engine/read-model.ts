@@ -27,6 +27,7 @@ import {
   boundMessages,
   graphMessages,
   projectMessage,
+  wholeBoard,
 } from "./dashboard/message-window.ts";
 import { schedulingFingerprint, schedulingReason } from "./scheduling.ts";
 import { watchdogHealth } from "./watchdog/dashboard.ts";
@@ -190,6 +191,12 @@ export const headlessStatus = readHeadless;
 export interface SnapshotOptions {
   /** Roadmap-format parsers keyed by policy `roadmapFormat`; none are built in. */
   planParsers?: Readonly<Record<string, PlanParser>>;
+  /**
+   * Carry every message and every open question instead of the bounded window
+   * (for a command-line reader with no event cap, such as `crewplane watch`).
+   * The aggregates come from the same helper either way.
+   */
+  wholeMessages?: boolean;
 }
 
 export async function snapshot(root: string, options: SnapshotOptions = {}) {
@@ -305,13 +312,15 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
   // every count the pages show comes from `messageCounts` or `unanswered`.
   const all = board.messages.flatMap((m) => projectMessage(m) ?? []);
   const open = board.unanswered.flatMap((m) => projectMessage(m) ?? []);
-  const window = boundMessages(
-    all,
-    open,
-    board.tasks.flatMap((t) =>
-      !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
-    ),
-  );
+  const window = options.wholeMessages
+    ? wholeBoard(all, open)
+    : boundMessages(
+        all,
+        open,
+        board.tasks.flatMap((t) =>
+          !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
+        ),
+      );
   const graphSelection = graphMessages(all, open, [
     "question",
     "request",
@@ -437,6 +446,10 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
     messagesTotal: window.messagesTotal,
     messagesIncluded: window.messagesIncluded,
     messagesTruncated: window.messagesTruncated,
+    messagesShortened: window.messagesShortened,
+    // Records that are not valid messages (no UUID-shaped id, no parseable
+    // time): left out of every total, so the totals and the paging agree.
+    messagesInvalid: board.messages.length - all.length,
     messagesCursor: window.messagesCursor,
     messageCounts: window.messageCounts,
     orphanAssignments: board.tasks.filter(

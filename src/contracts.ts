@@ -148,6 +148,8 @@ export interface Message {
   task: string | null;
   replyTo: string | null;
   text: string;
+  /** Present (true) only when the dashboard shortened `text`; read it whole with `GET /api/messages?id=`. */
+  textTruncated?: boolean;
 }
 export interface LiveTask {
   scope?: { version: 1; paths: string[] } | null;

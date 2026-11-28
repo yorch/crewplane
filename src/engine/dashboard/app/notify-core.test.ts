@@ -488,3 +488,60 @@ describe("alerts read only the snapshot's open list", () => {
     ]);
   });
 });
+
+describe("open questions beyond the 1,000 the snapshot lists", () => {
+  const t0 = Date.parse("2026-01-01T00:00:00Z");
+  const q = (n: number) => ({
+    id: `q${n}`,
+    at: new Date(t0 + n * 1000).toISOString(),
+  });
+  const snapshot = (nums: number[], open: number) => ({
+    unanswered: nums.map(q),
+    messageCounts: { unanswered: open },
+    tasks: [],
+    headless: { lanes: [] },
+  });
+  it("an older open question re-entering the list after answers is not news", () => {
+    const state = createAlertState();
+    // 1,100 open; the snapshot lists the newest 1,000 (q100..q1099).
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 100);
+    observe(state, factsFromSnapshot(snapshot(listed, 1100), []), all);
+    // Five listed ones are answered: q99..q95 slide in from the unlisted ones.
+    const answered = new Set([1099, 1098, 1097, 1096, 1095]);
+    const after = [
+      ...[99, 98, 97, 96, 95],
+      ...listed.filter((n) => !answered.has(n)),
+    ];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
+    ).toEqual([]);
+    // A genuinely new question is newer than everything seen: it alerts.
+    const fresh = [...after.filter((n) => n !== 95), 5000];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(fresh, 1095), []), all),
+    ).toEqual([{ category: "questions", id: "q5000" }]);
+  });
+  it("answering the oldest listed ones also raises no alert", () => {
+    const state = createAlertState();
+    const listed = Array.from({ length: 1000 }, (_, i) => i + 100);
+    observe(state, factsFromSnapshot(snapshot(listed, 1100), []), all);
+    const after = [...[99, 98, 97, 96, 95], ...listed.slice(5)];
+    expect(
+      observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
+    ).toEqual([]);
+  });
+  it("with every open question listed, a new id alerts whatever its time", () => {
+    const state = createAlertState();
+    observe(state, factsFromSnapshot(snapshot([10, 11], 2), []), all);
+    // Older time than q11 but the whole list is visible: still news.
+    expect(
+      observe(state, factsFromSnapshot(snapshot([5, 10, 11], 3), []), all),
+    ).toEqual([{ category: "questions", id: "q5" }]);
+    expect(factsFromSnapshot(snapshot([1], 1), []).questionsComplete).toBe(
+      true,
+    );
+    expect(factsFromSnapshot(snapshot([1], 9), []).questionsComplete).toBe(
+      false,
+    );
+  });
+});

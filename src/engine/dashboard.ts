@@ -59,6 +59,7 @@ import {
 } from "./dashboard/live.ts";
 import {
   createMessageReader,
+  ReadFailed,
   StillLoading,
 } from "./dashboard/message-store.ts";
 import {
@@ -134,9 +135,11 @@ export function createDashboard(
   const getEvidenceCounter = lazyStore(async () =>
     createEvidenceCounter(await getEvidence()),
   );
-  const getMessages = lazyStore(async () =>
-    createMessageReader(await storeOf(root), options.messages),
-  );
+  let messageReader: ReturnType<typeof createMessageReader> | undefined;
+  const getMessages = lazyStore(async () => {
+    messageReader = createMessageReader(await storeOf(root), options.messages);
+    return messageReader;
+  });
   const routes = assetRoutes();
   const guard = createControlGuard(options.controlGuard);
   const unreadable =
@@ -524,20 +527,35 @@ export function createDashboard(
           });
           if (!query) return json({ error: "Invalid messages request" }, 400);
           const reader = await getMessages();
-          let list: Awaited<ReturnType<typeof reader.read>>;
-          try {
-            list = await reader.read();
-          } catch (error) {
-            if (!(error instanceof StillLoading)) throw error;
+          // A history that cannot be read completely is never half-served: 503
+          // and a hint to retry, nothing cached.
+          const retry = () => {
             response.setHeader("Retry-After", "2");
-            return json({ error: error.message }, 503);
+            return json({ error: "Message history is not available yet" }, 503);
+          };
+          try {
+            if (query.id) {
+              const message = await reader.readMessage(query.id);
+              if (!message) return json({ error: "Message not found" }, 404);
+              return json({
+                messages: [message],
+                nextCursor: null,
+                hasMore: false,
+                total: 1,
+              });
+            }
+            const list = await reader.read();
+            if (query.thread) {
+              const page = threadMessages(list, query.thread);
+              if (!page) return json({ error: "Thread not found" }, 404);
+              return json(page);
+            }
+            return json(pageMessages(list, query));
+          } catch (error) {
+            if (error instanceof StillLoading || error instanceof ReadFailed)
+              return retry();
+            throw error;
           }
-          if (query.thread) {
-            const page = threadMessages(list, query.thread);
-            if (!page) return json({ error: "Thread not found" }, 404);
-            return json(page);
-          }
-          return json(pageMessages(list, query));
         }
         if (url.pathname === "/api/control-log") {
           const query = parseControlLogQuery(url.searchParams);
@@ -810,6 +828,7 @@ export function createDashboard(
   const close = server.close.bind(server);
   server.close = (callback) => {
     live.close();
+    messageReader?.dispose();
     const result = close(callback);
     server.closeIdleConnections();
     return result;

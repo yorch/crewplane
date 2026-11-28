@@ -78,8 +78,24 @@ export function factsFromSnapshot(data, logEntries) {
   const headless = data?.headless;
   const held = new Set(list(headless?.held));
   const lanes = Array.isArray(headless?.lanes) ? headless.lanes : [];
+  // When the board has more open questions than the snapshot lists, answering
+  // listed ones lets older ones re-enter the list: those are not news. So the
+  // times of the listed ones travel with the ids, and `questionsComplete` says
+  // whether re-entry is possible at all.
+  const questions = ids(data?.unanswered, (message) => message?.id);
+  const questionAt = {};
+  for (const message of list(data?.unanswered).slice(0, MAX_FACT_IDS)) {
+    const at = timeOf(message?.at);
+    if (at !== null && typeof message?.id === "string" && ID.test(message.id))
+      questionAt[message.id] = at;
+  }
+  const open = data?.messageCounts?.unanswered;
   return {
-    questions: ids(data?.unanswered, (message) => message?.id),
+    questions,
+    questionAt,
+    questionsComplete: !(
+      Number.isSafeInteger(open) && open > list(data?.unanswered).length
+    ),
     blocked: ids(
       list(data?.tasks).filter((task) => task?.state === "blocked"),
       (task) => task.id,
@@ -134,6 +150,8 @@ export function createAlertState() {
     known: Object.fromEntries(CATEGORIES.map((name) => [name, false])),
     present: Object.fromEntries(CATEGORIES.map((name) => [name, new Set()])),
     alerted: Object.fromEntries(CATEGORIES.map((name) => [name, []])),
+    /** The newest open-question time seen so far (server ms), null before any. */
+    newestQuestionAt: null,
     supervisor: createSupervisorWatch(),
   };
 }
@@ -257,14 +275,25 @@ export function observe(
     const first = !state.known[category];
     const current = new Set(facts[category].slice(0, MAX_FACT_IDS));
     const memory = state.alerted[category];
+    // With open questions the snapshot cannot list, one that was not listed
+    // before and is not newer than the newest seen is an old one re-entering.
+    const reentry = (id) =>
+      category === "questions" &&
+      facts.questionsComplete === false &&
+      state.newestQuestionAt !== null &&
+      !(facts.questionAt?.[id] > state.newestQuestionAt);
     for (const id of current) {
       if (state.present[category].has(id) || memory.includes(id)) continue;
       memory.push(id);
       if (memory.length > MAX_ALERTED)
         memory.splice(0, memory.length - MAX_ALERTED);
-      if (!first && prefs.categories?.[category] !== false)
+      if (!first && prefs.categories?.[category] !== false && !reentry(id))
         events.push({ category, id });
     }
+    if (category === "questions")
+      for (const at of Object.values(facts.questionAt ?? {}))
+        if (state.newestQuestionAt === null || at > state.newestQuestionAt)
+          state.newestQuestionAt = at;
     state.present[category] = current;
     state.known[category] = true;
   }

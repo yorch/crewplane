@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../contracts.ts";
+import { MAX_EVENT_BYTES } from "./live.ts";
 import {
   boundMessages,
   compareMessages,
+  countMessages,
   decodeCursor,
   encodeCursor,
   graphMessages,
+  MESSAGE_AGENT_COUNT_KEYS,
   MESSAGE_ASSIGNMENT_CAP,
   MESSAGE_EXTRA_CAP,
+  MESSAGE_FULL_MAX,
   MESSAGE_OPEN_CAP,
   MESSAGE_THREAD_CAP,
   MESSAGE_WINDOW_NEWEST,
@@ -17,6 +21,8 @@ import {
   parseMessagesQuery,
   projectMessage,
   threadMessages,
+  WINDOW_TEXT_BUDGET,
+  wholeBoard,
 } from "./message-window.ts";
 
 // Small deterministic generator (mulberry32) so a failing seed reproduces.
@@ -244,8 +250,10 @@ describe("paging", () => {
     before: null,
     limit: 50,
     thread: null,
+    id: null,
     task: null,
     agent: null,
+    open: false,
     ...over,
   });
   it("walks the whole board newest first without gaps or repeats", () => {
@@ -341,8 +349,10 @@ describe("query and cursor parsing", () => {
       before: null,
       limit: 50,
       thread: null,
+      id: null,
       task: null,
       agent: null,
+      open: false,
     });
     const cursor = encodeCursor(message(5));
     expect(
@@ -351,15 +361,30 @@ describe("query and cursor parsing", () => {
       before: { at: message(5).at, id: message(5).id },
       limit: 100,
       thread: null,
+      id: null,
       task: "P1-01",
       agent: "captain",
+      open: false,
     });
+    expect(parse("task=P1-01&open=1")).toMatchObject({
+      task: "P1-01",
+      open: true,
+    });
+    const one = randomUUID();
+    expect(parse(`id=${one}`)).toMatchObject({ id: one, thread: null });
     expect(parse(`thread=${randomUUID()}&limit=5`)?.thread).toMatch(
       /^[a-f0-9-]{36}$/,
     );
   });
   it.each([
     "limit=0",
+    "limit=00",
+    "limit=01",
+    "limit=001",
+    "limit=+5",
+    "limit=%2B5",
+    "limit=5%20",
+    "limit=١٠",
     "limit=101",
     "limit=-1",
     "limit=1.5",
@@ -376,6 +401,16 @@ describe("query and cursor parsing", () => {
     "thread=x",
     `thread=${randomUUID()}&task=P1-01`,
     `thread=${randomUUID()}&before=${encodeCursor(message(1))}`,
+    "open=0",
+    "open=true",
+    "open=01",
+    "open=1&open=1",
+    `id=${randomUUID()}&limit=5`,
+    `id=${randomUUID()}&task=P1-01`,
+    `id=${randomUUID()}&open=1`,
+    `id=${randomUUID()}&thread=${randomUUID()}`,
+    `thread=${randomUUID()}&open=1`,
+    "id=not-an-id",
     "task=../x",
     "task=P1-01&task=P1-02",
     "agent=Not%20Valid",
@@ -393,26 +428,247 @@ describe("query and cursor parsing", () => {
 });
 
 describe("projectMessage", () => {
+  const base = {
+    id: uuidOf(1),
+    at: "2026-01-01T00:00:00.000Z",
+    from: "x",
+    to: "y",
+    kind: "update",
+    task: null,
+    replyTo: null,
+  };
   it("keeps known fields, bounds text and drops everything else", () => {
     const projected = projectMessage({
       schemaVersion: 1,
-      id: "a",
-      at: "2026-01-01T00:00:00.000Z",
-      from: "x",
-      to: "y",
-      kind: "update",
-      task: null,
-      replyTo: null,
+      ...base,
       text: "z".repeat(50000),
       secret: "no",
     });
     expect(projected?.text).toHaveLength(20000);
+    expect(projected?.textTruncated).toBe(true);
     expect(projected).not.toHaveProperty("secret");
     expect(projected).not.toHaveProperty("schemaVersion");
+    expect(projectMessage({ ...base, text: "short" })).not.toHaveProperty(
+      "textTruncated",
+    );
+    expect(compareMessages(message(1), message(2))).toBeLessThan(0);
+  });
+  it("rejects what the paging cursor could not carry, so totals and walks agree", () => {
     expect(projectMessage(null)).toBeNull();
     expect(projectMessage({ id: 5, at: "x" })).toBeNull();
-    // Legacy display metadata (an empty time) is kept, not silently dropped.
-    expect(projectMessage({ id: "a", at: "" })?.at).toBe("");
-    expect(compareMessages(message(1), message(2))).toBeLessThan(0);
+    expect(projectMessage({ ...base, id: "a" })).toBeNull();
+    expect(projectMessage({ ...base, at: "" })).toBeNull();
+    expect(projectMessage({ ...base, at: "yesterday" })).toBeNull();
+    expect(
+      projectMessage({ ...base, at: "2026-01-01T00:00:00Z|x" }),
+    ).toBeNull();
+    expect(
+      projectMessage({ ...base, at: `2026-01-01T00:00:00Z${" ".repeat(40)}` }),
+    ).toBeNull();
+    // Every projected message round-trips through a cursor.
+    const ok = projectMessage({ ...base, text: "t" }) as Message;
+    expect(decodeCursor(encodeCursor(ok))).toEqual({ at: ok.at, id: ok.id });
+  });
+  it("strips C0 and C1 control characters but keeps tabs and newlines", () => {
+    const projected = projectMessage({
+      ...base,
+      from: "a\u0000b",
+      text: `x\u0001\u001f\u007f\u0085\u009fy\tz\nw\r!`,
+    });
+    expect(projected?.from).toBe("ab");
+    expect(projected?.text).toBe("xy\tz\nw!");
+    // A control-character body costs its real size in JSON, not six times.
+    const bomb = projectMessage({ ...base, text: "\u0001".repeat(5000) });
+    expect(bomb?.text).toBe("");
+    // Lone surrogates become the replacement character.
+    expect(projectMessage({ ...base, text: "a\ud800b" })?.text).toBe(
+      "a\ufffdb",
+    );
+  });
+  it("cuts at a character boundary and returns a fresh string", () => {
+    const emoji = "\u{1F600}".repeat(12000);
+    const cut = projectMessage({ ...base, text: emoji }) as Message;
+    expect(cut.text.length).toBeLessThanOrEqual(20000);
+    expect(cut.text.length % 2).toBe(0);
+    expect(cut.textTruncated).toBe(true);
+    // The longer limit used for a single-message read.
+    expect(
+      projectMessage({ ...base, text: "z".repeat(40000) }, MESSAGE_FULL_MAX)
+        ?.text,
+    ).toHaveLength(MESSAGE_FULL_MAX);
+  });
+});
+
+describe("snapshot text budget", () => {
+  const sizeOf = (w: { messages: Message[]; unanswered: Message[] }) =>
+    Buffer.byteLength(JSON.stringify(w));
+  const fat = (n: number, len: number, extra: Partial<Message> = {}) =>
+    message(n, { text: "y".repeat(len), ...extra });
+  it("leaves ordinary boards untouched", () => {
+    const all = Array.from({ length: 600 }, (_, i) => fat(i, 400));
+    const w = boundMessages(all, []);
+    expect(w.messagesShortened).toBe(0);
+    expect(w.messages.some((m) => m.textTruncated)).toBe(false);
+  });
+  it("500 messages of 20,000 characters stay far below the 8 MiB event cap, flagged", () => {
+    const all = Array.from({ length: 600 }, (_, i) => fat(i, 20000));
+    const w = boundMessages(all, []);
+    expect(w.messages).toHaveLength(500);
+    expect(sizeOf(w)).toBeLessThan(WINDOW_TEXT_BUDGET + 512 * 1024);
+    expect(w.messages.every((m) => m.textTruncated === true)).toBe(true);
+    expect(w.messagesShortened).toBe(500);
+    expect(w.messageCounts.total).toBe(600);
+  });
+  it("1,000 open questions of 4,000 characters (listed twice) stay under the cap", () => {
+    const all = Array.from({ length: 1500 }, (_, i) =>
+      fat(i, 4000, { kind: "question" }),
+    );
+    const w = boundMessages(all, all);
+    expect(w.unanswered).toHaveLength(1000);
+    expect(sizeOf(w)).toBeLessThan(MAX_EVENT_BYTES * 0.75);
+    // Actionable text is shortened last, and only as far as the budget needs.
+    expect(
+      Math.min(...w.unanswered.map((m) => m.text.length)),
+    ).toBeGreaterThanOrEqual(1000);
+    expect(w.unanswered.every((m) => m.textTruncated === true)).toBe(true);
+    // The two lists carry the same text for the same message.
+    const byId = new Map(w.messages.map((m) => [m.id, m.text]));
+    for (const m of w.unanswered) expect(byId.get(m.id)).toBe(m.text);
+  });
+  it("shortens non-actionable text first and keeps an open question whole while it can", () => {
+    const all = [
+      ...Array.from({ length: 700 }, (_, i) => fat(i, 20000)),
+      fat(700, 9000, { kind: "question" }),
+    ];
+    const w = boundMessages(all, [all[700] as Message]);
+    const open = w.unanswered[0] as Message;
+    expect(open.text).toHaveLength(9000);
+    expect(open.textTruncated).toBeUndefined();
+    expect(w.messages.find((m) => m.id === open.id)?.text).toHaveLength(9000);
+    expect(
+      w.messages.filter((m) => m.id !== open.id).every((m) => m.textTruncated),
+    ).toBe(true);
+  });
+  it.each([
+    ["ASCII", "y"],
+    ["2-byte", "é"],
+    ["3-byte", "世"],
+  ])(
+    "worst case (%s): 3,500 fat messages, 1,000 open, never over the budget plus overhead",
+    (_name, ch) => {
+      const all: Message[] = [];
+      const open: Message[] = [];
+      for (let i = 0; i < 1000; i++) {
+        const q = message(all.length, {
+          kind: "question",
+          text: ch.repeat(20000),
+        });
+        all.push(q);
+        open.push(q);
+        for (let k = 0; k < 2; k++)
+          all.push(
+            message(all.length, { replyTo: q.id, text: ch.repeat(20000) }),
+          );
+      }
+      for (let i = 0; i < 600; i++)
+        all.push(message(all.length, { text: ch.repeat(20000) }));
+      const w = boundMessages(all, open);
+      expect(w.messages).toHaveLength(3500);
+      expect(sizeOf(w)).toBeLessThan(WINDOW_TEXT_BUDGET + 2 * 1024 * 1024);
+    },
+  );
+  it("the whole-board window (watch) is never bounded", () => {
+    const all = Array.from({ length: 1500 }, (_, i) =>
+      message(i, { kind: "question" }),
+    );
+    const w = wholeBoard(all, all);
+    expect(w.messages).toHaveLength(1500);
+    expect(w.unanswered).toHaveLength(1500);
+    expect(w.messagesTruncated).toBe(false);
+    expect(w.messageCounts.unanswered).toBe(1500);
+    expect(w.messagesCursor).toBeNull();
+  });
+});
+
+describe("aggregates", () => {
+  it("counts open questions per task and messages per agent, with truncation flags", () => {
+    const all = [
+      message(1, { kind: "question", task: "P1-01", from: "a", to: "b" }),
+      message(2, { kind: "request", task: "P1-01", from: "b", to: "a" }),
+      message(3, { kind: "question", task: "P1-02", from: "a", to: "a" }),
+      message(4, { kind: "answer", replyTo: uuidOf(3), from: "c", to: "a" }),
+    ];
+    const open = all.filter((m) => m.id !== uuidOf(3) && m.kind !== "answer");
+    const counts = countMessages(all, open);
+    expect(counts.openByTask).toEqual({ "P1-01": 2 });
+    expect(counts.openByTaskTruncated).toBe(false);
+    // `a` is counted once for the message it sent to itself.
+    expect(counts.byAgent).toEqual({ a: 4, b: 2, c: 1 });
+    const many = Array.from({ length: 300 }, (_, i) =>
+      message(i, { from: `agent-${i}`, to: "all" }),
+    );
+    const wide = countMessages(many, []);
+    expect(Object.keys(wide.byAgent)).toHaveLength(MESSAGE_AGENT_COUNT_KEYS);
+    expect(wide.byAgentTruncated).toBe(true);
+  });
+  it("open filter pages exactly the board's open questions and requests", () => {
+    const { all } = board(11, 600);
+    const answered = new Set(
+      all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
+    );
+    const expected = all.filter(
+      (m) => ["question", "request"].includes(m.kind) && !answered.has(m.id),
+    );
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = pageMessages(all, {
+        before: cursor ? decodeCursor(cursor) : null,
+        limit: 7,
+        thread: null,
+        id: null,
+        task: null,
+        agent: null,
+        open: true,
+      });
+      expect(page.total).toBe(expected.length);
+      seen.push(...page.messages.map((m) => m.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(expected.map((m) => m.id).reverse());
+  });
+});
+
+describe("paging with records that are not messages", () => {
+  it("a walk reaches the end and totals agree once invalid ones are excluded", () => {
+    const raw: unknown[] = [];
+    for (let n = 0; n < 700; n++) raw.push(message(n));
+    raw.push(
+      { ...message(900), at: "" },
+      { ...message(901), id: "not-a-uuid" },
+    );
+    const all = raw
+      .flatMap((m) => projectMessage(m) ?? [])
+      .sort(compareMessages);
+    expect(all).toHaveLength(700);
+    const w = boundMessages(all, []);
+    expect(w.messagesTotal).toBe(700);
+    const seen: string[] = [];
+    let cursor = w.messagesCursor;
+    while (cursor) {
+      const page = pageMessages(all, {
+        before: decodeCursor(cursor),
+        limit: 100,
+        thread: null,
+        id: null,
+        task: null,
+        agent: null,
+        open: false,
+      });
+      expect(page.total).toBe(w.messagesTotal);
+      seen.push(...page.messages.map((m) => m.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toHaveLength(700 - MESSAGE_WINDOW_NEWEST);
   });
 });

@@ -224,7 +224,10 @@ function renderAttention() {
     more.dataset.key = "attention-more";
     const rest = el("ol", undefined, "attention-list");
     rest.append(...items.slice(8).map(attentionRow));
-    more.append(el("summary", `${items.length - 8} more`), rest);
+    // The badge sums what each row stands for; so does this count, so the
+    // rows shown plus "more" always equal the badge.
+    const hidden = items.slice(8).reduce((sum, item) => sum + item.count, 0);
+    more.append(el("summary", `${hidden} more`), rest);
     nodes.push(more);
   }
   host.replaceChildren(...nodes);

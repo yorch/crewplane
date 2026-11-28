@@ -100,6 +100,7 @@ export function createLiveSession({
   markFresh,
   showDisconnected,
   setMode,
+  onResync = () => {},
 }) {
   let lastEventId = null;
   let failed = false;
@@ -141,8 +142,12 @@ export function createLiveSession({
             : "Dashboard data unavailable.",
           "automatically",
         );
-      } else if (event.event === "resync") setMode("polling");
-      else if (event.event === "ping") {
+      } else if (event.event === "resync") {
+        setMode("polling");
+        // Observable (a data attribute and a counter), so a test can tell a
+        // server `resync` from any other reason the page fell back to polling.
+        onResync();
+      } else if (event.event === "ping") {
         if (value?.kind === "resync") setMode("polling");
         else if (
           value?.kind === "snapshot" &&
@@ -178,6 +183,8 @@ export function liveTuning(override) {
     stableMs: bounded(o.stableMs, 100, 30000, 30000),
     hiddenGraceMs: bounded(o.hiddenGraceMs, 0, 30000, 30000),
     hiddenPollMs: bounded(o.hiddenPollMs, 100, 600000, 60000),
+    // How often the visible page polls while the stream is not delivering.
+    pollMs: bounded(o.pollMs, 50, 60000, 5000),
   };
 }
 

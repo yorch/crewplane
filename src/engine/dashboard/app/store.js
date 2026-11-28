@@ -12,6 +12,8 @@ export const store = {
   busy: false,
   /** Transport: "polling" until the event stream delivers, then "live". */
   mode: "polling",
+  /** How many `resync` events the stream delivered (the board was too large to push). */
+  resyncs: 0,
   lastSuccess: null,
   /** Counts snapshots applied (polled or pushed); a poll started before a newer one is discarded. */
   applied: 0,
@@ -23,6 +25,10 @@ export const store = {
   older: createOlder(),
   /** Threads fetched for a deep link outside the bounded snapshot: id -> {state, messages}. */
   threads: new Map(),
+  /** Full text fetched for a shortened message: id -> {state, text, truncated}. */
+  fullText: new Map(),
+  /** Open questions fetched for one task: task -> {state, messages, hasMore, count}. */
+  taskOpen: new Map(),
   messageLimitKey: "",
   filterMemory: {},
   scrollMemory: new Map(),

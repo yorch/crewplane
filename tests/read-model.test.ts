@@ -140,12 +140,15 @@ it("isolates invalid graph display data and inherited Git context from board rea
       join(store, "messages", "11111111-1111-4111-8111-111111111111.json"),
       JSON.stringify({
         id: "11111111-1111-4111-8111-111111111111",
-        from: "builder",
+        // No sender: a record the dashboard shows but the graph rejects. (A
+        // message without a usable time is not a message at all and is left
+        // out of the board's totals, so it cannot be the invalid input.)
+        from: "",
         to: "captain",
         kind: "update",
         task: null,
         replyTo: null,
-        at: "",
+        at: "2026-11-08T00:00:00Z",
         text: "Synthetic legacy display",
       }),
     );

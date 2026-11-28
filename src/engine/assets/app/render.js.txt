@@ -3,7 +3,7 @@ import { openAudit, renderAudit } from "./audit.js";
 import { configResource } from "./aux.js";
 import { el } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
-import { renderMessages } from "./messages.js";
+import { leaveMessages, renderMessages } from "./messages.js";
 import { openCount } from "./messages-core.js";
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
@@ -48,6 +48,7 @@ function trackView() {
   const view = store.route.view;
   if (view === lastView) return;
   if (lastView === "evidence") leaveEvidence();
+  if (lastView === "messages" || lastView === "tasks") leaveMessages();
   lastView = view;
   opened[view]?.();
 }

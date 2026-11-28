@@ -36,15 +36,41 @@ export function totalCount(data) {
     ? data.messagesTotal
     : (data?.messages?.length ?? 0);
 }
-/** Exact number of messages for a task (every one, loaded or not). */
+/**
+ * Messages for a task: `{ count, exact }`. Exact from the aggregates; when the
+ * per-task table was cut and the task is not in it, only the loaded list is
+ * known, so the number is a lower bound (`exact: false`).
+ */
 export function taskCount(data, task, fallback) {
-  const exact = data?.messageCounts?.byTask?.[task];
-  if (Number.isSafeInteger(exact)) return exact;
-  // A task missing from a truncated table has none counted; without the table
-  // the loaded list is all there is.
-  return data?.messageCounts?.byTask && !data.messageCounts.byTaskTruncated
-    ? 0
-    : fallback;
+  const table = data?.messageCounts?.byTask;
+  const exact = table?.[task];
+  if (Number.isSafeInteger(exact)) return { count: exact, exact: true };
+  // A task missing from a complete table has none counted.
+  if (table && !data.messageCounts.byTaskTruncated)
+    return { count: 0, exact: true };
+  return { count: fallback, exact: false };
+}
+/** `taskCount` as the label shown on the page: "12" or "at least 12". */
+export function taskCountLabel(data, task, fallback) {
+  const { count, exact } = taskCount(data, task, fallback);
+  return exact ? String(count) : `at least ${count}`;
+}
+/**
+ * Open questions and requests of a task: how many are open, how many of them
+ * the snapshot lists, and whether the count is known. `count` is null when the
+ * per-task table was cut and the task is not in it (only a lower bound, the
+ * listed ones, is known).
+ */
+export function taskOpen(data, task) {
+  const listed = (data?.unanswered ?? []).filter((m) => m.task === task);
+  const table = data?.messageCounts?.openByTask;
+  const exact = table?.[task];
+  let count = null;
+  if (Number.isSafeInteger(exact)) count = exact;
+  else if (table && !data.messageCounts.openByTaskTruncated) count = 0;
+  else if (!table && unlistedOpen(data) === 0) count = listed.length;
+  const missing = count === null ? 0 : Math.max(0, count - listed.length);
+  return { listed, count, missing, unknown: count === null };
 }
 
 /** Messages merged by id (the first list wins), in board order. */
@@ -65,6 +91,8 @@ export function createOlder() {
     started: false,
     done: false,
     loading: false,
+    /** Bumped when the loaded history is cleared, so a page still in flight is dropped. */
+    generation: 0,
     error: null,
     notice: "",
   };
@@ -110,7 +138,49 @@ export function slidOut(older, previous, next) {
   const kept = new Set(older.messages.map((m) => m.id));
   return previous.messages.filter((m) => !still.has(m.id) && !kept.has(m.id));
 }
+/** The time and id a paging cursor names, or null for anything else. */
+export function cursorParts(cursor) {
+  if (typeof cursor !== "string" || cursor.length > 128) return null;
+  try {
+    const bytes = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
+    const text = new TextDecoder().decode(
+      Uint8Array.from(bytes, (ch) => ch.charCodeAt(0)),
+    );
+    const cut = text.indexOf("|");
+    return cut < 1 ? null : { at: text.slice(0, cut), id: text.slice(cut + 1) };
+  } catch {
+    return null;
+  }
+}
+/**
+ * True when messages arrived between two snapshots that neither window
+ * carries: the previous window's newest message is older than where the next
+ * window starts (more than the window's newest messages arrived at once, for
+ * example after a long hidden tab). The history loaded below would then have
+ * a hole.
+ */
+export function windowGap(previous, next) {
+  const start = cursorParts(next?.messagesCursor);
+  if (!start || !previous?.messages?.length) return false;
+  const newest = previous.messages.reduce((top, m) =>
+    compareMessages(m, top) > 0 ? m : top,
+  );
+  return compareMessages(newest, start) < 0;
+}
+export const GAP_NOTICE =
+  "Many messages arrived since you last looked, so the older messages you had loaded were cleared to avoid a gap. Load older messages again to continue.";
 export function retainSlidOut(older, previous, next) {
+  if (!older.started) return;
+  if (windowGap(previous, next)) {
+    // Never show history with a hole in it: start again from the new window.
+    older.messages = [];
+    older.cursor = null;
+    older.started = false;
+    older.done = false;
+    older.generation += 1;
+    older.notice = GAP_NOTICE;
+    return;
+  }
   const gone = slidOut(older, previous, next);
   if (!gone.length) return;
   older.messages = mergeMessages(older.messages, gone).slice(
@@ -118,11 +188,55 @@ export function retainSlidOut(older, previous, next) {
   );
 }
 
+/**
+ * Fetch with a bounded, abortable retry for a busy server: a 503 is retried
+ * after its Retry-After (seconds, clamped to 1-10), at most `retries` times
+ * (default 2, the second after twice as long). Any other answer, or an
+ * error, is returned or thrown at once. `signal` aborts waiting and fetching.
+ */
+export const RETRY_MAX_SECONDS = 10;
+export function retryDelayMs(response, attempt) {
+  const raw = Number(response?.headers?.get?.("Retry-After"));
+  const seconds = Number.isFinite(raw) && raw > 0 ? raw : 2;
+  return (
+    Math.min(RETRY_MAX_SECONDS, Math.max(1, seconds)) * 1000 * 2 ** attempt
+  );
+}
+export async function fetchRetry(doFetch, options = {}) {
+  const { signal, retries = 2, sleep = defaultSleep } = options;
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const response = await doFetch();
+    if (response.status !== 503 || attempt >= retries) return response;
+    await sleep(retryDelayMs(response, attempt), signal);
+  }
+}
+function defaultSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal?.aborted) return stop();
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/** What the window always carries, with its limits (the server's constants). */
+export const WINDOW_LIMITS =
+  "Open questions are included up to the newest 1,000, each with its thread up to 200 messages (2,000 thread and assignment messages in all).";
 /** The honest line above the list. */
 export function windowNote(data, loadedCount) {
   const total = totalCount(data);
   if (!data?.messagesTruncated && loadedCount >= total) return "";
-  return `Showing the newest ${loadedCount} of ${total} messages (older ones are not loaded). Open questions and their threads are always included.`;
+  const shortened = Number.isSafeInteger(data?.messagesShortened)
+    ? data.messagesShortened
+    : 0;
+  return `Showing the newest ${loadedCount} of ${total} messages (older ones are not loaded). ${WINDOW_LIMITS}${shortened ? ` ${shortened} ${shortened === 1 ? "message has" : "messages have"} shortened text; open its thread to read it in full.` : ""}`;
 }
 /** Open questions the snapshot could not list individually. */
 export function unlistedOpen(data) {

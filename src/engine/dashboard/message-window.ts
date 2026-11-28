@@ -20,11 +20,35 @@ export const MESSAGE_THREAD_CAP = 200;
 export const MESSAGE_EXTRA_CAP = 2000;
 /** Most messages taken per current assignment. */
 export const MESSAGE_ASSIGNMENT_CAP = 20;
-/** Longest message body carried; longer text is cut (the board file is untouched). */
+/** Longest message body the snapshot and paging carry; longer text is cut (the board file is untouched). */
 export const MESSAGE_TEXT_MAX = 20000;
-/** Most distinct kinds / tasks reported in the aggregates. */
+/** The board's own limit on a message body: `GET /api/messages?id=` can return all of it. */
+export const MESSAGE_FULL_MAX = 32768;
+/**
+ * Message text the snapshot window may carry in total (both `messages` and the
+ * `unanswered` copies count). Beyond it, text is shortened (and flagged
+ * `textTruncated`) step by step until it fits: non-actionable messages to
+ * 2,000 characters, then to 500; then actionable ones (open, or on a current
+ * assignment) to 8,000, 4,000 and 2,000; then both further down to the last
+ * step (100 and 200 characters), which fits the budget even for 3-byte
+ * characters, so the window's text never exceeds the budget.
+ */
+export const WINDOW_TEXT_BUDGET = 2 * 1024 * 1024;
+export const WINDOW_CUTS: readonly (readonly [number, number])[] = [
+  [MESSAGE_TEXT_MAX, MESSAGE_TEXT_MAX],
+  [2000, MESSAGE_TEXT_MAX],
+  [500, MESSAGE_TEXT_MAX],
+  [500, 8000],
+  [500, 4000],
+  [500, 2000],
+  [200, 1000],
+  [100, 500],
+  [100, 200],
+];
+/** Most distinct kinds / tasks / agents reported in the aggregates. */
 export const MESSAGE_COUNT_KEYS = 64;
 export const MESSAGE_TASK_COUNT_KEYS = 2000;
+export const MESSAGE_AGENT_COUNT_KEYS = 256;
 /** Messages per `/api/messages` page. */
 export const MESSAGES_PAGE_DEFAULT = 50;
 export const MESSAGES_PAGE_MAX = 100;
@@ -32,20 +56,57 @@ export const MESSAGES_PAGE_MAX = 100;
 const uuid = /^[a-f0-9-]{36}$/;
 export const messageIdPattern = uuid;
 
+// C0 and C1 control characters except tab and newline: the data rule says
+// strings are stripped, and JSON would otherwise escape each as six bytes.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: that is the point.
+const controls = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+
+/** A surrogate without its pair (JSON would escape it as six bytes). */
+const lone =
+  /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
+ * A fresh copy of a string. `String.slice` keeps the whole original alive in
+ * both V8 and JavaScriptCore, so a cut of a 32 KiB body would pin all of it;
+ * a round trip through UTF-8 bytes allocates exactly the cut text.
+ */
+export const detach = (value: string): string =>
+  value.length === 0 ? value : Buffer.from(value, "utf8").toString("utf8");
+/** `value` cut to `max` characters (never inside a surrogate pair), detached. */
+export function cutText(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let end = max;
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return detach(value.slice(0, end));
+}
+
 const text = (value: unknown, max: number): string | null =>
-  typeof value === "string" ? value.slice(0, max) : null;
+  typeof value === "string"
+    ? cutText(value.replace(controls, ""), max).replace(lone, "\ufffd")
+    : null;
+const validAt = (at: string) =>
+  at.length <= 40 && !at.includes("|") && Number.isFinite(Date.parse(at));
 
 /**
  * The one projection used by the snapshot and `/api/messages`: only the known
- * string fields, bounded; anything else in the stored file is dropped. Returns
- * null for a record that is not a message.
+ * string fields, bounded and stripped of control characters; anything else in
+ * the stored file is dropped. `textTruncated` is set when the body was cut to
+ * `max`. Returns null for a record that is not a message (including one whose
+ * id or time the paging cursor could not carry).
  */
-export function projectMessage(raw: unknown): Message | null {
+export function projectMessage(
+  raw: unknown,
+  max = MESSAGE_TEXT_MAX,
+): Message | null {
   if (typeof raw !== "object" || raw === null) return null;
   const m = raw as Record<string, unknown>;
   const id = text(m.id, 64);
-  const at = text(m.at, 40);
-  if (!id || at === null) return null;
+  const at = text(m.at, 41);
+  // The same rule the paging cursor applies, so nothing a walk cannot reach is
+  // ever counted: a message needs a UUID-shaped id and a parseable time.
+  if (!id || !uuid.test(id) || at === null || !validAt(at)) return null;
+  const body = typeof m.text === "string" ? m.text.replace(controls, "") : "";
   const out: Message = {
     id,
     at,
@@ -54,8 +115,9 @@ export function projectMessage(raw: unknown): Message | null {
     kind: text(m.kind, 32) ?? "",
     task: text(m.task, 128),
     replyTo: text(m.replyTo, 64),
-    text: text(m.text, MESSAGE_TEXT_MAX) ?? "",
+    text: text(body, max) ?? "",
   };
+  if (body.length > max) out.textTruncated = true;
   const review = text(m.reviewCommit, 64);
   if (review) out.reviewCommit = review;
   const assignment = text(m.assignmentId, 64);
@@ -132,6 +194,12 @@ export interface MessageCounts {
   /** Messages per task id (at most MESSAGE_TASK_COUNT_KEYS tasks). */
   byTask: Record<string, number>;
   byTaskTruncated: boolean;
+  /** Open questions and requests per task id (same bound as byTask). */
+  openByTask: Record<string, number>;
+  openByTaskTruncated: boolean;
+  /** Messages sent or received per agent id (at most MESSAGE_AGENT_COUNT_KEYS agents). */
+  byAgent: Record<string, number>;
+  byAgentTruncated: boolean;
 }
 export interface MessageWindow {
   messages: Message[];
@@ -140,9 +208,21 @@ export interface MessageWindow {
   messagesTotal: number;
   messagesIncluded: number;
   messagesTruncated: boolean;
+  /** How many carried messages have shortened text (`textTruncated`). */
+  messagesShortened: number;
   /** Where older paging starts: the oldest of the newest window; null when nothing is cut. */
   messagesCursor: string | null;
   messageCounts: MessageCounts;
+}
+
+/** The `limit` most frequent keys of `counts`, most first, as a plain record. */
+function topCounts(counts: Map<string, number>, limit: number) {
+  const entries = [...counts].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  const out: Record<string, number> = Object.create(null);
+  for (const [key, n] of entries.slice(0, limit)) out[key] = n;
+  return { counts: { ...out }, truncated: entries.length > limit };
 }
 
 /** Aggregates over the whole board: computed before any bounding. */
@@ -153,11 +233,18 @@ export function countMessages(
 ): MessageCounts {
   const byKind = new Map<string, number>();
   const byTask = new Map<string, number>();
+  const byAgent = new Map<string, number>();
+  const openByTask = new Map<string, number>();
   for (const message of all) {
     byKind.set(message.kind, (byKind.get(message.kind) ?? 0) + 1);
     if (message.task)
       byTask.set(message.task, (byTask.get(message.task) ?? 0) + 1);
+    for (const agent of new Set([message.from, message.to]))
+      if (agent) byAgent.set(agent, (byAgent.get(agent) ?? 0) + 1);
   }
+  for (const message of unanswered)
+    if (message.task)
+      openByTask.set(message.task, (openByTask.get(message.task) ?? 0) + 1);
   const kinds: Record<string, number> = Object.create(null);
   let other = 0;
   for (const [kind, n] of [...byKind].sort(
@@ -167,12 +254,9 @@ export function countMessages(
     else other += n;
   }
   if (other) kinds.other = (kinds.other ?? 0) + other;
-  const taskEntries = [...byTask].sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
-  );
-  const tasks: Record<string, number> = Object.create(null);
-  for (const [task, n] of taskEntries.slice(0, MESSAGE_TASK_COUNT_KEYS))
-    tasks[task] = n;
+  const tasks = topCounts(byTask, MESSAGE_TASK_COUNT_KEYS);
+  const openTasks = topCounts(openByTask, MESSAGE_TASK_COUNT_KEYS);
+  const agents = topCounts(byAgent, MESSAGE_AGENT_COUNT_KEYS);
   return {
     total: all.length,
     unanswered: unanswered.length,
@@ -180,9 +264,90 @@ export function countMessages(
     openRequests: unanswered.filter((m) => m.kind === "request").length,
     unansweredIncluded: Math.min(included, unanswered.length),
     byKind: { ...kinds },
-    byTask: { ...tasks },
-    byTaskTruncated: taskEntries.length > MESSAGE_TASK_COUNT_KEYS,
+    byTask: tasks.counts,
+    byTaskTruncated: tasks.truncated,
+    openByTask: openTasks.counts,
+    openByTaskTruncated: openTasks.truncated,
+    byAgent: agents.counts,
+    byAgentTruncated: agents.truncated,
   };
+}
+
+/**
+ * The whole board as a window, for a reader with no event cap (`crewplane
+ * watch`): nothing is bounded, the aggregates come from the same helper.
+ */
+export function wholeBoard(
+  all: readonly Message[],
+  unanswered: readonly Message[],
+): MessageWindow {
+  return {
+    messages: [...all],
+    unanswered: [...unanswered],
+    messagesTotal: all.length,
+    messagesIncluded: all.length,
+    messagesTruncated: false,
+    messagesShortened: all.filter((m) => m.textTruncated).length,
+    messagesCursor: null,
+    messageCounts: countMessages(all, unanswered, unanswered.length),
+  };
+}
+
+/** Bytes `value` takes inside a JSON string (quotes not counted). */
+const jsonBytes = (value: string) =>
+  Buffer.byteLength(JSON.stringify(value)) - 2;
+
+/**
+ * Brings the window's message text under WINDOW_TEXT_BUDGET by shortening
+ * (see WINDOW_CUTS), flagging each shortened message `textTruncated`.
+ * `open` messages are counted twice (they are also listed in `unanswered`).
+ * Returns replacements by id; untouched messages are not in the map.
+ */
+function fitText(
+  messages: readonly Message[],
+  openIds: ReadonlySet<string>,
+  actionable: ReadonlySet<string>,
+  budget: number,
+): Map<string, Message> {
+  const longest = messages.reduce((n, m) => Math.max(n, m.text.length), 0);
+  const worst = messages.length * 2 * Math.min(longest, MESSAGE_TEXT_MAX) * 3;
+  const replaced = new Map<string, Message>();
+  // Cheap exit for ordinary boards: even the worst-case bytes fit.
+  if (worst <= budget) return replaced;
+  const weight = (m: Message) => (openIds.has(m.id) ? 2 : 1);
+  const bytes = new Map<string, number>();
+  const costAt = (m: Message, cap: number) => {
+    if (m.text.length > cap) return jsonBytes(cutText(m.text, cap));
+    let known = bytes.get(m.id);
+    if (known === undefined) {
+      known = jsonBytes(m.text);
+      bytes.set(m.id, known);
+    }
+    return known;
+  };
+  let chosen = WINDOW_CUTS[WINDOW_CUTS.length - 1] as readonly [number, number];
+  for (const level of WINDOW_CUTS) {
+    let total = 0;
+    for (const m of messages) {
+      total +=
+        weight(m) * costAt(m, actionable.has(m.id) ? level[1] : level[0]);
+      if (total > budget) break;
+    }
+    if (total <= budget) {
+      chosen = level;
+      break;
+    }
+  }
+  for (const m of messages) {
+    const cap = actionable.has(m.id) ? chosen[1] : chosen[0];
+    if (m.text.length > cap)
+      replaced.set(m.id, {
+        ...m,
+        text: cutText(m.text, cap),
+        textTruncated: true,
+      });
+  }
+  return replaced;
 }
 
 /**
@@ -192,18 +357,24 @@ export function countMessages(
  * reference a current assignment (`assignments` are the ids of assignments not
  * yet accepted). Threads and assignment messages share MESSAGE_EXTRA_CAP so
  * the result is bounded whatever the board holds. The result keeps board order.
- * `all` must be in board order; `unanswered` is the board's own list.
+ * `all` must be in board order; `unanswered` is the board's own list. The text
+ * of what is carried is kept within WINDOW_TEXT_BUDGET (see `fitText`).
  */
 export function boundMessages(
   all: readonly Message[],
   unanswered: readonly Message[],
   assignments: readonly string[] = [],
+  textBudget = WINDOW_TEXT_BUDGET,
 ): MessageWindow {
   const selected = new Set<string>();
+  const actionable = new Set<string>();
   for (const message of all.slice(-MESSAGE_WINDOW_NEWEST))
     selected.add(message.id);
   const open = unanswered.slice(-MESSAGE_OPEN_CAP);
-  for (const message of open) selected.add(message.id);
+  for (const message of open) {
+    selected.add(message.id);
+    actionable.add(message.id);
+  }
   const base = selected.size;
   const index = indexThreads(all);
   const room = () => selected.size - base < MESSAGE_EXTRA_CAP;
@@ -230,18 +401,28 @@ export function boundMessages(
       if (n >= MESSAGE_ASSIGNMENT_CAP) continue;
       taken.set(id, n + 1);
       selected.add(message.id);
+      actionable.add(message.id);
     }
   }
-  const messages =
+  const chosen =
     selected.size === all.length
       ? [...all]
       : all.filter((m) => selected.has(m.id));
+  const replaced = fitText(
+    chosen,
+    new Set(open.map((m) => m.id)),
+    actionable,
+    textBudget,
+  );
+  const pick = (m: Message) => replaced.get(m.id) ?? m;
+  const messages = replaced.size ? chosen.map(pick) : chosen;
   return {
     messages,
-    unanswered: [...open],
+    unanswered: open.map(pick),
     messagesTotal: all.length,
     messagesIncluded: messages.length,
     messagesTruncated: messages.length < all.length,
+    messagesShortened: messages.filter((m) => m.textTruncated).length,
     messagesCursor:
       messages.length < all.length
         ? encodeCursor(
@@ -300,24 +481,29 @@ export interface MessagesQuery {
   before: { at: string; id: string } | null;
   limit: number;
   thread: string | null;
+  /** One message by id, with its text up to MESSAGE_FULL_MAX characters. */
+  id: string | null;
   task: string | null;
   agent: string | null;
+  /** Only open questions and requests (no answer by `replyTo`). */
+  open: boolean;
 }
 const queryMax = 600;
 /**
- * Strict query parsing: unknown, repeated, malformed or over-long parameters
- * are rejected (null) and never echoed. `thread` stands alone (with `limit`).
+ * Strict query parsing: unknown, repeated, malformed, non-canonical or
+ * over-long parameters are rejected (null) and never echoed. `thread` and `id`
+ * stand alone (`thread` with `limit`). Numbers are canonical decimals.
  */
 export function parseMessagesQuery(
   params: URLSearchParams,
   valid: { task: (v: string) => boolean; agent: (v: string) => boolean },
 ): MessagesQuery | null {
   if (params.toString().length > queryMax) return null;
-  const allowed = ["before", "limit", "thread", "task", "agent"];
+  const allowed = ["before", "limit", "thread", "id", "task", "agent", "open"];
   for (const key of params.keys()) if (!allowed.includes(key)) return null;
   for (const key of allowed) if (params.getAll(key).length > 1) return null;
   const rawLimit = params.get("limit");
-  if (rawLimit !== null && !/^\d{1,3}$/.test(rawLimit)) return null;
+  if (rawLimit !== null && !/^[1-9]\d{0,2}$/.test(rawLimit)) return null;
   const limit = rawLimit === null ? MESSAGES_PAGE_DEFAULT : Number(rawLimit);
   if (limit < 1 || limit > MESSAGES_PAGE_MAX) return null;
   const rawBefore = params.get("before");
@@ -325,13 +511,24 @@ export function parseMessagesQuery(
   if (rawBefore !== null && !before) return null;
   const thread = params.get("thread");
   if (thread !== null && !uuid.test(thread)) return null;
+  const id = params.get("id");
+  if (id !== null && !uuid.test(id)) return null;
   const task = params.get("task");
   if (task !== null && !valid.task(task)) return null;
   const agent = params.get("agent");
   if (agent !== null && !valid.agent(agent)) return null;
-  if (thread !== null && (before || task !== null || agent !== null))
+  const rawOpen = params.get("open");
+  if (rawOpen !== null && rawOpen !== "1") return null;
+  const open = rawOpen === "1";
+  if (thread !== null && (before || task !== null || agent !== null || open))
     return null;
-  return { before, limit, thread, task, agent };
+  if (thread !== null && id !== null) return null;
+  if (
+    id !== null &&
+    (rawLimit !== null || before || task !== null || agent !== null || open)
+  )
+    return null;
+  return { before, limit, thread, id, task, agent, open };
 }
 
 export interface MessagesPage {
@@ -340,9 +537,26 @@ export interface MessagesPage {
   hasMore: boolean;
   total: number;
 }
-const matches = (m: Message, q: MessagesQuery) =>
-  (q.task === null || m.task === q.task) &&
-  (q.agent === null || m.from === q.agent || m.to === q.agent);
+
+const openSets = new WeakMap<readonly Message[], Set<string>>();
+/**
+ * Ids of the open questions and requests of `all`: the board's own rule (a
+ * question or request is open until an answer replies to it). Memoized per
+ * list, which the reader shares between requests.
+ */
+export function openIds(all: readonly Message[]): ReadonlySet<string> {
+  const known = openSets.get(all);
+  if (known) return known;
+  const answered = new Set<string>();
+  for (const m of all)
+    if (m.kind === "answer" && m.replyTo) answered.add(m.replyTo);
+  const open = new Set<string>();
+  for (const m of all)
+    if ((m.kind === "question" || m.kind === "request") && !answered.has(m.id))
+      open.add(m.id);
+  openSets.set(all, open);
+  return open;
+}
 
 /**
  * Older messages, newest first. `all` is the board in board order. Work is one
@@ -352,6 +566,11 @@ export function pageMessages(
   all: readonly Message[],
   q: MessagesQuery,
 ): MessagesPage {
+  const open = q.open ? openIds(all) : null;
+  const matches = (m: Message) =>
+    (q.task === null || m.task === q.task) &&
+    (q.agent === null || m.from === q.agent || m.to === q.agent) &&
+    (open === null || open.has(m.id));
   let end = all.length;
   if (q.before) {
     const cursor = { at: q.before.at, id: q.before.id } as Message;
@@ -365,23 +584,23 @@ export function pageMessages(
     }
     end = lo;
   }
-  const filtered = q.task !== null || q.agent !== null;
+  const filtered = q.task !== null || q.agent !== null || open !== null;
   const out: Message[] = [];
   let i = end - 1;
   for (; i >= 0 && out.length < q.limit; i--) {
     const message = all[i] as Message;
-    if (matches(message, q)) out.push(message);
+    if (matches(message)) out.push(message);
   }
   let hasMore = false;
   for (; i >= 0; i--)
-    if (matches(all[i] as Message, q)) {
+    if (matches(all[i] as Message)) {
       hasMore = true;
       break;
     }
   let total = all.length;
   if (filtered) {
     total = 0;
-    for (const message of all) if (matches(message, q)) total++;
+    for (const message of all) if (matches(message)) total++;
   }
   const last = out[out.length - 1];
   return {

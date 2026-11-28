@@ -267,16 +267,59 @@ it("a board too large to push keeps one stream and bounded polling, truthfully l
         ).observe(wrap, { attributes: true, attributeFilter: ["data-mode"] });
       });
     });
-    const counts = { events: 0, snapshots: 0 };
+    // The poll timer is made fast and counted, so how many polls were allowed
+    // is known from the page's own clock and not from how fast the server is.
+    await page.addInitScript(() => {
+      (
+        window as unknown as { crewplaneLiveTuning: unknown }
+      ).crewplaneLiveTuning = { pollMs: 200 };
+      const ticks = { count: 0 };
+      (window as unknown as { __ticks: typeof ticks }).__ticks = ticks;
+      const original = window.setInterval.bind(window);
+      window.setInterval = ((
+        handler: TimerHandler,
+        delay?: number,
+        ...rest: unknown[]
+      ) =>
+        original(
+          delay === 200
+            ? (...args: unknown[]) => {
+                ticks.count += 1;
+                if (typeof handler === "function") handler(...args);
+              }
+            : handler,
+          delay,
+          ...rest,
+        )) as typeof window.setInterval;
+    });
+    const counts = { events: 0, snapshots: 0, inFlight: 0, overlap: 0 };
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
       if (pathname === "/api/events") counts.events += 1;
-      if (pathname === "/api/snapshot") counts.snapshots += 1;
+      if (pathname === "/api/snapshot") {
+        counts.snapshots += 1;
+        counts.inFlight += 1;
+        counts.overlap = Math.max(counts.overlap, counts.inFlight);
+      }
     });
+    const done = (request: { url(): string }) => {
+      if (new URL(request.url()).pathname === "/api/snapshot")
+        counts.inFlight -= 1;
+    };
+    page.on("requestfinished", done);
+    page.on("requestfailed", done);
+    const ticks = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __ticks: { count: number } }).__ticks.count,
+      );
     await page.goto(dashboard.url);
     await page.locator("#connection").filter({ hasText: "Live" }).waitFor();
-    // The mode attribute is only set when the stream answers: the server's
-    // `resync` (the board is too large to push) makes it "polling".
+    // The server's `resync` (the board is too large to push) makes it
+    // "polling": the page records it, so no other reason can pass for it.
+    await page.locator('#connection-wrap[data-resync="1"]').waitFor({
+      timeout: 90000,
+    });
     await modeIs(page, "polling", 90000);
     // The page keeps polling the snapshot (two more answered polls), and at no
     // point has it claimed live updates.
@@ -284,21 +327,33 @@ it("a board too large to push keeps one stream and bounded polling, truthfully l
     await until(
       async () => counts.snapshots >= polled + 2,
       "two more snapshot polls",
-      30000,
+      60000,
     );
     const modes = await page.evaluate(
       () => (window as unknown as { __modes: unknown[] }).__modes,
     );
     expect(modes).toContain("polling");
     expect(modes).not.toContain("live");
-    expect(counts.events).toBeLessThanOrEqual(2);
-    expect(counts.snapshots).toBeLessThanOrEqual(8);
+    // One stream, opened once and never reconnected; one resync marker.
+    expect(counts.events).toBe(1);
+    expect(
+      await page.locator("#connection-wrap").getAttribute("data-resync"),
+    ).toBe("1");
+    // Polls are bounded by the page's own timer, never overlap, and a slow
+    // answer skips ticks instead of queueing requests: at most the first load
+    // plus one request per tick.
+    expect(counts.overlap).toBe(1);
+    expect(counts.snapshots).toBeLessThanOrEqual((await ticks()) + 1);
     expect(await page.locator("#connection").textContent()).toBe("Live");
     expect(await page.locator("#error").isVisible()).toBe(false);
     // The board shrinks: the same stream pushes a snapshot and the page is live.
     for (const card of cards) unlinkSync(card);
     await modeIs(page, "live", 90000);
-    expect(counts.events).toBeLessThanOrEqual(3);
+    expect(counts.events).toBe(1);
+    expect(counts.overlap).toBe(1);
+    expect(
+      await page.locator("#connection-wrap").getAttribute("data-resync"),
+    ).toBe("1");
   } finally {
     await page.close();
     await dashboard.stop();

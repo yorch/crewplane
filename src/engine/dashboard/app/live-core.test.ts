@@ -50,6 +50,7 @@ function session(options: { failRender?: () => boolean } = {}) {
     markFresh: (at: string) => log.push(`fresh:${at}`),
     showDisconnected: (message: string) => log.push(`banner:${message}`),
     setMode: (mode: string) => log.push(`mode:${mode}`),
+    onResync: () => log.push("resync"),
   });
   const send = (event: string, data: unknown, id: string | null = null) =>
     live.handle({ event, data: JSON.stringify(data), id });
@@ -101,11 +102,23 @@ it("accepts a heartbeat only for the event it already shows", () => {
   expect(log).toEqual(["mode:live", "fresh:t1"]);
 });
 
+it("reports a server resync (not a heartbeat that repeats it, nor any other fall back to polling)", () => {
+  const { log, send } = session();
+  send("snapshot", { n: 1 }, "a-1");
+  send("resync", { reason: "snapshot-too-large" });
+  send("ping", { at: "t", id: null, kind: "resync" });
+  send("ping", { at: "t", id: null, kind: "resync" });
+  expect(log.filter((l) => l === "resync")).toHaveLength(1);
+  expect(liveTuning(undefined).pollMs).toBe(5000);
+  expect(liveTuning({ pollMs: 1 }).pollMs).toBe(50);
+  expect(liveTuning({ pollMs: 200 }).pollMs).toBe(200);
+});
+
 it("returns to live on a reconnect whose heartbeat confirms the shown snapshot", () => {
   const { log, send } = session();
   send("snapshot", { n: 1 }, "a-1");
   send("resync", { reason: "snapshot-too-large" });
-  expect(log.at(-1)).toBe("mode:polling");
+  expect(log.slice(-2)).toEqual(["mode:polling", "resync"]);
   send("ping", { at: "t", id: "a-1", kind: "snapshot" });
   expect(log.slice(-2)).toEqual(["mode:live", "fresh:t"]);
 });

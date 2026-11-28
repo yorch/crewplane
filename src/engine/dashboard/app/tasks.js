@@ -16,9 +16,10 @@ import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
-import { taskCount } from "./messages-core.js";
+import { mergeMessages, taskCountLabel, taskOpen } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, compactLayout, store } from "./store.js";
+import { loadedOpen, loadTaskOpen } from "./task-open.js";
 import { timeEl } from "./time.js";
 
 function storedLayout() {
@@ -246,9 +247,20 @@ function renderTaskDetail() {
   }
 
   const messages = relatedMessages(task.id);
-  const open = store.data.unanswered.filter(
-    (message) => message.task === task.id,
+  const info = taskOpen(store.data, task.id);
+  const fetched = loadedOpen(task.id);
+  const open = mergeMessages(
+    info.listed,
+    fetched?.state === "ok" ? fetched.messages : [],
   );
+  // How many open questions the task has that this list does not show: exact
+  // from the snapshot's per-task table, unknown when that table was cut.
+  const remaining =
+    fetched?.state === "ok" && !fetched.hasMore
+      ? 0
+      : info.count === null
+        ? null
+        : Math.max(0, info.count - open.length);
   const conversations = el("div");
   if (open.length) {
     const list = el("ul", undefined, "link-list");
@@ -263,12 +275,48 @@ function renderTaskDetail() {
       list.append(row);
     }
     conversations.append(list);
-  } else conversations.append(el("p", "No open questions.", "note"));
+  }
+  if (remaining === 0 && !open.length)
+    conversations.append(el("p", "No open questions.", "note"));
+  else if (remaining !== 0) {
+    const loading = fetched?.state === "loading";
+    conversations.append(
+      el(
+        "p",
+        fetched?.state === "ok"
+          ? `Showing the newest ${open.length} open questions of this task; more exist.`
+          : remaining === null
+            ? "This task may have more open questions than the snapshot lists."
+            : `${remaining} open ${remaining === 1 ? "question is" : "questions are"} not listed.`,
+        "note",
+      ),
+    );
+    if (fetched?.state !== "ok") {
+      const load = el(
+        "button",
+        loading
+          ? "Loading…"
+          : fetched?.state === "error"
+            ? "Could not load — try again"
+            : remaining === null
+              ? "Look for open questions"
+              : `Load ${remaining === 1 ? "it" : "them"}`,
+        "text-button",
+      );
+      load.type = "button";
+      load.dataset.focusKey = "task-open-load";
+      if (loading) load.setAttribute("aria-disabled", "true");
+      load.addEventListener("click", () => {
+        if (!loading) loadTaskOpen(task.id);
+      });
+      conversations.append(load);
+    }
+  }
   const actions = el("div", undefined, "detail-actions");
   actions.append(
     link(
       hrefFor("messages", { filter: "all", q: task.id }),
-      `All messages (${taskCount(store.data, task.id, messages.length)})`,
+      `All messages (${taskCountLabel(store.data, task.id, messages.length)})`,
     ),
     link(hrefFor("runs", { task: task.id }), "Runs for this task"),
     ...[evidenceLink(task.id)].filter(Boolean),

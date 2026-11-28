@@ -19,6 +19,7 @@ import {
 } from "./app/filters.js";
 import { startHiddenPoll } from "./app/hidden-poll.js";
 import { startLive } from "./app/live.js";
+import { liveTuning } from "./app/live-core.js";
 import { checkAlerts, initNotify } from "./app/notify.js";
 import { initPalette } from "./app/palette.js";
 import { initPreferences, openPreferences } from "./app/preferences.js";
@@ -144,7 +145,7 @@ setInterval(() => {
 // delivering (see app/live.js).
 setInterval(() => {
   if (!document.hidden && store.mode !== "live") refresh();
-}, 5000);
+}, liveTuning(window.crewplaneLiveTuning).pollMs);
 document.addEventListener("visibilitychange", () => {
   // While the stream delivers, a poll on return could only race a newer push.
   if (!document.hidden && store.mode !== "live") refresh();

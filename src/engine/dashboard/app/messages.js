@@ -12,6 +12,11 @@ import {
 import { clearButton, hasClearable, syncClear } from "./filters.js";
 import { agentLink, taskLink } from "./links.js";
 import {
+  aborted,
+  abortMessageRequests,
+  requestMessages,
+} from "./message-fetch.js";
+import {
   appendOlder,
   canLoadOlder,
   capReached,
@@ -40,31 +45,31 @@ const fetchedThreadMessages = () =>
     t.state === "ok" ? t.messages : [],
   );
 
+const FULL_TEXT_CACHE = 16;
 const FAILED_OLDER = "Could not load older messages. Try again.";
 async function loadOlder() {
   const older = store.older;
   if (older.loading) return;
   const path = olderPath(store.data, older);
   if (!path) return;
+  const generation = older.generation;
   older.loading = true;
   older.error = null;
   hooks.render();
   try {
-    const response = await window.crewplaneFetch(path, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw new Error(String(response.status));
-    const page = await response.json();
-    const added = appendOlder(older, page, loadedMessages());
+    const { ok, body } = await requestMessages(path);
+    if (!ok) throw new Error("page");
+    // A snapshot that cleared the history meanwhile makes this page stale.
+    if (generation !== older.generation) return;
+    const added = appendOlder(older, body, loadedMessages());
     // The new rows are older: show them without another click.
     store.messageLimit += added;
     older.notice =
       added === 1
         ? "Loaded 1 older message."
         : `Loaded ${added} older messages.`;
-  } catch {
-    older.error = FAILED_OLDER;
+  } catch (error) {
+    if (!aborted(error)) older.error = FAILED_OLDER;
   } finally {
     older.loading = false;
     hooks.render();
@@ -78,27 +83,62 @@ async function fetchThread(id) {
     store.threads.delete(store.threads.keys().next().value);
   let next;
   try {
-    const response = await window.crewplaneFetch(
+    const { ok, status, body } = await requestMessages(
       `/api/messages?thread=${encodeURIComponent(id)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(15000) },
     );
-    if (response.status === 404 || response.status === 400)
+    if (status === 404 || status === 400)
       next = { state: "missing", messages: [] };
-    else if (!response.ok) throw new Error(String(response.status));
-    else {
-      const body = await response.json();
+    else if (!ok) throw new Error(String(status));
+    else
       next = {
         state: "ok",
         messages: mergeMessages(
           Array.isArray(body?.messages) ? body.messages : [],
         ),
       };
+  } catch (error) {
+    if (aborted(error)) {
+      store.threads.delete(id);
+      return;
     }
-  } catch {
     next = { state: "error", messages: [] };
   }
   if (store.threads.has(id)) store.threads.set(id, next);
   hooks.render();
+}
+/** Reads one shortened message whole (up to the board's 32,768 characters). */
+async function fetchFullText(id) {
+  if (store.fullText.get(id)?.state === "loading") return;
+  store.fullText.set(id, { state: "loading", text: "", truncated: false });
+  while (store.fullText.size > FULL_TEXT_CACHE)
+    store.fullText.delete(store.fullText.keys().next().value);
+  let next;
+  try {
+    const { ok, body } = await requestMessages(
+      `/api/messages?id=${encodeURIComponent(id)}`,
+    );
+    const found = body?.messages?.[0];
+    next =
+      ok && found?.id === id && typeof found.text === "string"
+        ? {
+            state: "ok",
+            text: found.text,
+            truncated: found.textTruncated === true,
+          }
+        : { state: "error", text: "", truncated: false };
+  } catch (error) {
+    if (aborted(error)) {
+      store.fullText.delete(id);
+      return;
+    }
+    next = { state: "error", text: "", truncated: false };
+  }
+  if (store.fullText.has(id)) store.fullText.set(id, next);
+  hooks.render();
+}
+export function leaveMessages() {
+  abortMessageRequests();
+  store.older.loading = false;
 }
 
 function buildThreadIndex(list) {
@@ -205,6 +245,13 @@ function renderNote(loadedCount, filtered) {
     lines.push(
       `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (the newest ${store.data.unanswered.length} are shown).`,
     );
+  const invalid = Number.isSafeInteger(store.data.messagesInvalid)
+    ? store.data.messagesInvalid
+    : 0;
+  if (invalid)
+    lines.push(
+      `${invalid} ${invalid === 1 ? "record" : "records"} in the message store ${invalid === 1 ? "is" : "are"} not valid messages (no usable id or time) and ${invalid === 1 ? "is" : "are"} not shown or counted.`,
+    );
   if (filtered && window)
     lines.push(
       "Search and filters apply only to the messages loaded here, not the whole board.",
@@ -307,6 +354,33 @@ function renderMessageList(index, list) {
     $("questions").replaceChildren();
   }
 }
+function shortenedNote(id, full) {
+  const wrap = el("p", undefined, "note");
+  wrap.append(
+    full?.state === "ok"
+      ? "Text shortened — this is as much as the board keeps in one read. "
+      : "Text shortened — read it in full from the board. ",
+  );
+  if (full?.state !== "ok") {
+    const button = el(
+      "button",
+      full?.state === "loading"
+        ? "Loading…"
+        : full?.state === "error"
+          ? "Could not load — try again"
+          : "Show full text",
+      "text-button",
+    );
+    button.type = "button";
+    button.dataset.focusKey = `full-text:${id}`;
+    if (full?.state === "loading") button.setAttribute("aria-disabled", "true");
+    button.addEventListener("click", () => {
+      if (full?.state !== "loading") fetchFullText(id);
+    });
+    wrap.append(button);
+  }
+  return wrap;
+}
 function renderThreadDetail(index) {
   const pane = $("thread-detail");
   const split = $("messages-split");
@@ -362,6 +436,12 @@ function renderThreadDetail(index) {
     return;
   }
   const thread = collectThread(index, rootId);
+  // The loaded part of a thread can start at a reply whose parent is older
+  // than everything loaded: ask the server for the whole thread once.
+  const top = thread[0]?.message;
+  const parentMissing = Boolean(top?.replyTo && !index.byId.has(top.replyTo));
+  const parentFetch = parentMissing && top ? store.threads.get(top.id) : null;
+  if (parentMissing && top && !parentFetch) fetchThread(top.id);
   const openIds = new Set(store.data.unanswered.map((message) => message.id));
   const openCount = thread.filter(({ message }) =>
     openIds.has(message.id),
@@ -401,9 +481,23 @@ function renderThreadDetail(index) {
       card.append(el("p", "Awaiting answer", "text-warning"));
     if (message.replyTo && !index.byId.has(message.replyTo))
       card.append(
-        el("p", "Replies to a message that is no longer retained.", "note"),
+        el(
+          "p",
+          // "Gone" only when the server read the whole thread and the parent
+          // is not in it; until then it is just not loaded.
+          parentFetch?.state === "ok"
+            ? "Replies to a message that is no longer retained."
+            : "Replies to a message that is not loaded yet.",
+          "note",
+        ),
       );
-    card.append(el("p", message.text, "prose"));
+    const full = store.fullText.get(message.id);
+    const complete = full?.state === "ok" && !full.truncated;
+    card.append(
+      el("p", full?.state === "ok" ? full.text : message.text, "prose"),
+    );
+    if (message.textTruncated === true && !complete)
+      card.append(shortenedNote(message.id, full));
     const extras = [];
     if (message.reviewCommit)
       extras.push(`Review commit ${message.reviewCommit}`);

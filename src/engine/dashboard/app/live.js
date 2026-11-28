@@ -1,6 +1,7 @@
 import {
   applySnapshot,
   markFresh,
+  markResync,
   refresh,
   setMode,
   showDisconnected,
@@ -29,6 +30,7 @@ const session = createLiveSession({
   markFresh,
   showDisconnected,
   setMode,
+  onResync: markResync,
 });
 let started = false;
 let attempt = 0;
