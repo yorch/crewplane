@@ -30,6 +30,16 @@ import {
 import { noPrior, type Prior, planEpochs } from "./epochs.ts";
 import { decodeConfig } from "./install.ts";
 import { checkOut, prepareOut, type SweepOptions } from "./out.ts";
+import {
+  type CarriageReturn,
+  CRLF_WINDOW_MS,
+  createKeyParser,
+  reduceSelect,
+  renderSelect,
+  rowsFor,
+  type SelectOption,
+  type SelectState,
+} from "./select.ts";
 import { plainStyle, type Style, wrap } from "./style.ts";
 import {
   acceptModel,
@@ -132,6 +142,12 @@ export interface SetupDeps {
   makeIO: () => WizardIO;
   /** Terminal styling for the interactive transcript (stderr); plain when absent. */
   style?: Style;
+  /**
+   * True inside the standalone compiled executable (cli.ts passes
+   * `standaloneBinary()`). `crewplane start` refuses to run from source, so the
+   * closing hint says so when this is false. Absent keeps the plain hint.
+   */
+  standalone?: boolean;
   /** Directory the configuration is installed into, named in the closing summary. */
   installDirectory?: string;
   /** Where one-line notes about side effects go; stderr by default (never stdout). */
@@ -656,7 +672,9 @@ function doneBlock(
     steps.push(
       `Commit crewplane.json and ${tasksPath}/`,
       "Run `crewplane doctor` to check the setup",
-      "Run `crewplane start` to start the supervisor",
+      deps.standalone === false
+        ? `Run start from the compiled executable: build it in your crewplane checkout (bun run build) and run \`<checkout>/dist/crewplane --project ${shellQuote(printablePath(deps.root))} start\`; start refuses to run from source`
+        : "Run `crewplane start` to start the supervisor",
     );
     text += `\n${style.bold("Next steps")}\n`;
     steps.forEach((step, i) => {
@@ -667,20 +685,220 @@ function doneBlock(
   return text;
 }
 
-/** Prompts and echo go to stderr so stdout stays a single JSON document. */
+export interface SignalSource {
+  pid: number;
+  // biome-ignore lint/suspicious/noExplicitAny: matches NodeJS.Process listener typing
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  // biome-ignore lint/suspicious/noExplicitAny: matches NodeJS.Process listener typing
+  off(event: string, listener: (...args: any[]) => void): unknown;
+  kill(pid: number, signal: string): unknown;
+}
+
+export interface TerminalOptions {
+  style?: Style;
+  /** Force typed menus even on a raw-capable terminal. */
+  plain?: boolean;
+  /** Process-like seam for exit/signal handling while a menu is open. */
+  process?: SignalSource;
+}
+
+interface RawInput {
+  isTTY?: boolean;
+  isRaw?: boolean;
+  setRawMode?: (mode: boolean) => unknown;
+}
+
+const CSI = "\u001b[";
+const LONE_ESC_MS = 50;
+const MENU_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Prompts and echo go to stderr so stdout stays a single JSON document.
+ * `select` (arrow-key menus) exists only when the input is a TTY with
+ * `setRawMode` and `plain` is not set. It resolves undefined when the menu
+ * would not fit the terminal (the caller then asks with a typed menu).
+ */
 export function terminalIO(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
+  options: TerminalOptions = {},
 ): WizardIO {
+  const style = options.style ?? plainStyle;
+  const proc: SignalSource = options.process ?? process;
   const rl = createInterface({ input, output, terminal: true });
   let closed = false;
   let waiting: ((value: null) => void) | null = null;
+  // Shared by menus and readline so a CR and its LF never count as two Enters,
+  // even when a terminal or paste delivers them in separate reads.
+  const cr: CarriageReturn = { at: Number.NEGATIVE_INFINITY };
+  const wrapped: Array<(...args: unknown[]) => void> = [];
+  for (const listener of input.listeners("keypress") as Array<
+    (...args: unknown[]) => void
+  >) {
+    const filter = (str?: unknown, ...rest: unknown[]) => {
+      if (str === "\n" && Date.now() - cr.at <= CRLF_WINDOW_MS) {
+        cr.at = Number.NEGATIVE_INFINITY;
+        return;
+      }
+      cr.at = str === "\r" ? Date.now() : Number.NEGATIVE_INFINITY;
+      listener(str, ...rest);
+    };
+    input.removeListener("keypress", listener);
+    input.on("keypress", filter);
+    wrapped.push(filter);
+  }
   rl.once("close", () => {
     closed = true;
+    for (const filter of wrapped) input.removeListener("keypress", filter);
     waiting?.(null);
     waiting = null;
   });
   rl.on("SIGINT", () => rl.close());
+  const raw = input as unknown as RawInput;
+  const interactive =
+    !options.plain &&
+    raw.isTTY === true &&
+    typeof raw.setRawMode === "function";
+
+  const select = (
+    question: string,
+    choices: SelectOption[],
+    defaultIndex: number,
+  ): Promise<number | null | undefined> =>
+    new Promise((resolveSelect, rejectSelect) => {
+      if (closed) return resolveSelect(null);
+      const rows = (output as { rows?: number }).rows;
+      const columns = (output as { columns?: number }).columns || 80;
+      // Cursor-up cannot go above the screen top, so a menu as tall as the
+      // terminal would leave stale frames: let the caller use a typed menu.
+      if (
+        rows &&
+        rowsFor(
+          renderSelect(style, question, choices, defaultIndex, defaultIndex),
+          columns,
+        ) >= rows
+      )
+        return resolveSelect(undefined);
+      // Readline owns echo: take its keypress listeners and pause it while the
+      // menu runs, then hand both back untouched.
+      const keypress = input.listeners("keypress") as Array<
+        (...args: unknown[]) => void
+      >;
+      input.removeAllListeners("keypress");
+      rl.pause();
+      // Readline keeps the terminal raw while it is open; hand that back.
+      const restoreRaw = raw.isRaw ?? true;
+      let state: SelectState = { index: defaultIndex, count: choices.length };
+      let drawn = 0;
+      const parser = createKeyParser(cr);
+      let escTimer: ReturnType<typeof setTimeout> | null = null;
+      const clear = () => {
+        if (drawn > 0) output.write(`\r${CSI}${drawn}A${CSI}J`);
+        drawn = 0;
+      };
+      const draw = () => {
+        clear();
+        const lines = renderSelect(
+          style,
+          question,
+          choices,
+          defaultIndex,
+          state.index,
+        );
+        output.write(lines.map((line) => `${line}\n`).join(""));
+        drawn = rowsFor(lines, columns);
+      };
+      let finished = false;
+      const onEnd = () => finish(null);
+      const onData = (chunk: Buffer | string) => {
+        try {
+          if (escTimer) clearTimeout(escTimer);
+          escTimer = null;
+          for (const key of parser.push(String(chunk))) {
+            const step = reduceSelect(state, key);
+            state = step.state;
+            if (step.done === "confirm") return finish(state.index);
+            if (step.done === "abort") return finish(null);
+          }
+          if (parser.pending()) {
+            escTimer = setTimeout(() => {
+              escTimer = null;
+              parser.flush();
+            }, LONE_ESC_MS);
+          }
+          draw();
+        } catch (error) {
+          finish(null, error);
+        }
+      };
+      // Death by signal or exit while the menu is open must not leave the
+      // cursor hidden or the terminal raw.
+      const restoreTerminal = () => {
+        try {
+          output.write(`${CSI}?25h`);
+          raw.setRawMode?.(false);
+        } catch {
+          // Best effort while dying.
+        }
+      };
+      const handlers = MENU_SIGNALS.map((signal) => {
+        const handler = () => {
+          restoreTerminal();
+          uninstall();
+          // Handlers removed: re-raise so the default action applies.
+          proc.kill(proc.pid, signal);
+        };
+        return [signal, handler] as const;
+      });
+      const uninstall = () => {
+        proc.off("exit", restoreTerminal);
+        for (const [signal, handler] of handlers) proc.off(signal, handler);
+      };
+      const finish = (result: number | null, error?: unknown) => {
+        if (finished) return;
+        finished = true;
+        if (escTimer) clearTimeout(escTimer);
+        try {
+          uninstall();
+          input.removeListener("data", onData);
+          input.removeListener("end", onEnd);
+          input.removeListener("error", onEnd);
+          clear();
+          if (result !== null && !error)
+            output.write(`${question} ${choices[result]?.label ?? ""}\n`);
+        } catch (cleanup) {
+          error ??= cleanup;
+        } finally {
+          try {
+            output.write(`${CSI}?25h`);
+            // After EOF readline already closed and turned raw mode off.
+            raw.setRawMode?.(closed ? false : restoreRaw);
+          } catch (cleanup) {
+            error ??= cleanup;
+          }
+          if (!closed) {
+            for (const listener of keypress) input.on("keypress", listener);
+            rl.resume();
+          }
+          if (error) rejectSelect(error);
+          else resolveSelect(result);
+        }
+      };
+      try {
+        proc.on("exit", restoreTerminal);
+        for (const [signal, handler] of handlers) proc.on(signal, handler);
+        raw.setRawMode?.(true);
+        output.write(`${CSI}?25l`);
+        input.on("data", onData);
+        input.once("end", onEnd);
+        input.once("error", onEnd);
+        input.resume();
+        draw();
+      } catch (error) {
+        finish(null, error);
+      }
+    });
+
   return {
     ask: (question) =>
       new Promise((resolveAnswer) => {
@@ -693,6 +911,7 @@ export function terminalIO(
       }),
     write: (text) => void output.write(text),
     close: () => rl.close(),
+    ...(interactive ? { select } : {}),
   };
 }
 

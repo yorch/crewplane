@@ -9,6 +9,7 @@ import {
   type Rejection,
 } from "./detect.ts";
 import { noPrior, type Prior, planEpochs } from "./epochs.ts";
+import type { SelectOption } from "./select.ts";
 import {
   plainStyle,
   type Style,
@@ -53,6 +54,17 @@ export interface WizardIO {
   ask(prompt: string): Promise<string | null>;
   /** Human-facing text; always stderr in the CLI so stdout stays JSON. */
   write(text: string): void;
+  /**
+   * Optional arrow-key menu: renders `question` and `options`, returns the
+   * chosen index, or null at Ctrl+C / end of input, or undefined when the menu
+   * cannot be shown now (taller than the terminal) and `choose` should use a
+   * typed prompt. Absent on scripted and non-raw terminals.
+   */
+  select?(
+    question: string,
+    options: SelectOption[],
+    defaultIndex: number,
+  ): Promise<number | null | undefined>;
   close?(): void;
 }
 
@@ -150,6 +162,18 @@ async function choose<T extends string>(
   fallback: T,
   hintFor: (option: T) => string = () => "",
 ): Promise<T> {
+  if (io.select) {
+    const picked = await io.select(
+      question,
+      options.map((option) => ({ label: option, hint: hintFor(option) })),
+      Math.max(0, options.indexOf(fallback)),
+    );
+    if (picked !== undefined) {
+      const chosen = picked === null ? undefined : options[picked];
+      if (chosen === undefined) throw new SetupAborted();
+      return chosen;
+    }
+  }
   io.write(`${question}\n`);
   const names = options.map(
     (option) => option + (option === fallback ? " (default)" : ""),

@@ -469,3 +469,67 @@ it("renders invalid answers with the error style and uses color only when asked"
   await runWizard(plain.io, context());
   expect(plain.text.join("")).not.toContain("\u001b");
 });
+
+const selecting = (picks: Array<number | null | undefined>) => {
+  const calls: Array<{
+    question: string;
+    labels: string[];
+    hints: string[];
+    defaultIndex: number;
+  }> = [];
+  const asked: string[] = [];
+  const text: string[] = [];
+  const queue = [...picks];
+  const io: WizardIO = {
+    ask: async (prompt) => {
+      asked.push(prompt);
+      return null;
+    },
+    write: (value) => void text.push(value),
+    select: async (question, options, defaultIndex) => {
+      calls.push({
+        question,
+        labels: options.map((o) => o.label),
+        hints: options.map((o) => o.hint ?? ""),
+        defaultIndex,
+      });
+      return queue.length ? queue.shift() : null;
+    },
+  };
+  return { io, calls, asked, text };
+};
+
+it("choose uses io.select when present and records the returned option", async () => {
+  const { io, calls, asked, text } = selecting([0]);
+  await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.question).toBe("Template:");
+  expect(calls[0]?.labels).toEqual([
+    "codex",
+    "claude",
+    "opencode",
+    "mixed",
+    "custom",
+  ]);
+  expect(calls[0]?.hints[0]).toBe("every lane runs Codex");
+  expect(calls[0]?.defaultIndex).toBe(3);
+  // The typed menu is never printed or prompted when select is available.
+  expect(text.join("")).not.toContain("1) codex");
+  expect(asked.some((prompt) => prompt.startsWith("Choice"))).toBe(false);
+  // Index 0 was recorded as the codex template: the next prompt is its binary.
+  expect(asked[0]).toContain("codex");
+});
+
+it("a null selection is SetupAborted and asks nothing further", async () => {
+  const { io, calls, asked } = selecting([null]);
+  await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
+  expect(calls).toHaveLength(1);
+  expect(asked).toEqual([]);
+});
+
+it("an undefined selection (menu does not fit) falls back to the typed menu", async () => {
+  const { io, asked, text } = selecting([undefined]);
+  await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
+  expect(text.join("")).toContain("1) codex");
+  expect(asked[0]).toContain("Choice");
+});

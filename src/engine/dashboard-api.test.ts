@@ -950,7 +950,14 @@ describe("GET /api/events", () => {
           res.setEncoding("utf8");
           res.on("data", (chunk: string) => {
             buffer += chunk;
-            if (buffer.split("event: ping").length > 3) {
+            // Wait for the resync itself (the first board read can outlast
+            // several heartbeats on a loaded runner), then two more pings so
+            // later cycles had time to emit a second event if they would.
+            const at = buffer.indexOf("event: resync\n");
+            if (
+              buffer.includes("event: snapshot") ||
+              (at >= 0 && buffer.slice(at).split("event: ping").length > 2)
+            ) {
               req.destroy();
               resolve(buffer);
             }

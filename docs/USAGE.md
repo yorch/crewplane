@@ -160,6 +160,8 @@ Run `crewplane --project /path/to/repo setup` in a terminal. Both stdin and stdo
 
 - Prompts and echoed text go to stderr. The final JSON report goes to stdout, so it appears on the terminal too. Colour is used on stderr only when it is a terminal; `NO_COLOR` (non-empty) or `TERM=dumb` turns it off, and `FORCE_COLOR` (set, not `0`) turns it on.
 - The intro explains the roles, the lane IDs from `crewplane.json` and the executables found on PATH (and any candidates rejected, with the reason). The harness choice comes first (a template, or `custom`), then numbered steps: Executables, Models, Claude Code safety (only when a Claude lane is used), Lanes & tasks, Limits and Confirm. Each prompt has a one-line explanation.
+- On a real terminal, choice menus (template, harness, permission mode) are arrow-key menus: Up/Down (or `k`/`j`) move and stop at the ends, Home/End jump, a digit `1`-`9` jumps to that option, Enter confirms (a digit then Enter, or Enter alone for the default) and Ctrl+C or Ctrl+D cancels. The current option is highlighted, or marked `> ` when colour is off, and the confirmed choice stays as one line such as `Template: mixed`.
+- Set `CREWPLANE_SETUP_PLAIN=1` to force the typed numbered menus (type a number or name). They are also used when stdin is not raw-capable or stderr is not a terminal.
 - The Limits step defaults `maxParallel` to the smaller of 2 and the enabled lanes.
 - `custom` (wizard only) chooses a harness for the coordinator, the implementers and the reviewers separately. Pi is offered only for reviewers.
 - An invalid answer is re-asked up to three times, then setup stops with exit 1.

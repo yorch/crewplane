@@ -1009,6 +1009,37 @@ describe("interactive gate", () => {
     expect(shown).toContain("crewplane start");
   });
 
+  it("says start needs the compiled executable when run from source", async () => {
+    const script = scripted(wizardAnswers("no"));
+    const { deps } = fixture({
+      tty: true,
+      makeIO: () => script.io,
+      standalone: false,
+    });
+    await runSetup([], deps);
+    const shown = script.stderr.join("");
+    expect(shown).toContain(
+      `Run start from the compiled executable: build it in your crewplane checkout (bun run build) and run \`<checkout>/dist/crewplane --project ${deps.root} start\`; start refuses to run from source`,
+    );
+    expect(shown).not.toContain("then dist/crewplane start");
+    expect(shown).not.toContain(
+      "Run `crewplane start` to start the supervisor",
+    );
+  });
+
+  it("keeps the plain start hint inside the standalone executable", async () => {
+    const script = scripted(wizardAnswers("no"));
+    const { deps } = fixture({
+      tty: true,
+      makeIO: () => script.io,
+      standalone: true,
+    });
+    await runSetup([], deps);
+    const shown = script.stderr.join("");
+    expect(shown).toContain("Run `crewplane start` to start the supervisor");
+    expect(shown).not.toContain("refuses to run from source");
+  });
+
   it("warns when maxParallel exceeds the enabled lanes, interactively and not", async () => {
     // captain, builder (default implementer) and inspector are enabled; visual is not.
     const expected =
