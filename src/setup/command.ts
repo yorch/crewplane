@@ -30,6 +30,14 @@ import {
 import { noPrior, type Prior, planEpochs } from "./epochs.ts";
 import { decodeConfig } from "./install.ts";
 import { checkOut, prepareOut, type SweepOptions } from "./out.ts";
+import {
+  parseKeys,
+  reduceSelect,
+  renderSelect,
+  rowsFor,
+  type SelectOption,
+  type SelectState,
+} from "./select.ts";
 import { plainStyle, type Style, wrap } from "./style.ts";
 import {
   acceptModel,
@@ -667,11 +675,31 @@ function doneBlock(
   return text;
 }
 
-/** Prompts and echo go to stderr so stdout stays a single JSON document. */
+export interface TerminalOptions {
+  style?: Style;
+  /** Force typed menus even on a raw-capable terminal. */
+  plain?: boolean;
+}
+
+interface RawInput {
+  isTTY?: boolean;
+  isRaw?: boolean;
+  setRawMode?: (mode: boolean) => unknown;
+}
+
+const CSI = "\u001b[";
+
+/**
+ * Prompts and echo go to stderr so stdout stays a single JSON document.
+ * `select` (arrow-key menus) exists only when the input is a TTY with
+ * `setRawMode` and `plain` is not set.
+ */
 export function terminalIO(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
+  options: TerminalOptions = {},
 ): WizardIO {
+  const style = options.style ?? plainStyle;
   const rl = createInterface({ input, output, terminal: true });
   let closed = false;
   let waiting: ((value: null) => void) | null = null;
@@ -681,6 +709,97 @@ export function terminalIO(
     waiting = null;
   });
   rl.on("SIGINT", () => rl.close());
+  const raw = input as unknown as RawInput;
+  const interactive =
+    !options.plain &&
+    raw.isTTY === true &&
+    typeof raw.setRawMode === "function";
+
+  const select = (
+    question: string,
+    choices: SelectOption[],
+    defaultIndex: number,
+  ): Promise<number | null> =>
+    new Promise((resolveSelect) => {
+      if (closed) return resolveSelect(null);
+      // Readline owns echo: take its keypress listeners and pause it while the
+      // menu runs, then hand both back untouched.
+      const keypress = input.listeners("keypress") as Array<
+        (...args: unknown[]) => void
+      >;
+      input.removeAllListeners("keypress");
+      rl.pause();
+      // Readline keeps the terminal raw while it is open; hand that back.
+      const restoreRaw = raw.isRaw ?? true;
+      let state: SelectState = { index: defaultIndex, count: choices.length };
+      let drawn = 0;
+      const clear = () => {
+        if (drawn > 0) output.write(`\r${CSI}${drawn}A${CSI}J`);
+        drawn = 0;
+      };
+      const draw = () => {
+        clear();
+        const lines = renderSelect(
+          style,
+          question,
+          choices,
+          defaultIndex,
+          state.index,
+        );
+        output.write(lines.map((line) => `${line}\n`).join(""));
+        drawn = rowsFor(lines, (output as { columns?: number }).columns || 80);
+      };
+      let finished = false;
+      const onEnd = () => finish(null);
+      const onData = (chunk: Buffer | string) => {
+        try {
+          for (const key of parseKeys(String(chunk))) {
+            const step = reduceSelect(state, key);
+            state = step.state;
+            if (step.done === "confirm") return finish(state.index);
+            if (step.done === "abort") return finish(null);
+          }
+          draw();
+        } catch (error) {
+          finish(null);
+          throw error;
+        }
+      };
+      const finish = (result: number | null) => {
+        if (finished) return;
+        finished = true;
+        try {
+          input.removeListener("data", onData);
+          input.removeListener("end", onEnd);
+          input.removeListener("error", onEnd);
+          clear();
+          if (result !== null)
+            output.write(`${question} ${choices[result]?.label ?? ""}\n`);
+        } finally {
+          output.write(`${CSI}?25h`);
+          try {
+            raw.setRawMode?.(restoreRaw);
+          } finally {
+            for (const listener of keypress) input.on("keypress", listener);
+            if (!closed) rl.resume();
+            resolveSelect(result);
+          }
+        }
+      };
+      try {
+        raw.setRawMode?.(true);
+        output.write(`${CSI}?25l`);
+        input.on("data", onData);
+        input.once("end", onEnd);
+        input.once("error", onEnd);
+        input.resume();
+        draw();
+      } catch (error) {
+        finish(null);
+        throw error;
+      }
+    });
+
   return {
     ask: (question) =>
       new Promise((resolveAnswer) => {
@@ -693,6 +812,7 @@ export function terminalIO(
       }),
     write: (text) => void output.write(text),
     close: () => rl.close(),
+    ...(interactive ? { select } : {}),
   };
 }
 

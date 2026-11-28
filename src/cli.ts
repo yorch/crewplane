@@ -651,6 +651,7 @@ async function main() {
     });
   }
   if (command === "setup") {
+    const setupStyle = makeStyle(shouldColor(process.stderr, process.env));
     const report = await runSetup(rest, {
       requested,
       root,
@@ -669,8 +670,14 @@ async function main() {
         join(root, ".crewplane-state"),
         join(root, ".crewplane-local"),
       ],
-      makeIO: () => terminalIO(process.stdin, process.stderr),
-      style: makeStyle(shouldColor(process.stderr, process.env)),
+      makeIO: () =>
+        terminalIO(process.stdin, process.stderr, {
+          style: setupStyle,
+          // Typed menus: operator escape hatch, or stderr is not a terminal.
+          plain:
+            process.env.CREWPLANE_SETUP_PLAIN === "1" || !process.stderr.isTTY,
+        }),
+      style: setupStyle,
       installDirectory: directory,
     });
     for (const problem of report.problems)
