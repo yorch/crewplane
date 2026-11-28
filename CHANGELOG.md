@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/yorch/crewplane/compare/v0.9.0...v0.10.0) (2026-11-28)
+
+
+### Features
+
+* **dashboard:** bound the snapshot's messages and page older ones ([#42](https://github.com/yorch/crewplane/issues/42)) ([a6d6415](https://github.com/yorch/crewplane/commit/a6d6415635de4dff3ad2ba7692aa311be7b0fd9c))
+* **dashboard:** keep and page a longer control history and count evidence exactly ([#40](https://github.com/yorch/crewplane/issues/40)) ([df9a692](https://github.com/yorch/crewplane/commit/df9a692fceff8b6c7a1091007d396d5463095c44))
+* **setup:** arrow-key wizard menus, accurate start hint and a real-terminal test ([#41](https://github.com/yorch/crewplane/issues/41)) ([b9b98b1](https://github.com/yorch/crewplane/commit/b9b98b1f5c494557a91be3416bae105247942b42))
+* **setup:** clearer guided wizard, deduplicated notes and maxParallel warning ([#37](https://github.com/yorch/crewplane/issues/37)) ([45bfb00](https://github.com/yorch/crewplane/commit/45bfb00246190982180b671deca4eb359fad5022))
+
+
+### Bug Fixes
+
+* **dashboard:** meet the 44px touch target on every control and test it app-wide ([#39](https://github.com/yorch/crewplane/issues/39)) ([3125846](https://github.com/yorch/crewplane/commit/3125846715d2fb19533099f3b6f50405ebed6869))
+
 ## [0.9.0](https://github.com/yorch/crewplane/compare/v0.8.0...v0.9.0) (2026-11-27)
 
 
