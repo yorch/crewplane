@@ -22,7 +22,6 @@ import {
   projectMessage,
   threadMessages,
   WINDOW_TEXT_BUDGET,
-  wholeBoard,
 } from "./message-window.ts";
 
 // Small deterministic generator (mulberry32) so a failing seed reproduces.
@@ -577,17 +576,6 @@ describe("snapshot text budget", () => {
       expect(sizeOf(w)).toBeLessThan(WINDOW_TEXT_BUDGET + 2 * 1024 * 1024);
     },
   );
-  it("the whole-board window (watch) is never bounded", () => {
-    const all = Array.from({ length: 1500 }, (_, i) =>
-      message(i, { kind: "question" }),
-    );
-    const w = wholeBoard(all, all);
-    expect(w.messages).toHaveLength(1500);
-    expect(w.unanswered).toHaveLength(1500);
-    expect(w.messagesTruncated).toBe(false);
-    expect(w.messageCounts.unanswered).toBe(1500);
-    expect(w.messagesCursor).toBeNull();
-  });
 });
 
 describe("aggregates", () => {

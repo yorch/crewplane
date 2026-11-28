@@ -94,3 +94,28 @@ it("alerts for every open question on a 1,201 open board, and flags only really 
     new Set([...answers.map((m) => m.id), fresh.id]),
   );
 }, 120000);
+
+it("reports a malformed open question like any other: the monitor reads the raw board, so nothing is silently dropped", async () => {
+  const root = makeProject("crewplane-watchinvalid-");
+  roots.push(root);
+  const dir = join(discoverProject(root).store, "messages");
+  mkdirSync(dir, { recursive: true });
+  const good = question(1);
+  const bad = question(2, { at: "" });
+  await writeMessageFiles(dir, [good, bad]);
+  const monitor = join(discoverProject(root).store, "monitor");
+  const result = await poll(
+    root,
+    monitor,
+    settings,
+    new Date(Date.parse("2026-01-11T00:00:00Z")),
+  );
+  expect(result.observation.unansweredCount).toBe(2);
+  expect(result.observation.messageCount).toBe(2);
+  expect(
+    result.observation.alerts
+      .filter((a) => a.key.startsWith("message:"))
+      .map((a) => a.key)
+      .sort(),
+  ).toEqual([`message:${good.id}`, `message:${bad.id}`].sort());
+});

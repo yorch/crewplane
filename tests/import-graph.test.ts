@@ -53,3 +53,38 @@ it("keeps profile parsers out of core: engine, project and ports never reach src
   // The composition root is where profiles are wired.
   expect([...reachable(board)].some((p) => p.startsWith(profiles))).toBe(true);
 });
+
+it("keeps the dashboard's message window out of core: only the dashboard layer imports it", () => {
+  // Core policy (supervisor, orchestration, agents CLI, watch/monitor, status,
+  // migrate) must read the raw whole board. Bounding, projection, text cuts
+  // and control-character stripping belong to the dashboard's HTTP layer.
+  const dashboardLayer = (file: string) =>
+    file === join(src, "engine/dashboard.ts") ||
+    file.startsWith(`${join(src, "engine/dashboard")}/`);
+  const windowed = [
+    "message-window",
+    "message-store",
+    "snapshot-view",
+    "graph-builder",
+  ];
+  const all = [...files(src), ...files(join(src, "engine"))];
+  expect(all.length).toBeGreaterThan(40);
+  const offenders = [...new Set(all)]
+    .filter((file) => !dashboardLayer(file))
+    .flatMap((file) =>
+      imports(file)
+        .filter((path) => windowed.some((name) => path.endsWith(`/${name}.ts`)))
+        .map((path) => `${relative(src, file)} -> ${relative(src, path)}`),
+    );
+  expect(offenders).toEqual([]);
+  // Nothing outside the dashboard layer names the projection either.
+  const named = [...new Set(all)]
+    .filter((file) => !dashboardLayer(file))
+    .filter((file) =>
+      /\b(projectMessage|boundMessages|wholeBoard)\b/.test(
+        readFileSync(file, "utf8"),
+      ),
+    )
+    .map((file) => relative(src, file));
+  expect(named).toEqual([]);
+});

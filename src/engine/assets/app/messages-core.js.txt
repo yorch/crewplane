@@ -8,6 +8,10 @@
 export const OLDER_HISTORY_CAP = 2000;
 /** Messages asked for per page. */
 export const OLDER_PAGE = 100;
+/** The server's window of newest messages (MESSAGE_WINDOW_NEWEST). */
+export const WINDOW_NEWEST = 500;
+/** Timestamps further ahead than this are treated as clock skew, never as news. */
+export const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 /** Threads fetched by deep link and kept. */
 export const THREAD_CACHE = 8;
 const uuid = /^[a-f0-9-]{36}$/;
@@ -73,6 +77,34 @@ export function taskOpen(data, task) {
   return { listed, count, missing, unknown: count === null };
 }
 
+/** The paging cursor naming `message` (ASCII only: a time and a UUID), as the server builds it. */
+export function encodeCursor(message) {
+  return btoa(`${message.at}|${message.id}`)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+/** The oldest of `list` in board order, or null. */
+export function oldestOf(list) {
+  let oldest = null;
+  for (const m of list ?? [])
+    if (isMessage(m) && (!oldest || compareMessages(m, oldest) < 0)) oldest = m;
+  return oldest;
+}
+/** Ids that some loaded answer replies to: those questions are no longer open. */
+export function answeredIds(...lists) {
+  const answered = new Set();
+  for (const list of lists)
+    for (const m of list ?? [])
+      if (m?.kind === "answer" && typeof m.replyTo === "string")
+        answered.add(m.replyTo);
+  return answered;
+}
+/** `/api/messages` path for open questions (of `task` when given) older than `before`. */
+export function openPath({ task, before } = {}) {
+  return `/api/messages?open=1&limit=${OLDER_PAGE}${task ? `&task=${encodeURIComponent(task)}` : ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
+}
+
 /** Messages merged by id (the first list wins), in board order. */
 export function mergeMessages(...lists) {
   const byId = new Map();
@@ -86,6 +118,8 @@ export function mergeMessages(...lists) {
 export function createOlder() {
   return {
     messages: [],
+    /** How many of `messages` were paged in (the rest slid out of the window); only these count towards the cap. */
+    paged: 0,
     /** Where the next page starts; null until the first page was asked for. */
     cursor: null,
     started: false,
@@ -99,11 +133,11 @@ export function createOlder() {
 }
 /** True while another page may be asked for. */
 export function canLoadOlder(data, older) {
-  if (older.done || older.messages.length >= OLDER_HISTORY_CAP) return false;
+  if (older.done || older.paged >= OLDER_HISTORY_CAP) return false;
   if (!data?.messagesTruncated) return false;
   return older.started ? Boolean(older.cursor) : Boolean(data.messagesCursor);
 }
-export const capReached = (older) => older.messages.length >= OLDER_HISTORY_CAP;
+export const capReached = (older) => older.paged >= OLDER_HISTORY_CAP;
 
 /** Where a page request starts and the path to ask. */
 export function olderPath(data, older) {
@@ -117,8 +151,9 @@ export function appendOlder(older, page, loaded) {
   const fresh = [];
   for (const message of Array.isArray(page?.messages) ? page.messages : [])
     if (isMessage(message) && !known.has(message.id)) fresh.push(message);
-  const room = Math.max(0, OLDER_HISTORY_CAP - older.messages.length);
+  const room = Math.max(0, OLDER_HISTORY_CAP - older.paged);
   older.messages = older.messages.concat(fresh.slice(0, room));
+  older.paged += Math.min(room, fresh.length);
   older.started = true;
   older.cursor =
     typeof page?.nextCursor === "string" && page.hasMore === true
@@ -159,13 +194,27 @@ export function cursorParts(cursor) {
  * example after a long hidden tab). The history loaded below would then have
  * a hole.
  */
-export function windowGap(previous, next) {
+export function windowGap(previous, next, now = Date.now()) {
   const start = cursorParts(next?.messagesCursor);
   if (!start || !previous?.messages?.length) return false;
-  const newest = previous.messages.reduce((top, m) =>
-    compareMessages(m, top) > 0 ? m : top,
-  );
-  return compareMessages(newest, start) < 0;
+  // The count is exact: 500 or more new messages cannot all be in a window of
+  // 500, whatever their timestamps say.
+  if (
+    Number.isSafeInteger(previous.messagesTotal) &&
+    Number.isSafeInteger(next?.messagesTotal) &&
+    next.messagesTotal - previous.messagesTotal >= WINDOW_NEWEST
+  )
+    return true;
+  // A message stamped in the future (clock skew, or a hostile record) must not
+  // make the previous window look newer than it is: ignore those stamps.
+  const limit = now + FUTURE_TOLERANCE_MS;
+  let newest = null;
+  for (const m of previous.messages) {
+    const at = Date.parse(m.at);
+    if (!Number.isFinite(at) || at > limit) continue;
+    if (!newest || compareMessages(m, newest) > 0) newest = m;
+  }
+  return newest ? compareMessages(newest, start) < 0 : false;
 }
 export const GAP_NOTICE =
   "Many messages arrived since you last looked, so the older messages you had loaded were cleared to avoid a gap. Load older messages again to continue.";
@@ -174,6 +223,7 @@ export function retainSlidOut(older, previous, next) {
   if (windowGap(previous, next)) {
     // Never show history with a hole in it: start again from the new window.
     older.messages = [];
+    older.paged = 0;
     older.cursor = null;
     older.started = false;
     older.done = false;
@@ -183,8 +233,10 @@ export function retainSlidOut(older, previous, next) {
   }
   const gone = slidOut(older, previous, next);
   if (!gone.length) return;
+  // Slid-out messages are bounded too (by what arrives while the page is
+  // open), apart from the paged-in ones that count towards the cap.
   older.messages = mergeMessages(older.messages, gone).slice(
-    -OLDER_HISTORY_CAP,
+    -2 * OLDER_HISTORY_CAP,
   );
 }
 
@@ -241,4 +293,96 @@ export function windowNote(data, loadedCount) {
 /** Open questions the snapshot could not list individually. */
 export function unlistedOpen(data) {
   return Math.max(0, openCount(data) - (data?.unanswered?.length ?? 0));
+}
+
+/**
+ * Pager for the open questions beyond the snapshot's newest 1,000 (the Open
+ * tab, which also covers questions with no task). It walks backwards from the
+ * oldest listed open question through `GET /api/messages?open=1`.
+ */
+export function createOpenPager() {
+  return {
+    messages: [],
+    paged: 0,
+    cursor: null,
+    started: false,
+    done: false,
+    loading: false,
+    generation: 0,
+    error: null,
+  };
+}
+/** Paged-in open questions still open and not already listed. */
+export function pagedOpen(data, pager) {
+  const listed = new Set((data?.unanswered ?? []).map((m) => m.id));
+  const answered = answeredIds(data?.messages);
+  return pager.messages.filter((m) => !listed.has(m.id) && !answered.has(m.id));
+}
+/** Open questions counted on the board that neither the snapshot nor the pager lists. */
+export function unreachedOpen(data, pager) {
+  return Math.max(
+    0,
+    openCount(data) -
+      (data?.unanswered?.length ?? 0) -
+      pagedOpen(data, pager).length,
+  );
+}
+export function canLoadOpen(data, pager) {
+  if (pager.done || pager.paged >= OLDER_HISTORY_CAP) return false;
+  if (pager.started) return Boolean(pager.cursor);
+  return unlistedOpen(data) > 0 && Boolean(oldestOf(data?.unanswered));
+}
+/** Where the next open page starts: the oldest listed question first, then the server's cursor. */
+export function openPagerPath(data, pager) {
+  if (pager.started) {
+    return pager.cursor ? openPath({ before: pager.cursor }) : null;
+  }
+  const oldest = oldestOf(data?.unanswered);
+  return oldest ? openPath({ before: encodeCursor(oldest) }) : openPath();
+}
+/** Appends a validated page of open questions; returns how many were added. */
+export function appendOpen(pager, page, known) {
+  const seen = new Set(known.map((m) => m.id));
+  const fresh = [];
+  for (const message of Array.isArray(page?.messages) ? page.messages : [])
+    if (isMessage(message) && !seen.has(message.id)) fresh.push(message);
+  const room = Math.max(0, OLDER_HISTORY_CAP - pager.paged);
+  const taken = fresh.slice(0, room);
+  pager.messages = mergeMessages(pager.messages, taken);
+  pager.paged += taken.length;
+  pager.started = true;
+  pager.cursor =
+    typeof page?.nextCursor === "string" && page.hasMore === true
+      ? page.nextCursor
+      : null;
+  pager.done = pager.cursor === null;
+  return taken.length;
+}
+/**
+ * Keeps the open pager gap-free as the snapshot slides: a question that left
+ * the newest-1,000 list without an answer is kept in the pager, and a window
+ * gap (too many messages arrived at once to tell what was answered) starts it
+ * again.
+ */
+export function retainOpen(pager, previous, next) {
+  if (!pager.started) return;
+  if (windowGap(previous, next)) {
+    pager.messages = [];
+    pager.paged = 0;
+    pager.cursor = null;
+    pager.started = false;
+    pager.done = false;
+    pager.generation += 1;
+    return;
+  }
+  const still = new Set((next?.unanswered ?? []).map((m) => m.id));
+  const answered = answeredIds(next?.messages);
+  const kept = new Set(pager.messages.map((m) => m.id));
+  const gone = (previous?.unanswered ?? []).filter(
+    (m) => !still.has(m.id) && !answered.has(m.id) && !kept.has(m.id),
+  );
+  if (gone.length)
+    pager.messages = mergeMessages(pager.messages, gone).slice(
+      -2 * OLDER_HISTORY_CAP,
+    );
 }

@@ -150,11 +150,21 @@ export function createAlertState() {
     known: Object.fromEntries(CATEGORIES.map((name) => [name, false])),
     present: Object.fromEntries(CATEGORIES.map((name) => [name, new Set()])),
     alerted: Object.fromEntries(CATEGORIES.map((name) => [name, []])),
-    /** The newest open-question time seen so far (server ms), null before any. */
-    newestQuestionAt: null,
+    /**
+     * The previous snapshot's OLDEST listed open question (server ms) and
+     * whether that snapshot listed every open question. Replaced on every
+     * observation, never accumulated: one odd timestamp cannot outlive the
+     * snapshot that carried it. Only a question older than the oldest listed
+     * one can be an old question re-entering the list.
+     */
+    oldestQuestionAt: null,
+    questionsComplete: true,
     supervisor: createSupervisorWatch(),
   };
 }
+
+/** Timestamps further ahead than this are clock skew, never evidence. */
+export const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 /** A supervisor must look down this long apart in two observations to alert. */
 export const SUPERVISOR_CONFIRM_MS = 3000;
@@ -275,13 +285,17 @@ export function observe(
     const first = !state.known[category];
     const current = new Set(facts[category].slice(0, MAX_FACT_IDS));
     const memory = state.alerted[category];
-    // With open questions the snapshot cannot list, one that was not listed
-    // before and is not newer than the newest seen is an old one re-entering.
-    const reentry = (id) =>
-      category === "questions" &&
-      facts.questionsComplete === false &&
-      state.newestQuestionAt !== null &&
-      !(facts.questionAt?.[id] > state.newestQuestionAt);
+    // With open questions the snapshot could not list, answering listed ones
+    // lets older ones slide in: such a question is not newer than the oldest
+    // one listed before. Anything newer is a real new question (whatever the
+    // clock skew), and with nothing unlisted nothing can re-enter.
+    const reentry = (id) => {
+      if (category !== "questions") return false;
+      if (state.questionsComplete !== false || state.oldestQuestionAt === null)
+        return false;
+      const at = facts.questionAt?.[id];
+      return typeof at === "number" && at <= state.oldestQuestionAt;
+    };
     for (const id of current) {
       if (state.present[category].has(id) || memory.includes(id)) continue;
       memory.push(id);
@@ -290,10 +304,19 @@ export function observe(
       if (!first && prefs.categories?.[category] !== false && !reentry(id))
         events.push({ category, id });
     }
-    if (category === "questions")
-      for (const at of Object.values(facts.questionAt ?? {}))
-        if (state.newestQuestionAt === null || at > state.newestQuestionAt)
-          state.newestQuestionAt = at;
+    if (category === "questions") {
+      // Timestamps in the future are clock skew or a bad record: they say
+      // nothing about where the list is cut, so they are not considered.
+      const limit = now + FUTURE_TOLERANCE_MS;
+      const times = Object.values(facts.questionAt ?? {}).filter(
+        (at) => at <= limit,
+      );
+      state.oldestQuestionAt = times.reduce(
+        (least, at) => (least === null || at < least ? at : least),
+        null,
+      );
+      state.questionsComplete = facts.questionsComplete !== false;
+    }
     state.present[category] = current;
     state.known[category] = true;
   }

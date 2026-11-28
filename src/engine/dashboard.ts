@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { plannedTasks, snapshot } from "../board.ts";
+import { dashboardInput, plannedTasks, snapshot } from "../board.ts";
 import {
   bindControl,
   controlDirectory,
@@ -68,6 +69,7 @@ import {
   threadMessages,
 } from "./dashboard/message-window.ts";
 import { readRuntime } from "./dashboard/runtime-files.ts";
+import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { createEvidenceStore, evidenceRejected } from "./evidence/store.ts";
@@ -76,6 +78,43 @@ import { createTraceStore, traceIdPattern } from "./operational-traces.ts";
 
 export { headlessStatus, monitorStatus, parseTask } from "./read-model.ts";
 export { plannedTasks, snapshot };
+
+/**
+ * What the browser gets: the raw board (`snapshot`, which core policy reads
+ * whole) projected, bounded and summarized for display. The only place the
+ * message window is applied to a board read.
+ */
+export async function dashboardView(
+  root: string,
+  options: Parameters<typeof dashboardInput>[1] = {},
+) {
+  const { view, context } = await dashboardInput(root, options);
+  return dashboardSnapshot(
+    view,
+    context,
+    await regularMessageIds(await storeOf(root)),
+  );
+}
+
+/**
+ * Ids of the regular message files, from one directory listing with entry
+ * types, so the snapshot applies the same rule as the paging reader (links and
+ * anything that is not a regular file are not read) without a stat per file.
+ * Null when the directory cannot be listed: nothing is then excluded.
+ */
+async function regularMessageIds(store: string): Promise<Set<string> | null> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(join(store, "messages"), { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const ids = new Set<string>();
+  for (const entry of entries)
+    if (entry.isFile() && /^[a-f0-9-]{36}\.json$/.test(entry.name))
+      ids.add(entry.name.slice(0, -5));
+  return ids;
+}
 
 const tokenMatches = (given: unknown, expected: string) => {
   if (typeof given !== "string") return false;
@@ -151,7 +190,7 @@ export function createDashboard(
     ...options.live,
     errorMessage: unreadable,
     compute: async () => {
-      const full = await snapshot(root);
+      const full = await dashboardView(root);
       const { updatedAt: _updatedAt, ...content } = full;
       return {
         hash: sha256Hex(JSON.stringify(content)),
@@ -606,7 +645,7 @@ export function createDashboard(
       }
       if (request.url === "/api/snapshot") {
         response.setHeader("Content-Type", "application/json; charset=utf-8");
-        response.end(JSON.stringify(await snapshot(root)));
+        response.end(JSON.stringify(await dashboardView(root)));
         return;
       }
       if (request.url?.startsWith("/api/evidence")) {

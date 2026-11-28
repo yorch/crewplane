@@ -12,15 +12,23 @@ import {
 } from "../message-window.ts";
 import {
   appendOlder,
+  appendOpen,
   canLoadOlder,
+  canLoadOpen,
+  encodeCursor as clientCursor,
   createOlder,
+  createOpenPager,
   cursorParts,
   fetchRetry,
   GAP_NOTICE,
   mergeMessages,
   OLDER_HISTORY_CAP,
   olderPath,
+  oldestOf,
   openCount,
+  openPagerPath,
+  pagedOpen,
+  retainOpen,
   retainSlidOut,
   retryDelayMs,
   taskCount,
@@ -28,6 +36,7 @@ import {
   taskOpen,
   totalCount,
   unlistedOpen,
+  unreachedOpen,
   validThreadId,
   WINDOW_LIMITS,
   windowGap,
@@ -322,5 +331,167 @@ describe("fetchRetry", () => {
     await expect(
       fetchRetry(async () => answer(200), { signal: controller.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("window gap detection", () => {
+  const window = (
+    from: number,
+    to: number,
+    over: Record<string, unknown> = {},
+  ) => {
+    const messages = Array.from({ length: to - from }, (_, k) =>
+      message(from + k),
+    );
+    return {
+      messages,
+      unanswered: [],
+      messagesTotal: to,
+      messagesTruncated: true,
+      messagesCursor: encodeCursor(messages[0] as ReturnType<typeof message>),
+      messageCounts: { unanswered: 0 },
+      ...over,
+    };
+  };
+  it("one future-stamped message does not disable gap detection", () => {
+    const poisoned = {
+      ...message(9000),
+      at: "2099-01-01T00:00:00.000Z",
+    };
+    const previous = window(1000, 1500);
+    previous.messages.push(poisoned);
+    // 700 new messages arrived: the next window starts after everything real.
+    const next = window(2200, 2700);
+    expect(windowGap(previous, next)).toBe(true);
+  });
+  it("500 or more new messages (the exact count) is a gap even when times say otherwise", () => {
+    const previous = window(1000, 1500, { messagesTotal: 1500 });
+    previous.messages.push({
+      ...message(9000),
+      at: "2099-01-01T00:00:00.000Z",
+    });
+    // Times that look continuous (the next window starts inside the previous).
+    const next = window(1100, 1600, { messagesTotal: 2000 });
+    expect(windowGap(previous, next)).toBe(true);
+    expect(windowGap(previous, { ...next, messagesTotal: 1999 })).toBe(false);
+  });
+});
+
+describe("older history cap", () => {
+  it("counts only messages paged in, never ones that slid out of the window", () => {
+    const older = createOlder();
+    const loaded: ReturnType<typeof message>[] = [];
+    appendOlder(
+      older,
+      { messages: [message(1)], hasMore: true, nextCursor: "c" },
+      loaded,
+    );
+    expect(older.paged).toBe(1);
+    // 3,000 messages slid out of the window while the page stayed open.
+    const previous = {
+      messages: Array.from({ length: 3000 }, (_, k) => message(100 + k)),
+    };
+    const next = { messages: [] as unknown[], messagesCursor: undefined };
+    retainSlidOut(older, previous, next);
+    expect(older.messages.length).toBeGreaterThan(OLDER_HISTORY_CAP);
+    expect(older.paged).toBe(1);
+    expect(
+      canLoadOlder({ messagesTruncated: true, messagesCursor: "c" }, older),
+    ).toBe(true);
+  });
+});
+
+describe("open question pager", () => {
+  const open = (n: number, task: string | null = null) => ({
+    ...message(n),
+    kind: "question",
+    task,
+  });
+  it("builds the cursor the server reads, and starts below the oldest listed question", () => {
+    expect(clientCursor(message(3))).toBe(encodeCursor(message(3)));
+    const data = {
+      unanswered: [open(50), open(51)],
+      messageCounts: { unanswered: 5 },
+    };
+    expect(oldestOf(data.unanswered)?.id).toBe(id(50));
+    const pager = createOpenPager();
+    expect(canLoadOpen(data, pager)).toBe(true);
+    expect(openPagerPath(data, pager)).toBe(
+      `/api/messages?open=1&limit=100&before=${encodeURIComponent(encodeCursor(open(50)))}`,
+    );
+    expect(unreachedOpen(data, pager)).toBe(3);
+  });
+  it("pages older open questions, never twice, and stops when the server says no more", () => {
+    const data = {
+      unanswered: [open(50)],
+      messages: [],
+      messageCounts: { unanswered: 4 },
+    };
+    const pager = createOpenPager();
+    expect(
+      appendOpen(
+        pager,
+        {
+          messages: [open(49), open(48), open(50)],
+          hasMore: true,
+          nextCursor: "next",
+        },
+        data.unanswered,
+      ),
+    ).toBe(2);
+    expect(pagedOpen(data, pager).map((m: { id: string }) => m.id)).toEqual([
+      id(48),
+      id(49),
+    ]);
+    expect(openPagerPath(data, pager)).toContain("before=next");
+    expect(unreachedOpen(data, pager)).toBe(1);
+    appendOpen(
+      pager,
+      { messages: [open(47)], hasMore: false, nextCursor: null },
+      [...data.unanswered, ...pager.messages],
+    );
+    expect(pager.done).toBe(true);
+    expect(canLoadOpen(data, pager)).toBe(false);
+    expect(unreachedOpen(data, pager)).toBe(0);
+  });
+  it("a paged question that was answered meanwhile is no longer shown", () => {
+    const data = {
+      unanswered: [open(50)],
+      messages: [{ ...message(60), kind: "answer", replyTo: id(49) }],
+      messageCounts: { unanswered: 2 },
+    };
+    const pager = createOpenPager();
+    appendOpen(
+      pager,
+      { messages: [open(49), open(48)], hasMore: false },
+      data.unanswered,
+    );
+    expect(pagedOpen(data, pager).map((m: { id: string }) => m.id)).toEqual([
+      id(48),
+    ]);
+  });
+  it("keeps a question that slid out of the listed ones, so the pager has no hole", () => {
+    const pager = createOpenPager();
+    const previous = {
+      unanswered: [open(50), open(51)],
+      messages: [],
+      messagesTotal: 10,
+    };
+    appendOpen(
+      pager,
+      { messages: [open(40)], hasMore: true, nextCursor: "n" },
+      previous.unanswered,
+    );
+    // q50 left the newest-1,000 list (a newer question arrived); q51 was answered.
+    const next = {
+      unanswered: [open(52)],
+      messages: [{ ...message(70), kind: "answer", replyTo: id(51) }],
+      messagesTotal: 12,
+    };
+    retainOpen(pager, previous, next);
+    expect((pager.messages as { id: string }[]).map((m) => m.id)).toEqual([
+      id(40),
+      id(50),
+    ]);
   });
 });

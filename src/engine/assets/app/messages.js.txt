@@ -18,15 +18,19 @@ import {
 } from "./message-fetch.js";
 import {
   appendOlder,
+  appendOpen,
   canLoadOlder,
+  canLoadOpen,
   capReached,
   mergeMessages,
   OLDER_HISTORY_CAP,
   olderPath,
   openCount,
+  openPagerPath,
+  pagedOpen,
   THREAD_CACHE,
   totalCount,
-  unlistedOpen,
+  unreachedOpen,
   validThreadId,
   windowNote,
 } from "./messages-core.js";
@@ -43,6 +47,14 @@ const loadedMessages = () =>
 const fetchedThreadMessages = () =>
   [...store.threads.values()].flatMap((t) =>
     t.state === "ok" ? t.messages : [],
+  );
+
+/** Ids of the open questions this page knows: the snapshot's list and the ones paged in. */
+const openIdSet = () =>
+  new Set(
+    [...store.data.unanswered, ...pagedOpen(store.data, store.openOlder)].map(
+      (message) => message.id,
+    ),
   );
 
 const FULL_TEXT_CACHE = 16;
@@ -72,6 +84,28 @@ async function loadOlder() {
     if (!aborted(error)) older.error = FAILED_OLDER;
   } finally {
     older.loading = false;
+    hooks.render();
+  }
+}
+const FAILED_OPEN = "Could not load older open questions. Try again.";
+async function loadOpen() {
+  const pager = store.openOlder;
+  if (pager.loading) return;
+  const path = openPagerPath(store.data, pager);
+  if (!path) return;
+  const generation = pager.generation;
+  pager.loading = true;
+  pager.error = null;
+  hooks.render();
+  try {
+    const { ok, body } = await requestMessages(path);
+    if (!ok) throw new Error("page");
+    if (generation !== pager.generation) return;
+    appendOpen(pager, body, store.data.unanswered);
+  } catch (error) {
+    if (!aborted(error)) pager.error = FAILED_OPEN;
+  } finally {
+    pager.loading = false;
     hooks.render();
   }
 }
@@ -114,7 +148,7 @@ async function fetchFullText(id) {
     store.fullText.delete(store.fullText.keys().next().value);
   let next;
   try {
-    const { ok, body } = await requestMessages(
+    const { ok, status, body } = await requestMessages(
       `/api/messages?id=${encodeURIComponent(id)}`,
     );
     const found = body?.messages?.[0];
@@ -125,7 +159,11 @@ async function fetchFullText(id) {
             text: found.text,
             truncated: found.textTruncated === true,
           }
-        : { state: "error", text: "", truncated: false };
+        : // 404: the message is not readable (gone, or a file the dashboard
+          // does not read). Trying again cannot help, so it is not offered.
+          status === 404
+          ? { state: "unavailable", text: "", truncated: false }
+          : { state: "error", text: "", truncated: false };
   } catch (error) {
     if (aborted(error)) {
       store.fullText.delete(id);
@@ -139,6 +177,7 @@ async function fetchFullText(id) {
 export function leaveMessages() {
   abortMessageRequests();
   store.older.loading = false;
+  store.openOlder.loading = false;
 }
 
 function buildThreadIndex(list) {
@@ -240,11 +279,12 @@ function renderNote(loadedCount, filtered) {
   const lines = [];
   const window = windowNote(store.data, loadedCount);
   if (window) lines.push(window);
-  const unlisted = unlistedOpen(store.data);
+  const unlisted = unreachedOpen(store.data, store.openOlder);
   if (unlisted)
     lines.push(
-      `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (the newest ${store.data.unanswered.length} are shown).`,
+      `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (${store.data.unanswered.length + pagedOpen(store.data, store.openOlder).length} are shown).`,
     );
+  if (store.openOlder.error) lines.push(store.openOlder.error);
   const invalid = Number.isSafeInteger(store.data.messagesInvalid)
     ? store.data.messagesInvalid
     : 0;
@@ -270,10 +310,11 @@ function renderMessageList(index, list) {
     store.messageLimit = 100;
   }
   const showOpen = (params.filter ?? "open") === "open";
-  const openIds = new Set(store.data.unanswered.map((message) => message.id));
-  const questions = store.data.unanswered.filter((m) =>
-    visibleMessage(m, params),
-  );
+  const openIds = openIdSet();
+  const questions = mergeMessages(
+    store.data.unanswered,
+    pagedOpen(store.data, store.openOlder),
+  ).filter((m) => visibleMessage(m, params));
   const messages = list.filter((m) => visibleMessage(m, params)).toReversed();
   // Exact board totals unless a filter narrows them to what is loaded.
   const filtered = hasClearable("messages");
@@ -297,6 +338,22 @@ function renderMessageList(index, list) {
     const rows = el("ol", undefined, "message-rows");
     rows.append(...questions.map((m) => messageRow(m, true, index)));
     const decisions = decisionBlock();
+    const pager = store.openOlder;
+    let loadMore = null;
+    if (canLoadOpen(store.data, pager)) {
+      loadMore = el(
+        "button",
+        pager.loading
+          ? "Loading older open questions…"
+          : `Load older open questions (${unreachedOpen(store.data, pager)} not listed)`,
+        "more-button",
+      );
+      loadMore.type = "button";
+      loadMore.dataset.focusKey = "open-more";
+      loadMore.id = "messages-load-open";
+      if (pager.loading) loadMore.setAttribute("aria-disabled", "true");
+      loadMore.addEventListener("click", loadOpen);
+    }
     $("questions").replaceChildren(
       ...(decisions ? [decisions] : []),
       questions.length
@@ -305,6 +362,7 @@ function renderMessageList(index, list) {
             "No open questions in this view.",
             "Questions and requests appear here until they receive an answer.",
           ),
+      ...(loadMore ? [loadMore] : []),
     );
     $("messages").replaceChildren();
   } else {
@@ -361,7 +419,9 @@ function shortenedNote(id, full) {
       ? "Text shortened — this is as much as the board keeps in one read. "
       : "Text shortened — read it in full from the board. ",
   );
-  if (full?.state !== "ok") {
+  if (full?.state === "unavailable")
+    wrap.append("The full text is not available.");
+  else if (full?.state !== "ok") {
     const button = el(
       "button",
       full?.state === "loading"
@@ -442,7 +502,7 @@ function renderThreadDetail(index) {
   const parentMissing = Boolean(top?.replyTo && !index.byId.has(top.replyTo));
   const parentFetch = parentMissing && top ? store.threads.get(top.id) : null;
   if (parentMissing && top && !parentFetch) fetchThread(top.id);
-  const openIds = new Set(store.data.unanswered.map((message) => message.id));
+  const openIds = openIdSet();
   const openCount = thread.filter(({ message }) =>
     openIds.has(message.id),
   ).length;
@@ -479,18 +539,32 @@ function renderThreadDetail(index) {
     card.append(meta);
     if (openIds.has(message.id))
       card.append(el("p", "Awaiting answer", "text-warning"));
-    if (message.replyTo && !index.byId.has(message.replyTo))
-      card.append(
-        el(
-          "p",
-          // "Gone" only when the server read the whole thread and the parent
-          // is not in it; until then it is just not loaded.
-          parentFetch?.state === "ok"
-            ? "Replies to a message that is no longer retained."
+    if (message.replyTo && !index.byId.has(message.replyTo)) {
+      // "Gone" only when the server read the whole thread and the parent
+      // is not in it; until then it is just not loaded (and a failed read
+      // says so and can be retried).
+      const failed = parentFetch?.state === "error";
+      const note = el(
+        "p",
+        parentFetch?.state === "ok"
+          ? "Replies to a message that is no longer retained."
+          : failed
+            ? "Could not load the earlier messages of this thread."
             : "Replies to a message that is not loaded yet.",
-          "note",
-        ),
+        "note",
       );
+      card.append(note);
+      if (failed && top && message.id === top.id) {
+        const retry = el("button", "Try again", "text-button");
+        retry.type = "button";
+        retry.dataset.focusKey = "thread-parent-retry";
+        retry.addEventListener("click", () => {
+          store.threads.delete(top.id);
+          hooks.render();
+        });
+        card.append(retry);
+      }
+    }
     const full = store.fullText.get(message.id);
     const complete = full?.state === "ok" && !full.truncated;
     card.append(

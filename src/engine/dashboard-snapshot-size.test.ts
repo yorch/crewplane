@@ -10,7 +10,7 @@ import {
 } from "../../tests/support/message-fixture.ts";
 import { discoverProject } from "../project.ts";
 import { MAX_EVENT_BYTES } from "./dashboard/live.ts";
-import { snapshot } from "./read-model.ts";
+import { dashboardView } from "./dashboard.ts";
 
 // The snapshot is one SSE event and must stay under MAX_EVENT_BYTES (8 MiB)
 // whatever the message text holds. Boards are written straight into the store;
@@ -44,7 +44,7 @@ async function measure(
       ...(assignment ? { assignmentId: assignment } : {}),
     })),
   );
-  const data = await snapshot(root);
+  const data = await dashboardView(root);
   const bytes = Buffer.byteLength(JSON.stringify(data));
   return { data, bytes };
 }

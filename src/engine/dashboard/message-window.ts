@@ -22,6 +22,24 @@ export const MESSAGE_EXTRA_CAP = 2000;
 export const MESSAGE_ASSIGNMENT_CAP = 20;
 /** Longest message body the snapshot and paging carry; longer text is cut (the board file is untouched). */
 export const MESSAGE_TEXT_MAX = 20000;
+/** Largest message record the dashboard reads: a bigger file is not read (the snapshot and the paging reader both skip it). */
+export const MESSAGE_FILE_MAX = 1024 * 1024;
+/**
+ * Bytes a raw record takes, estimated without serializing the usual case (a
+ * record of short strings): enough to tell a megabyte record from a normal one.
+ */
+export function recordBytes(raw: unknown): number {
+  if (typeof raw !== "object" || raw === null) return 0;
+  let bytes = 2;
+  for (const [key, value] of Object.entries(raw)) {
+    bytes += key.length + 6;
+    if (typeof value === "string") bytes += value.length;
+    else if (typeof value === "object" && value !== null)
+      bytes += JSON.stringify(value).length;
+    else bytes += 8;
+  }
+  return bytes;
+}
 /** The board's own limit on a message body: `GET /api/messages?id=` can return all of it. */
 export const MESSAGE_FULL_MAX = 32768;
 /**
@@ -270,26 +288,6 @@ export function countMessages(
     openByTaskTruncated: openTasks.truncated,
     byAgent: agents.counts,
     byAgentTruncated: agents.truncated,
-  };
-}
-
-/**
- * The whole board as a window, for a reader with no event cap (`crewplane
- * watch`): nothing is bounded, the aggregates come from the same helper.
- */
-export function wholeBoard(
-  all: readonly Message[],
-  unanswered: readonly Message[],
-): MessageWindow {
-  return {
-    messages: [...all],
-    unanswered: [...unanswered],
-    messagesTotal: all.length,
-    messagesIncluded: all.length,
-    messagesTruncated: false,
-    messagesShortened: all.filter((m) => m.textTruncated).length,
-    messagesCursor: null,
-    messageCounts: countMessages(all, unanswered, unanswered.length),
   };
 }
 

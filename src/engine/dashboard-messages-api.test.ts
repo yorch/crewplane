@@ -525,3 +525,40 @@ describe("records that are not messages", () => {
     expect(seen).toBe(700);
   }, 60000);
 });
+
+describe("files the board reads but the dashboard skips", () => {
+  it("a link and an oversized record are left out of the snapshot and the API alike, and counted", async () => {
+    const { root, dir } = await project("crewplane-msgapi-skipped-");
+    await writeMessageFiles(
+      dir,
+      Array.from({ length: 120 }, (_, i) => base(i)),
+    );
+    // A message that is a link to a real message file, and one over 1 MiB.
+    const target = join(root, "elsewhere.json");
+    const linked = base(500);
+    writeFileSync(target, JSON.stringify({ schemaVersion: 1, ...linked }));
+    symlinkSync(target, join(dir, `${linked.id}.json`));
+    const huge = base(501);
+    writeFileSync(
+      join(dir, `${huge.id}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        ...huge,
+        padding: "p".repeat(1_100_000),
+      }),
+    );
+    const api = await serve(root, { settleMs: 0 });
+    const snapshot = await api.get("/api/snapshot");
+    expect(snapshot.body.messagesTotal).toBe(120);
+    expect(snapshot.body.messagesInvalid).toBe(2);
+    const page = await api.get("/api/messages?limit=100");
+    expect(page.status).toBe(200);
+    expect(page.body.total).toBe(120);
+    // Neither is reachable, so "Show full text" can never be offered for them.
+    for (const record of [linked, huge])
+      expect(
+        snapshot.body.messages.some((m: { id: string }) => m.id === record.id),
+      ).toBe(false);
+    expect((await api.get(`/api/messages?id=${huge.id}`)).status).toBe(404);
+  }, 60000);
+});

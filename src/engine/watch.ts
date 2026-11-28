@@ -121,9 +121,8 @@ export function summarize(data: Snapshot, settings: Settings, now: Date) {
       milestoneStatus: data.milestoneStatus,
     }),
     messageIds: data.messages.map((message) => message.id),
-    // `poll` reads the whole board (no event cap here), so these are exact.
-    messageCount: data.messagesTotal,
-    unansweredCount: data.messageCounts.unanswered,
+    messageCount: data.messages.length,
+    unansweredCount: data.unanswered.length,
   };
 }
 
@@ -232,11 +231,7 @@ export async function poll(
 ) {
   const path = join(directory, "latest.json");
   const previous = await readObservation(path);
-  const summary = summarize(
-    await snapshot(root, { wholeMessages: true }),
-    settings,
-    now,
-  );
+  const summary = summarize(await snapshot(root), settings, now);
   const checkedAt = now.toISOString();
   const changed =
     summary.snapshotHash !== previous?.snapshotHash ||

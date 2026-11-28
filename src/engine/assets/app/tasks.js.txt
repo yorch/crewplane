@@ -16,7 +16,12 @@ import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
 import { agentLink, taskLink, taskTitle } from "./links.js";
-import { mergeMessages, taskCountLabel, taskOpen } from "./messages-core.js";
+import {
+  answeredIds,
+  mergeMessages,
+  taskCountLabel,
+  taskOpen,
+} from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, compactLayout, store } from "./store.js";
 import { loadedOpen, loadTaskOpen } from "./task-open.js";
@@ -249,9 +254,12 @@ function renderTaskDetail() {
   const messages = relatedMessages(task.id);
   const info = taskOpen(store.data, task.id);
   const fetched = loadedOpen(task.id);
+  const answered = answeredIds(store.data.messages);
   const open = mergeMessages(
     info.listed,
-    fetched?.state === "ok" ? fetched.messages : [],
+    fetched?.state === "ok"
+      ? fetched.messages.filter((m) => !answered.has(m.id))
+      : [],
   );
   // How many open questions the task has that this list does not show: exact
   // from the snapshot's per-task table, unknown when that table was cut.
@@ -279,35 +287,39 @@ function renderTaskDetail() {
   if (remaining === 0 && !open.length)
     conversations.append(el("p", "No open questions.", "note"));
   else if (remaining !== 0) {
-    const loading = fetched?.state === "loading";
+    const loading = fetched?.state === "loading" || fetched?.loading === true;
+    const paged = fetched?.state === "ok";
     conversations.append(
       el(
         "p",
-        fetched?.state === "ok"
-          ? `Showing the newest ${open.length} open questions of this task; more exist.`
+        paged
+          ? `Showing ${open.length} of ${info.count ?? "more than"} open questions of this task; more exist.`
           : remaining === null
             ? "This task may have more open questions than the snapshot lists."
             : `${remaining} open ${remaining === 1 ? "question is" : "questions are"} not listed.`,
         "note",
       ),
     );
-    if (fetched?.state !== "ok") {
+    const more = paged && fetched.hasMore;
+    if (!paged || more) {
       const load = el(
         "button",
         loading
           ? "Loading…"
-          : fetched?.state === "error"
+          : fetched?.state === "error" || fetched?.failed
             ? "Could not load — try again"
-            : remaining === null
-              ? "Look for open questions"
-              : `Load ${remaining === 1 ? "it" : "them"}`,
+            : more
+              ? "Load more"
+              : remaining === null
+                ? "Look for open questions"
+                : `Load ${remaining === 1 ? "it" : "them"}`,
         "text-button",
       );
       load.type = "button";
       load.dataset.focusKey = "task-open-load";
       if (loading) load.setAttribute("aria-disabled", "true");
       load.addEventListener("click", () => {
-        if (!loading) loadTaskOpen(task.id);
+        if (!loading) loadTaskOpen(task.id, more);
       });
       conversations.append(load);
     }

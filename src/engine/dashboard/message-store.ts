@@ -5,6 +5,7 @@ import type { Message } from "../../contracts.ts";
 import {
   compareMessages,
   cutText,
+  MESSAGE_FILE_MAX,
   MESSAGE_FULL_MAX,
   MESSAGE_TEXT_MAX,
   projectMessage,
@@ -17,11 +18,14 @@ import {
  * of older history is a read of every file (the snapshot already pays this on
  * each recompute). To keep paging requests from repeating it:
  *
- * - at most ONE full read runs at a time (single flight). A request that finds
- *   the directory changed while a read runs waits for the one follow-up read
- *   that starts when it ends; every later waiter shares that follow-up, so a
- *   board that changes constantly never has overlapping reads, open files or
- *   queued work beyond one running and one waiting.
+ * - at most ONE full read runs at a time (single flight; the decision to start
+ *   and the start happen in one synchronous step, so two never overlap). A
+ *   request that finds the directory changed while a read runs waits for the
+ *   one follow-up read that starts the moment it ends; every later waiter
+ *   shares that follow-up, so a board that changes constantly never has
+ *   overlapping reads or queued work beyond one running and one waiting. A
+ *   full read opens at most `concurrency` (256) files at once, and
+ *   `readMessage` at most 8 more, so never more than 264 files at once.
  * - the parsed, sorted list is cached. The change signal is the messages
  *   directory itself (nanosecond mtime/ctime, size, inode), which changes
  *   whenever a message file is added or removed; a cached list is released
@@ -67,7 +71,6 @@ export class ReadFailed extends Error {
   }
 }
 
-const maxFileBytes = 1024 * 1024;
 /** Longest text kept per message as the cache fills (each step flags `textTruncated`). */
 const CACHE_TEXT_STEPS = [MESSAGE_TEXT_MAX, 4000, 1000, 300];
 export const CACHE_BUDGET_BYTES = 64 * 1024 * 1024;
@@ -91,7 +94,7 @@ async function readOne(
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const info = await handle.stat();
-    if (!info.isFile() || info.size > maxFileBytes) return null;
+    if (!info.isFile() || info.size > MESSAGE_FILE_MAX) return null;
     raw = await handle.readFile("utf8");
   } catch (error) {
     if (gone(error)) return null;
@@ -128,7 +131,12 @@ export function createMessageReader(
   let disposed = false;
   /** The one running read, and the one follow-up waiting for it. */
   let running: { signature: string; promise: Promise<Message[]> } | null = null;
-  let queued: { promise: Promise<Message[]>; start: () => void } | null = null;
+  let queued: {
+    promise: Promise<Message[]>;
+    signature: string;
+    resolve: (list: Message[]) => void;
+    reject: (error: unknown) => void;
+  } | null = null;
 
   const signatureOf = async () => {
     try {
@@ -212,23 +220,39 @@ export function createMessageReader(
     return list;
   }
 
-  /** Starts the one running read; when it ends the waiting follow-up (if any) starts. */
+  /**
+   * Starts the one running read. Everything here is synchronous: `running` is
+   * set in the same turn that decides to start, and when the read ends the
+   * waiting follow-up (if any) starts in the same turn that clears `running`,
+   * so there is never a moment with no read running and a request free to
+   * start a second one beside the follow-up.
+   */
   function begin(signature: string): Promise<Message[]> {
     const promise = load(signature);
     const entry = { signature, promise };
     running = entry;
     const finish = () => {
-      if (running === entry) running = null;
+      if (running !== entry) return;
+      running = null;
       const waiting = queued;
       queued = null;
-      waiting?.start();
+      if (waiting)
+        begin(waiting.signature).then(waiting.resolve, waiting.reject);
     };
     promise.then(finish, finish);
     return promise;
   }
-  /** The follow-up: shared by every request that arrives while another read runs. */
-  function followUp(): Promise<Message[]> {
-    if (queued) return queued.promise;
+  /**
+   * The follow-up: shared by every request that arrives while another read
+   * runs. It starts the moment the running read ends, with the newest
+   * directory signature a waiter saw (the read itself starts later, so its
+   * content is at least that new; a stale signature would only cost a reload).
+   */
+  function followUp(signature: string): Promise<Message[]> {
+    if (queued) {
+      queued.signature = signature;
+      return queued.promise;
+    }
     let resolve!: (list: Message[]) => void;
     let reject!: (error: unknown) => void;
     const promise = new Promise<Message[]>((done, fail) => {
@@ -237,18 +261,12 @@ export function createMessageReader(
     });
     // Every waiter may time out: the shared promise must never be unhandled.
     promise.catch(() => undefined);
-    queued = {
-      promise,
-      start: () => {
-        signatureOf()
-          .then(({ signature }) => begin(signature))
-          .then(resolve, reject);
-      },
-    };
+    queued = { promise, signature, resolve, reject };
     return promise;
   }
 
-  /** At most this many `readMessage` reads at once. */
+  /** At most this many `readMessage` reads at once (a slot is handed over, never freed and retaken). */
+  const SINGLES = 8;
   let singles = 0;
   const waiting: (() => void)[] = [];
 
@@ -266,7 +284,7 @@ export function createMessageReader(
       let pending: Promise<Message[]>;
       if (!running) pending = begin(signature);
       else if (running.signature === signature) pending = running.promise;
-      else pending = followUp();
+      else pending = followUp(signature);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
@@ -281,8 +299,10 @@ export function createMessageReader(
     },
     /** One message with its text up to MESSAGE_FULL_MAX; null when it is not there. */
     async readMessage(id: string): Promise<Message | null> {
-      if (singles >= 8) await new Promise<void>((go) => waiting.push(go));
-      singles += 1;
+      // A waiter is woken holding the slot its predecessor gave up: nothing
+      // can slip in between and take it, so the limit is never exceeded.
+      if (singles >= SINGLES) await new Promise<void>((go) => waiting.push(go));
+      else singles += 1;
       try {
         const message = await readOne(
           fs,
@@ -293,8 +313,9 @@ export function createMessageReader(
       } catch {
         throw new ReadFailed();
       } finally {
-        singles -= 1;
-        waiting.shift()?.();
+        const next = waiting.shift();
+        if (next) next();
+        else singles -= 1;
       }
     },
     /** Drops the cached list (the server is closing). */

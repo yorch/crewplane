@@ -192,6 +192,154 @@ describe("single flight", () => {
   });
 });
 
+/**
+ * A file system with no files on disk: `count` message names, a directory
+ * signature that moves with every `write()`, and handles that are counted the
+ * moment they open until they close, with a turn of the event loop per call so
+ * reads genuinely overlap.
+ */
+function fakeBoard(count: number) {
+  const names = Array.from(
+    { length: count },
+    (_, n) =>
+      `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000.json`,
+  );
+  const stats = { openNow: 0, maxOpen: 0, opens: 0, readdirs: 0, singleMax: 0 };
+  let version = 1;
+  const tick = () => new Promise<void>((done) => setImmediate(done));
+  const body = (name: string) =>
+    JSON.stringify({
+      id: name.slice(0, -5),
+      at: new Date(
+        t0 + Number.parseInt(name.slice(0, 8), 16) * 1000,
+      ).toISOString(),
+      from: "a",
+      to: "all",
+      kind: "update",
+      task: null,
+      replyTo: null,
+      text: "x",
+    });
+  const fs: Partial<MessageFs> = {
+    stat: (async () => {
+      // A real stat is I/O: the gap between "a read ended" and "the next one
+      // starts" spans whole turns of the event loop.
+      await tick();
+      return {
+        ino: 1n,
+        size: BigInt(version),
+        mtimeNs: BigInt(version) * 1_000_000n,
+        ctimeNs: BigInt(version) * 1_000_000n,
+      };
+    }) as unknown as typeof import("node:fs/promises").stat,
+    readdir: (async () => {
+      stats.readdirs += 1;
+      await tick();
+      return names.slice();
+    }) as unknown as typeof readdir,
+    open: (async (path: string) => {
+      stats.opens += 1;
+      stats.openNow += 1;
+      stats.maxOpen = Math.max(stats.maxOpen, stats.openNow);
+      await tick();
+      const name = String(path).split("/").pop() as string;
+      return {
+        stat: async () => ({ isFile: () => true, size: 200 }),
+        readFile: async () => {
+          await tick();
+          return body(name);
+        },
+        close: async () => {
+          stats.openNow -= 1;
+        },
+      };
+    }) as unknown as typeof open,
+  };
+  return {
+    fs,
+    stats,
+    write: () => {
+      version += 1;
+    },
+  };
+}
+
+describe("open file handles", () => {
+  it("never exceed the cap under bursts: a 5,000 message board, 100 writes a second, a request every millisecond", async () => {
+    const { fs, stats, write } = fakeBoard(5000);
+    const reader = createMessageReader("/nowhere", {
+      concurrency: 64,
+      budgetMs: 60_000,
+      settleMs: 0,
+      fs,
+    });
+    let stop = false;
+    const churn = (async () => {
+      while (!stop) {
+        write();
+        await sleep(10);
+      }
+    })();
+    const requests: Promise<unknown>[] = [];
+    const until = Date.now() + 2500;
+    while (Date.now() < until) {
+      requests.push(reader.read());
+      await sleep(1);
+    }
+    stop = true;
+    await churn;
+    const lists = (await Promise.all(requests)) as unknown[][];
+    for (const list of lists) expect(list).toHaveLength(5000);
+    // The claim in the docs: a full read never has more than `concurrency`
+    // files open, and reads never overlap (the cap holds across all of them).
+    expect(stats.maxOpen).toBeLessThanOrEqual(64);
+    expect(stats.openNow).toBe(0);
+    expect(stats.readdirs).toBeGreaterThan(1);
+    console.info(
+      `[measure] ${requests.length} requests, ${stats.readdirs} reads, max open ${stats.maxOpen} of 64`,
+    );
+  }, 60000);
+
+  it("a request arriving the instant a read ends joins the follow-up instead of starting a second read", async () => {
+    const { fs, stats, write } = fakeBoard(300);
+    const reader = createMessageReader("/nowhere", {
+      concurrency: 32,
+      budgetMs: 60_000,
+      settleMs: 0,
+      fs,
+    });
+    const first = reader.read();
+    // Queue a follow-up behind the running read, then ask again on every
+    // microtask while the first one finishes.
+    await sleep(1);
+    write();
+    const queued = reader.read();
+    const probes: Promise<unknown>[] = [];
+    for (let i = 0; i < 400; i++) {
+      probes.push(reader.read());
+      await new Promise<void>((done) => queueMicrotask(done));
+      await new Promise<void>((done) => setImmediate(done));
+    }
+    await Promise.all([first, queued, ...probes]);
+    expect(stats.maxOpen).toBeLessThanOrEqual(32);
+    expect(stats.readdirs).toBeLessThanOrEqual(2);
+  }, 30000);
+
+  it("readMessage never has more than 8 reads at once, even as arrivals race the hand-off", async () => {
+    const { fs, stats } = fakeBoard(1);
+    const reader = createMessageReader("/nowhere", { fs });
+    const id = "00000000-0000-4000-8000-000000000000";
+    const results: Promise<unknown>[] = [];
+    for (let i = 0; i < 400; i++) {
+      results.push(reader.readMessage(id));
+      if (i % 3 === 0) await new Promise<void>((done) => setImmediate(done));
+    }
+    await Promise.all(results);
+    expect(stats.maxOpen).toBeLessThanOrEqual(8);
+    expect(stats.opens).toBe(400);
+  }, 30000);
+});
+
 describe("read errors", () => {
   it("fail the whole read, are never cached and never return a partial board", async () => {
     const { store } = board(300);

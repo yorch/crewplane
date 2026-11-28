@@ -6,29 +6,13 @@ import type { Board, LiveTask } from "../contracts.ts";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import type { PlanParser } from "../ports.ts";
-import {
-  coordinatorOf,
-  projectPolicy,
-  reviewerRoleOf,
-  reviewersOf,
-} from "../project.ts";
+import { coordinatorOf, projectPolicy } from "../project.ts";
 import { main as coordination } from "./agents.mjs";
-import {
-  buildGraph,
-  buildGraphBundle,
-  type GraphInput,
-} from "./dashboard/graph-builder.ts";
 import {
   normalizeConfig,
   normalizeState,
   readHeadless,
 } from "./dashboard/headless.ts";
-import {
-  boundMessages,
-  graphMessages,
-  projectMessage,
-  wholeBoard,
-} from "./dashboard/message-window.ts";
 import { schedulingFingerprint, schedulingReason } from "./scheduling.ts";
 import { watchdogHealth } from "./watchdog/dashboard.ts";
 
@@ -191,15 +175,33 @@ export const headlessStatus = readHeadless;
 export interface SnapshotOptions {
   /** Roadmap-format parsers keyed by policy `roadmapFormat`; none are built in. */
   planParsers?: Readonly<Record<string, PlanParser>>;
-  /**
-   * Carry every message and every open question instead of the bounded window
-   * (for a command-line reader with no event cap, such as `crewplane watch`).
-   * The aggregates come from the same helper either way.
-   */
-  wholeMessages?: boolean;
 }
 
+/**
+ * What a presentation layer needs beyond the snapshot to build its own views
+ * (the dashboard's graphs and message window): never read by core policy.
+ */
+export interface SnapshotContext {
+  configured: ReturnType<typeof normalizeConfig> | null;
+  policy: ReturnType<typeof projectPolicy>;
+  /** Ids of the assignments not yet accepted (the board's, cards or not). */
+  assignmentIds: string[];
+}
+
+/**
+ * The board as core policy reads it: every message and every open question,
+ * raw and unbounded, exactly as the coordination store holds them. Anything
+ * that bounds, projects or cuts messages for a display belongs to that
+ * display (the dashboard builds its view on top of this, never inside it).
+ */
 export async function snapshot(root: string, options: SnapshotOptions = {}) {
+  return (await snapshotWithContext(root, options)).view;
+}
+
+export async function snapshotWithContext(
+  root: string,
+  options: SnapshotOptions = {},
+) {
   const board = (await coordination(["board"], root)) as Board;
   const documentProblems: DocumentProblem[] = [];
   const policy = projectPolicy(root);
@@ -308,124 +310,7 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
       acceptedCommit: task?.accepted?.commit ?? null,
     };
   });
-  // Bounding happens once, over the full board, and the aggregates are exact:
-  // every count the pages show comes from `messageCounts` or `unanswered`.
-  const all = board.messages.flatMap((m) => projectMessage(m) ?? []);
-  const open = board.unanswered.flatMap((m) => projectMessage(m) ?? []);
-  const window = options.wholeMessages
-    ? wholeBoard(all, open)
-    : boundMessages(
-        all,
-        open,
-        board.tasks.flatMap((t) =>
-          !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
-        ),
-      );
-  const graphSelection = graphMessages(all, open, [
-    "question",
-    "request",
-    "answer",
-    "update",
-    "handoff",
-  ]);
-  const graphInput: GraphInput = {
-    version: 1,
-    tasks: tasks
-      .filter((t) => t.live?.assignment)
-      .sort(
-        (a, b) =>
-          Number(Boolean(a.live?.accepted)) -
-            Number(Boolean(b.live?.accepted)) || a.id.localeCompare(b.id),
-      )
-      .slice(0, 1000)
-      .map((t) => ({
-        id: t.id,
-        label: t.title.slice(0, 256),
-        status: t.live?.accepted
-          ? "accepted"
-          : (t.live?.status?.state ?? "assigned"),
-        accepted: Boolean(t.live?.accepted),
-        phase: t.phase ? String(t.phase).slice(0, 64) : null,
-        owner: t.owner && t.owner !== "—" ? String(t.owner).slice(0, 64) : null,
-        dependsOn:
-          t.live?.scheduling?.dependsOn.map((dep) => ({
-            taskId: dep.taskId,
-            require: dep.require,
-          })) ?? [],
-      })),
-    lanes: [...agents]
-      .sort(
-        (a, b) =>
-          Number(b.status === "running") - Number(a.status === "running") ||
-          Number(Boolean(configured?.lanes[b.lane])) -
-            Number(Boolean(configured?.lanes[a.lane])),
-      )
-      .slice(0, 64)
-      .map((lane) => ({
-        id: lane.lane,
-        role:
-          lane.lane === coordinatorOf(configured ?? policy)
-            ? "Coordinator"
-            : reviewersOf(configured ?? policy).includes(lane.lane)
-              ? reviewerRoleOf(configured ?? policy, lane.lane) === "visual"
-                ? "Browser QA"
-                : "Code review"
-              : "Implementation",
-        harness: lane.observedHarness,
-        observedModel: lane.observedModel,
-        taskId: lane.task,
-        processStatus: lane.status,
-        taskStatus: lane.taskStatus,
-        accepted: Boolean(lane.acceptedCommit),
-      })),
-    messages: graphSelection.messages.map((m) => ({
-      id: m.id,
-      from: m.from,
-      to: m.to,
-      kind: m.kind as GraphInput["messages"][number]["kind"],
-      task: m.task,
-      replyTo: m.replyTo,
-      at: m.at,
-    })),
-    unansweredIds: graphSelection.unansweredIds,
-  };
-  // Display validation must never take down the authoritative board read.
-  let graphState = "available";
-  let graphs: ReturnType<typeof buildGraphBundle>["graphs"];
-  // The larger model behind the 50 node display cap, for clusters, focus and
-  // paging in the page. Absent when the graph is unavailable.
-  let graphModels:
-    | ReturnType<typeof buildGraphBundle>["graphModels"]
-    | undefined;
-  try {
-    // One validation and one projection per view feed both sections.
-    ({ graphs, graphModels } = buildGraphBundle(graphInput));
-  } catch {
-    graphState = "unavailable";
-    graphs = {
-      dependencies: buildGraph(
-        { version: 1, tasks: [], lanes: [], messages: [], unansweredIds: [] },
-        "dependencies",
-      ),
-      communication: buildGraph(
-        { version: 1, tasks: [], lanes: [], messages: [], unansweredIds: [] },
-        "communication",
-      ),
-    };
-  }
-  return {
-    graphs,
-    ...(graphModels ? { graphModels } : {}),
-    graphCoverage: {
-      state: graphState,
-      lanesTotal: agents.length,
-      lanesIncluded: graphInput.lanes.length,
-      tasksTotal: tasks.filter((t) => t.live?.assignment).length,
-      tasksIncluded: graphInput.tasks.length,
-      messagesTotal: window.messagesTotal,
-      messagesIncluded: graphInput.messages.length,
-      dependencyMetadata: `${tasks.filter((t) => t.live?.scheduling).length} structured schedules; legacy dependencies unavailable`,
-    },
+  const view = {
     coordinator: coordinatorOf(configured ?? policy),
     updatedAt: new Date().toISOString(),
     monitor: await monitorStatus(board.store),
@@ -441,17 +326,8 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
       lanes: agents,
     },
     tasks,
-    messages: window.messages,
-    unanswered: window.unanswered,
-    messagesTotal: window.messagesTotal,
-    messagesIncluded: window.messagesIncluded,
-    messagesTruncated: window.messagesTruncated,
-    messagesShortened: window.messagesShortened,
-    // Records that are not valid messages (no UUID-shaped id, no parseable
-    // time): left out of every total, so the totals and the paging agree.
-    messagesInvalid: board.messages.length - all.length,
-    messagesCursor: window.messagesCursor,
-    messageCounts: window.messageCounts,
+    messages: board.messages,
+    unanswered: board.unanswered,
     orphanAssignments: board.tasks.filter(
       (t) => !tasks.some((card) => card.id === t.task),
     ),
@@ -462,4 +338,12 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
     ),
     documentProblems,
   };
+  const context: SnapshotContext = {
+    configured,
+    policy,
+    assignmentIds: board.tasks.flatMap((t) =>
+      !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
+    ),
+  };
+  return { view, context };
 }
