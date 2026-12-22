@@ -109,7 +109,7 @@ it("plans a fresh epoch only for lanes whose harness changed and keeps prior epo
   });
   expect(plan.notes).toHaveLength(3);
   expect(plan.notes[2]).toMatch(
-    /lane inspector switches harness from claude to pi/,
+    /lane inspector switches harness from claude to pi: .*`crewplane start` only accepts/,
   );
   expect(plan.notes[0]).toMatch(
     /lane captain switches harness from codex to claude/,
