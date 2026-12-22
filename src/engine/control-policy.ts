@@ -40,6 +40,10 @@ const actions = [
   "resolve",
   "nudge",
 ] as const;
+/** Verbs that only ever narrow what runs: safe to apply late or queue widely. */
+export const narrowingActions = ["pause", "stop", "cancel"] as const;
+export const isNarrowingAction = (action: string) =>
+  (narrowingActions as readonly string[]).includes(action);
 /**
  * Instants in NEW command files: at most nanosecond precision, so a command's
  * `at` (copied into its control log entry) can never outgrow a history line.

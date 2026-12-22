@@ -35,7 +35,11 @@ import {
   legacyWatchdogDirectory,
   storeMarkerId,
 } from "./control.ts";
-import { control, validState } from "./engine/control-policy.ts";
+import {
+  control,
+  isNarrowingAction,
+  validState,
+} from "./engine/control-policy.ts";
 import { validHarness } from "./engine/harness.ts";
 import { validateConfig } from "./engine/supervisor.ts";
 import { acquire } from "./engine/watch.ts";
@@ -50,9 +54,6 @@ export const legacyRefusal =
   'Legacy supervisor state detected in the project store; run `crewplane migrate` before using this release (see docs/USAGE.md "Control directory")';
 
 /** Operator verbs that may still halt live work while a legacy layout exists. */
-const haltingCommands = new Set(["status", "stop", "pause", "cancel"]);
-/** Narrowing controls are safe to apply late, so migration may re-arm them. */
-const narrowing = new Set(["pause", "stop", "cancel"]);
 const heartbeatFreshMs = 60000;
 const heartbeatSkewMs = 5000;
 const journalName = ".migrating-to";
@@ -374,7 +375,7 @@ export function resolveControlTarget(
   const legacy = legacySupervisorDirectory(store);
   // An empty or inert directory (no regular file anywhere in it) is not state.
   if (!legacyPresent(legacy)) return { directory: control };
-  if (haltingCommands.has(command)) {
+  if (command === "status" || isNarrowingAction(command)) {
     const old = supervisorLiveness(legacy, options);
     const note = evidence(old).length
       ? ` (legacy claims: ${evidence(old).join("; ")})`
@@ -857,20 +858,26 @@ export function describeAdoption(
   for (const [path, text] of Object.entries(report.files))
     if (path !== "config.json")
       lines.push(
-        `--- ${path} (canonical, adopted exactly as shown) ---`,
-        text.trimEnd(),
+        visible(`--- ${path} (canonical, adopted exactly as shown) ---`),
+        ...text.trimEnd().split("\n").map(visible),
       );
   for (const command of report.rearmedCommands)
-    lines.push(`re-armed: ${command.action} ${command.id}`);
+    lines.push(visible(`re-armed: ${command.action} ${command.id}`));
   for (const command of report.quarantinedCommands)
     lines.push(
-      `NOT armed: ${command.action} ${command.id}${command.reason ? ` (${command.reason})` : ""}`,
+      visible(
+        `NOT armed: ${command.action} ${command.id}${command.reason ? ` (${command.reason})` : ""}`,
+      ),
     );
   for (const item of report.leftBehind)
     lines.push(
-      `left behind (not adopted): ${item.name} - ${item.class}, ${item.files} file(s)`,
+      visible(
+        `left behind (not adopted): ${item.name} - ${item.class}, ${item.files} file(s)`,
+      ),
     );
-  return lines.map(visible).join("\n");
+  // Already safe line by line: the configuration block and the file contents
+  // (canonical JSON). Escaping them as one string would eat their newlines.
+  return lines.join("\n");
 }
 
 /** Record fields adopted into state, and nothing prompt-bearing or free text. */
@@ -1108,7 +1115,7 @@ function interpret(
       continue;
     }
     if (
-      !narrowing.has(value.action) ||
+      !isNarrowingAction(value.action) ||
       (value as { cancelActive?: unknown }).cancelActive === true
     ) {
       refuse(value.action, "widening or cancelling control");
@@ -1317,7 +1324,7 @@ export async function migrateControl(
           }
           if (
             !value ||
-            !narrowing.has(value.action) ||
+            !isNarrowingAction(value.action) ||
             (value as { cancelActive?: unknown }).cancelActive === true
           )
             return { busy: true, carried, carriedCommands, bindingId };

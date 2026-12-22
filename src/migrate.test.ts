@@ -351,6 +351,12 @@ it("dry-run lists what is adopted and what is left behind and changes nothing", 
   expect(text).toContain("desired.json (canonical");
   expect(text).toContain(`re-armed: pause ${uuid(1)}`);
   expect(text).toContain("left behind (not adopted): runs - run logs");
+  // The review is read by a person: real lines, not escaped newlines.
+  expect(text).not.toContain("\\u{a}");
+  const lines = text.split("\n");
+  expect(lines).toContain("Effective binary per agent:");
+  expect(lines).toContain(`re-armed: pause ${uuid(1)}`);
+  expect(lines).toContain("{");
   expect(tree(p.legacy)).toEqual(before);
   expect(existsSync(join(p.base, "state"))).toBe(false);
   expect((await p.migrate({ dryRun: true })).digest).toBe(report.digest);
