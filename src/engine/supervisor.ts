@@ -613,6 +613,13 @@ export async function progress(
   });
 }
 
+/** What to signal for a run: its process group, or the child itself on Windows. */
+const groupTarget = (record: { pid?: number; processGroupId?: number }) => {
+  const pid = record.processGroupId ?? record.pid;
+  if (!pid) return undefined;
+  return process.platform === "win32" ? (record.pid ?? pid) : -pid;
+};
+
 /**
  * `directory` is the private control directory (see src/control.ts); the board
  * and operational traces live in `options.store` (default: the project store),
@@ -694,28 +701,32 @@ export async function serve(
     if (timer) clearTimeout(timer);
     cancelTimers.delete(key);
   };
+  const signalGroup = (record: RecordState, name: NodeJS.Signals) => {
+    const target = groupTarget(record);
+    if (target === undefined) return;
+    try {
+      process.kill(target, name);
+    } catch {
+      /* the run's cleanup verifies the group and retains it when unverified */
+    }
+  };
   // Escalate to SIGKILL only if the same child/run is still active after the grace period.
   const armCancelKill = (record: RecordState) => {
-    clearCancelTimer(record.key);
+    // A repeated request must not postpone an escalation already under way.
+    if (cancelTimers.has(record.key)) return;
     const child = children.get(record.key);
     const runId = record.runId;
-    const armedPid = record.processGroupId ?? record.pid;
+    const armedTarget = groupTarget(record);
     cancelTimers.set(
       record.key,
       setTimeout(() => {
         cancelTimers.delete(record.key);
-        if (children.get(record.key) !== child || record.runId !== runId)
-          return;
-        const targetPid = record.processGroupId ?? record.pid;
-        if (!targetPid || targetPid !== armedPid) return;
-        try {
-          process.kill(
-            process.platform === "win32" ? targetPid : -targetPid,
-            "SIGKILL",
-          );
-        } catch {
-          /* finish retains identity when unverified */
-        }
+        if (
+          children.get(record.key) === child &&
+          record.runId === runId &&
+          groupTarget(record) === armedTarget
+        )
+          signalGroup(record, "SIGKILL");
       }, options.cleanupGraceMs ?? 1000),
     );
   };
@@ -724,6 +735,25 @@ export async function serve(
   const bumpLane = (name: string) => {
     state.laneRev ??= {};
     state.laneRev[name as Lane] = (state.laneRev[name as Lane] ?? 0) + 1;
+  };
+  /** TERM, then KILL, every live run of this supervisor that matches; how many. */
+  const cancelRuns = (matches: (record: RecordState) => boolean) => {
+    const active = Object.values(state.records).filter(
+      (record) =>
+        record.status === "running" &&
+        !record.finishedAt &&
+        children.has(record.key) &&
+        matches(record),
+    );
+    for (const record of active) {
+      if (!record.cancelRequested) {
+        record.cancelRequested = true;
+        bumpLane(record.lane);
+      }
+      signalGroup(record, "SIGTERM");
+      armCancelKill(record);
+    }
+    return active.length;
   };
   /**
    * The only place a record's status or pause kind changes. The lane revision
@@ -769,6 +799,147 @@ export async function serve(
       .then(() => (options.writeState ?? atomic)(statePath, copy));
     return saving;
   };
+  const commandsDir = join(directory, "commands");
+  let previousGeneration: string | undefined;
+  /** Commands not consumed yet, oldest first. */
+  const readCommands = async () => {
+    const queuedFiles = (await readdir(commandsDir)).filter((f) =>
+      /^[a-f0-9-]{36}\.json$/.test(f),
+    );
+    // A command file whose id is already recorded was consumed: a writer
+    // that raced the unlink (an exclusive create after consumption) must
+    // not leave a file that is never read again. Also covers a crash
+    // between recording the id and removing the file.
+    const consumed = new Set(state.commands);
+    for (const f of queuedFiles)
+      if (consumed.has(f)) await unlink(join(commandsDir, f)).catch(() => {});
+    const pending = await Promise.all(
+      queuedFiles
+        .filter((f) => !consumed.has(f))
+        .map(async (file) => ({
+          file,
+          value: await read<unknown>(join(commandsDir, file), null)
+            .then(control)
+            .catch(() => ({ action: "invalid" }) as ReturnType<typeof control>),
+        })),
+    );
+    return pending.sort(
+      (a, b) =>
+        (a.value.at ?? "").localeCompare(b.value.at ?? "") ||
+        a.file.localeCompare(b.file),
+    );
+  };
+  const isStale = (c: ReturnType<typeof control>) => {
+    if (c.action === "pause") return false;
+    const currentGeneration = c.generation
+      ? c.generation === state.generation
+      : c.at
+        ? c.at >= startedAt
+        : c.v === 1 && ["nudge", "stop", "rollout"].includes(c.action);
+    const previousGenCommand =
+      !!c.generation &&
+      c.generation === previousGeneration &&
+      !!c.at &&
+      c.at >= startedAt;
+    return !(currentGeneration || previousGenCommand);
+  };
+  const recordStop = (at: string) =>
+    atomic(join(directory, "desired.json"), {
+      version: 1,
+      desiredRunning: false,
+      reason: "intentional-stop",
+      at,
+    });
+  const cancelTargets =
+    (c: ReturnType<typeof control>) => (record: RecordState) =>
+      !!c.all || (c.lane === record.lane && c.run === record.runId);
+  /** Persists the command's one outcome and only then consumes its file. */
+  const settleCommand = async (
+    file: string,
+    c: ReturnType<typeof control>,
+    outcome: ControlLogEntry["outcome"],
+    code: string,
+    at: string,
+  ) => {
+    const { scope, target } = controlSubject(c);
+    state.controlSeq = (state.controlSeq ?? 0) + 1;
+    state.controlLog = [
+      ...(state.controlLog ?? []),
+      {
+        id: file.replace(/\.json$/, ""),
+        seq: state.controlSeq,
+        action: c.action,
+        scope,
+        target,
+        outcome,
+        code,
+        at,
+        issuer: c.issuer ?? null,
+      },
+    ].slice(-200);
+    if (c.lane) {
+      state.controlOutcome ??= {};
+      state.controlOutcome[c.lane] = {
+        action: c.action,
+        outcome:
+          outcome === "applied" || outcome === "noop" ? "applied" : "refused",
+        reason: code,
+        at,
+      };
+    }
+    state.commands.push(file);
+    state.commands = state.commands.slice(-2000);
+    await save();
+    // The outcome is persisted; copy it to the history file (best effort,
+    // never throws) and only then consume the command.
+    await history.sync(state.controlLog ?? []);
+    await unlink(join(commandsDir, file)).catch(() => {});
+  };
+  /**
+   * After a fault nothing new starts, but live runs may continue for up to
+   * their time budget, so the operator must still be able to end them. Storage
+   * may be the fault: act first, record what can be recorded. Every other
+   * command is left for the next supervisor.
+   */
+  const drainAfterFault = async () => {
+    let stopRecorded = false;
+    while (children.size) {
+      if (signal.aborted && !stopRecorded)
+        stopRecorded = await recordStop(new Date().toISOString()).then(
+          () => true,
+          () => false,
+        );
+      for (const { file, value: c } of await readCommands().catch(() => [])) {
+        if (isStale(c)) continue;
+        const at = c.at ?? new Date().toISOString();
+        if (c.action === "cancel") {
+          const count = cancelRuns(cancelTargets(c));
+          await settleCommand(
+            file,
+            c,
+            count ? "applied" : "refused",
+            count ? "CANCEL_REQUESTED" : "RUN_NOT_ACTIVE",
+            at,
+          ).catch(() => {});
+        } else if (c.action === "stop") {
+          if (c.cancelActive) cancelRuns(() => true);
+          await recordStop(at)
+            .then(() =>
+              settleCommand(
+                file,
+                c,
+                "applied",
+                c.cancelActive ? "STOP_CANCEL" : "DRAINING",
+                at,
+              ),
+            )
+            .catch(() => {});
+        }
+      }
+      await save().catch(() => {}); // Heartbeat, and the draining flag.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  };
   try {
     const traces = await createTraceStore(join(store, "operational-traces"));
     const latest = new Map<Lane, RecordState>();
@@ -789,13 +960,7 @@ export async function serve(
           "Prior run has no child identity; inspect and retry explicitly";
         continue;
       }
-      if (
-        probe(
-          process.platform === "win32"
-            ? record.pid
-            : -(record.processGroupId ?? record.pid),
-        ) !== "dead"
-      )
+      if (probe(groupTarget(record) ?? record.pid) !== "dead")
         throw new Error(
           `Prior lane PID ${record.pid} may still be running; do not start overlapping writers`,
         );
@@ -813,7 +978,7 @@ export async function serve(
       reason: "start",
       at: new Date().toISOString(),
     });
-    const previousGeneration = state.generation;
+    previousGeneration = state.generation;
     state.generation = randomUUID();
     state.running = true;
     state.pid = process.pid;
@@ -821,7 +986,6 @@ export async function serve(
     state.supervisorVersion = pkg.version;
     state.draining = false;
     await save(); // Publish the active generation before slow startup projections.
-    const commandsDir = join(directory, "commands");
     await durableMkdir(commandsDir, { root: directory });
     const schema = join(directory, "result-schema.json");
     await atomic(schema, {
@@ -845,28 +1009,17 @@ export async function serve(
     while (!state.draining || children.size) {
       if (signal.aborted && !stopRecorded) {
         stopRecorded = true;
-        await atomic(join(directory, "desired.json"), {
-          version: 1,
-          desiredRunning: false,
-          reason: "intentional-stop",
-          at: new Date().toISOString(),
-        });
+        await recordStop(new Date().toISOString());
         state.draining = true;
       }
       // Re-verify retained process identities of runs this supervisor no longer owns.
       for (const record of Object.values(state.records)) {
+        const target = groupTarget(record);
         if (
-          children.has(record.key) ||
-          record.status === "running" ||
-          (!record.pid && !record.processGroupId)
-        )
-          continue;
-        if (
-          probe(
-            process.platform === "win32"
-              ? (record.pid as number)
-              : -(record.processGroupId ?? (record.pid as number)),
-          ) === "dead"
+          !children.has(record.key) &&
+          record.status !== "running" &&
+          target !== undefined &&
+          probe(target) === "dead"
         ) {
           delete record.pid;
           delete record.processGroupId;
@@ -874,37 +1027,8 @@ export async function serve(
       }
       // Retry any history append that failed earlier (no I/O when current).
       await history.sync(state.controlLog ?? []);
-      const queuedFiles = (await readdir(commandsDir)).filter((f) =>
-        /^[a-f0-9-]{36}\.json$/.test(f),
-      );
-      // A command file whose id is already recorded was consumed: a writer
-      // that raced the unlink (an exclusive create after consumption) must
-      // not leave a file that is never read again. Also covers a crash
-      // between recording the id and removing the file.
-      const consumed = new Set(state.commands);
-      for (const f of queuedFiles)
-        if (consumed.has(f)) await unlink(join(commandsDir, f)).catch(() => {});
-      const pendingCommands = await Promise.all(
-        queuedFiles
-          .filter((f) => !consumed.has(f))
-          .map(async (file) => ({
-            file,
-            value: await read<unknown>(join(commandsDir, file), null)
-              .then(control)
-              .catch(
-                () => ({ action: "invalid" }) as ReturnType<typeof control>,
-              ),
-          })),
-      );
-      pendingCommands.sort(
-        (a, b) =>
-          (a.value.at ?? "").localeCompare(b.value.at ?? "") ||
-          a.file.localeCompare(b.file),
-      );
-      for (const { file, value: c } of pendingCommands) {
-        const id = file.replace(/\.json$/, "");
+      for (const { file, value: c } of await readCommands()) {
         const at = c.at ?? new Date().toISOString();
-        const issuer = c.issuer ?? null;
         const lane = c.lane;
         const laneRecords = lane
           ? Object.values(state.records).filter((r) => r.lane === lane)
@@ -928,25 +1052,9 @@ export async function serve(
             operatorNote(text, task),
           ].slice(-100);
         };
-        const { scope, target } = controlSubject(c);
         let outcome: ControlLogEntry["outcome"] = "invalid";
         let code = "INVALID";
-        const currentGeneration = c.generation
-          ? c.generation === state.generation
-          : c.at
-            ? c.at >= startedAt
-            : c.v === 1 &&
-              ["pause", "nudge", "stop", "rollout"].includes(c.action);
-        const previousGenCommand =
-          !!c.generation &&
-          c.generation === previousGeneration &&
-          !!c.at &&
-          c.at >= startedAt;
-        const stale =
-          c.action === "pause"
-            ? false
-            : !(currentGeneration || previousGenCommand);
-        if (stale) {
+        if (isStale(c)) {
           outcome = "stale";
           code = "STALE_GENERATION";
         } else if (
@@ -1003,37 +1111,9 @@ export async function serve(
             code = "RELEASED";
           } else code = "UNKNOWN_TARGET";
         } else if (c.action === "stop") {
-          await atomic(join(directory, "desired.json"), {
-            version: 1,
-            desiredRunning: false,
-            reason: "intentional-stop",
-            at,
-          });
+          await recordStop(at);
           state.draining = true;
-          if (c.cancelActive === true)
-            for (const record of Object.values(state.records)) {
-              if (
-                record.status !== "running" ||
-                record.finishedAt ||
-                !children.has(record.key)
-              )
-                continue;
-              if (!record.cancelRequested) {
-                record.cancelRequested = true;
-                bump(record.lane);
-              }
-              const pid = record.processGroupId ?? record.pid;
-              if (pid)
-                try {
-                  process.kill(
-                    process.platform === "win32" ? pid : -pid,
-                    "SIGTERM",
-                  );
-                } catch {
-                  /* verified by the run cleanup */
-                }
-              armCancelKill(record);
-            }
+          if (c.cancelActive === true) cancelRuns(() => true);
           outcome = "applied";
           code = c.cancelActive === true ? "STOP_CANCEL" : "DRAINING";
         } else if (c.action === "rollout") {
@@ -1056,37 +1136,9 @@ export async function serve(
             code = "ROLLOUT";
           }
         } else if (c.action === "cancel") {
-          const matches = Object.values(state.records).filter(
-            (record) =>
-              record.status === "running" &&
-              !record.finishedAt &&
-              children.has(record.key) &&
-              (c.all || (c.lane === record.lane && c.run === record.runId)),
-          );
-          if (!matches.length) {
-            outcome = "refused";
-            code = "RUN_NOT_ACTIVE";
-          } else {
-            for (const record of matches) {
-              if (!record.cancelRequested) {
-                record.cancelRequested = true;
-                bump(record.lane);
-              }
-              const pid = record.processGroupId ?? record.pid;
-              if (pid)
-                try {
-                  process.kill(
-                    process.platform === "win32" ? pid : -pid,
-                    "SIGTERM",
-                  );
-                } catch {
-                  /* verified by the run cleanup */
-                }
-              armCancelKill(record);
-            }
-            outcome = "applied";
-            code = "CANCEL_REQUESTED";
-          }
+          const count = cancelRuns(cancelTargets(c));
+          outcome = count ? "applied" : "refused";
+          code = count ? "CANCEL_REQUESTED" : "RUN_NOT_ACTIVE";
         } else if (c.action === "retry") {
           if (!lane || !laneKnown) code = "UNKNOWN_TARGET";
           else if (state.instanceHeld || state.held.includes(lane))
@@ -1158,11 +1210,7 @@ export async function serve(
               ? laneRecords.filter((r) => r.task === c.task)
               : laneRecords;
             const targetRecord =
-              !c.task && matches.length
-                ? undefined
-                : matches.length === 1
-                  ? matches[0]
-                  : undefined;
+              c.task && matches.length === 1 ? matches[0] : undefined;
             if (c.task && matches.length > 1) code = "AMBIGUOUS_TARGET";
             else if (c.task && !targetRecord) code = "UNKNOWN_TARGET";
             else if (
@@ -1264,40 +1312,7 @@ export async function serve(
             code = "NOTICE_QUEUED";
           }
         }
-        state.controlSeq = (state.controlSeq ?? 0) + 1;
-        state.controlLog = [
-          ...(state.controlLog ?? []),
-          {
-            id,
-            seq: state.controlSeq,
-            action: c.action,
-            scope,
-            target,
-            outcome,
-            code,
-            at,
-            issuer,
-          },
-        ].slice(-200);
-        if (lane) {
-          state.controlOutcome ??= {};
-          state.controlOutcome[lane] = {
-            action: c.action,
-            outcome:
-              outcome === "applied" || outcome === "noop"
-                ? "applied"
-                : "refused",
-            reason: code,
-            at,
-          };
-        }
-        state.commands.push(file);
-        state.commands = state.commands.slice(-2000);
-        await save();
-        // The outcome is persisted; copy it to the history file (best effort,
-        // never throws) and only then consume the command.
-        await history.sync(state.controlLog ?? []);
-        await unlink(join(commandsDir, file)).catch(() => {});
+        await settleCommand(file, c, outcome, code, at);
       }
       if (!state.draining) {
         let candidate: unknown = null;
@@ -1433,6 +1448,7 @@ export async function serve(
             }, null),
         };
         for (const work of state.instanceHeld ? [] : evaluation.work) {
+          if (signal.aborted) break;
           if (children.size >= config.maxParallel) break;
           if (
             [...children.keys()].some(
@@ -1531,10 +1547,6 @@ export async function serve(
           record.harness = laneHarness;
           if (sessionEpoch) record.sessionEpoch = sessionEpoch;
           else delete record.sessionEpoch;
-          delete record.permissionDenials;
-          delete record.permissionDenialsKnown;
-          delete record.reportedCostUsd;
-          delete record.costKnown;
           const adapter = adapters[laneHarness];
           const runId = `${Date.now()}-${randomUUID()}`;
           const logs = join(directory, "runs", work.lane);
@@ -1575,7 +1587,23 @@ export async function serve(
             await save();
             continue;
           }
+          const location = gitLocation(cwd);
+          const before = await progress(
+            board,
+            cwd,
+            work,
+            coordinatorOf(config),
+            location,
+          );
+          // Git above runs synchronously: let a pending stop signal in, then
+          // honour it while nothing is recorded or started for this work.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (signal.aborted) break;
           record.cwd = cwd;
+          delete record.permissionDenials;
+          delete record.permissionDenialsKnown;
+          delete record.reportedCostUsd;
+          delete record.costKnown;
           transition(record, "running");
           delete record.cancelRequested;
           delete record.pauseId;
@@ -1585,14 +1613,6 @@ export async function serve(
           record.runs.push(Date.now());
           delete record.finalState;
           delete record.finishedAt;
-          const location = gitLocation(cwd);
-          const before = await progress(
-            board,
-            cwd,
-            work,
-            coordinatorOf(config),
-            location,
-          );
           state.records[work.key] = record;
           await durableMkdir(logs, { root: directory });
           await writeFile(output, "", { flag: "wx", mode: 0o600 });
@@ -1756,28 +1776,10 @@ export async function serve(
             }
           });
           const groupAlive = () => {
-            if (!record.pid) return false;
-            return (
-              probe(
-                process.platform === "win32"
-                  ? record.pid
-                  : -(record.processGroupId ?? record.pid),
-              ) !== "dead"
-            );
+            const target = groupTarget(record);
+            return target !== undefined && probe(target) !== "dead";
           };
-          const killGroup = (signal: NodeJS.Signals) => {
-            if (!record.pid) return;
-            try {
-              process.kill(
-                process.platform === "win32"
-                  ? record.pid
-                  : -(record.processGroupId ?? record.pid),
-                signal,
-              );
-            } catch {
-              /* checked below */
-            }
-          };
+          const killGroup = (name: NodeJS.Signals) => signalGroup(record, name);
           let forcedDrain = false;
           let closed = false;
           let deadlineDrainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1847,6 +1849,10 @@ export async function serve(
               delete record.reportedCostUsd;
               delete record.costKnown;
             }
+            // However the harness reacted to SIGTERM, a cancelled run is not a
+            // completed turn and must wait for the operator.
+            const cancelled = record.cancelRequested === true;
+            delete record.cancelRequested;
             const deniedReady =
               valid &&
               final.state === "ready" &&
@@ -1881,17 +1887,18 @@ export async function serve(
                   : record.noProgress,
               progressChanged: after !== before,
               finalState: valid ? final.state : "working",
-              failure: forcedDrain
-                ? "cli"
-                : traceIOFailed
-                  ? "trace"
-                  : timedOut
-                    ? "timeout"
-                    : code !== 0
-                      ? "cli"
-                      : !valid
-                        ? "invalid"
-                        : null,
+              failure:
+                forcedDrain || cancelled
+                  ? "cli"
+                  : traceIOFailed
+                    ? "trace"
+                    : timedOut
+                      ? "timeout"
+                      : code !== 0
+                        ? "cli"
+                        : !valid
+                          ? "invalid"
+                          : null,
               operatorHeld:
                 state.instanceHeld === true || state.held.includes(work.lane),
               pendingEventIds: [],
@@ -1902,6 +1909,7 @@ export async function serve(
               adapter.capabilities.nativeTools === "disabled" &&
               valid &&
               code === 0 &&
+              !cancelled &&
               !timedOut &&
               !traceIOFailed &&
               !forcedDrain &&
@@ -1933,30 +1941,34 @@ export async function serve(
             record.noProgress = wait.noProgress;
             record.waitingForEvent = wait.disposition === "waiting";
             record.progress = after;
-            const pause = timedOut
-              ? "Time budget reached"
-              : budgetPause
-                ? "Native budget cap reached; inspect before retry"
-                : forcedDrain
-                  ? "Native stdio drain unverified; inspect descendants before retry"
-                  : traceIOFailed
-                    ? "Operational trace persistence unavailable"
-                    : deniedReady
-                      ? "Native permission denials recorded; inspect lane policy before accepting ready"
-                      : code !== 0
-                        ? "CLI run failed; inspect private log and retry"
-                        : !valid
-                          ? "No valid final result; inspect before retry"
-                          : final.state === "needs_operator"
-                            ? "Operator input needed"
-                            : wait.reason === "operator"
-                              ? "Operator hold"
-                              : wait.reason === "no-progress"
-                                ? "Two runs without recorded progress; inspect before retry"
-                                : null;
+            const pause =
+              cancelled && !forcedDrain
+                ? "Cancelled by operator; retry when ready"
+                : timedOut
+                  ? "Time budget reached"
+                  : budgetPause
+                    ? "Native budget cap reached; inspect before retry"
+                    : forcedDrain
+                      ? "Native stdio drain unverified; inspect descendants before retry"
+                      : traceIOFailed
+                        ? "Operational trace persistence unavailable"
+                        : deniedReady
+                          ? "Native permission denials recorded; inspect lane policy before accepting ready"
+                          : code !== 0
+                            ? "CLI run failed; inspect private log and retry"
+                            : !valid
+                              ? "No valid final result; inspect before retry"
+                              : final.state === "needs_operator"
+                                ? "Operator input needed"
+                                : wait.reason === "operator"
+                                  ? "Operator hold"
+                                  : wait.reason === "no-progress"
+                                    ? "Two runs without recorded progress; inspect before retry"
+                                    : null;
             if (
               valid &&
               code === 0 &&
+              !cancelled &&
               !timedOut &&
               !traceIOFailed &&
               !forcedDrain &&
@@ -1982,7 +1994,6 @@ export async function serve(
               record.pauseId = randomUUID();
             record.summary = valid ? final.summary : "";
             transition(record, pause ? "paused" : "idle", kind);
-            delete record.cancelRequested;
             record.reason =
               pause ?? (valid ? final.summary.slice(0, 500) : "Turn complete");
             await trace.finish(
@@ -2015,6 +2026,7 @@ export async function serve(
             const completion = finish(code)
               .catch(async () => {
                 transition(record, "paused", "failure");
+                delete record.cancelRequested;
                 record.reason =
                   "Result handling failed; inspect controlled result and storage before retry";
                 record.finishedAt = new Date().toISOString();
@@ -2077,8 +2089,7 @@ export async function serve(
     console.error(
       "Supervisor fault; draining owned runs before releasing ownership",
     );
-    while (children.size)
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+    await drainAfterFault();
     throw error;
   } finally {
     await Promise.allSettled([...settling.values()]);

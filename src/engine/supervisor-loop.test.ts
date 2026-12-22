@@ -252,3 +252,154 @@ it("keeps a note when the harness could not be started", async () => {
     await f.stop();
   }
 }, 25000);
+
+const hang = "setInterval(()=>{},1000);";
+const running = (f: Awaited<ReturnType<typeof fixture>>) =>
+  eventually(async () => {
+    expect((await f.prompts()).length).toBe(1);
+    expect((await f.record()).pid).toBeTruthy();
+  });
+
+it("starts nothing when a stop signal arrives during the board read", async () => {
+  const f = await fixture();
+  let reads = 0;
+  await f.run({
+    readBoard: async (root) => {
+      if (++reads === 2) f.controller.abort();
+      return snapshot(root);
+    },
+  });
+  expect(reads).toBe(2);
+  expect(await f.prompts()).toEqual([]);
+  expect((await f.load()).records).toEqual({});
+}, 25000);
+
+it("honours a stop signal delivered while a lane is being prepared", async () => {
+  const f = await fixture(complete(), {
+    allowedTasks: ["T1"],
+    lanes: { coordinator: { enabled: false }, B: { enabled: true } },
+  });
+  const base = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: f.root,
+    encoding: "utf8",
+  }).trim();
+  // The checkout hook runs inside `git worktree add`, before anything launches.
+  const hook = join(f.root, ".git/hooks/post-checkout");
+  await writeFile(hook, `#!/bin/sh\nkill -USR2 ${process.pid}\n`, {
+    mode: 0o755,
+  });
+  const onSignal = () => f.controller.abort();
+  process.once("SIGUSR2", onSignal);
+  try {
+    await f.run({
+      readBoard: async (root) => {
+        const board = await snapshot(root);
+        board.tasks.push({
+          id: "T1",
+          state: "assigned",
+          live: {
+            task: "T1",
+            assignment: { owner: "B", baseCommit: base, at: "", text: "" },
+            claim: null,
+            status: null,
+            accepted: null,
+          },
+        } as unknown as (typeof board.tasks)[number]);
+        return board;
+      },
+    });
+  } finally {
+    process.off("SIGUSR2", onSignal);
+  }
+  expect(f.controller.signal.aborted).toBe(true);
+  expect(await f.prompts()).toEqual([]);
+  expect((await f.load()).records).toEqual({});
+}, 25000);
+
+it("pauses a cancelled run even when the harness exits cleanly with a valid result", async () => {
+  const f = await fixture(
+    `process.on('SIGTERM',()=>finish('working'));${hang}`,
+  );
+  f.run({ cleanupGraceMs: 5000 });
+  try {
+    await running(f);
+    await f.command({
+      action: "cancel",
+      lane: "coordinator",
+      run: (await f.record()).runId,
+    });
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("paused"),
+    );
+    const record = await f.record();
+    expect(record).toMatchObject({
+      exitCode: 0,
+      pauseKind: "failure",
+      reason: "Cancelled by operator; retry when ready",
+    });
+    expect(record.finalState).toBeUndefined();
+    expect(record.cancelRequested).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+/** Supervises a hanging run, then faults on one failed periodic state write. */
+async function faulted() {
+  const f = await fixture(`process.on('SIGTERM',()=>{});${hang}`);
+  const { publishJson } = await import("../io.ts");
+  let fail = false;
+  const serving = f.run({
+    cleanupGraceMs: 200,
+    writeState: async (path, value) => {
+      if (fail) {
+        fail = false;
+        throw new Error("Synthetic ENOSPC");
+      }
+      await publishJson(path, value);
+    },
+  });
+  await running(f);
+  fail = true;
+  await eventually(async () => {
+    expect(fail).toBe(false);
+    expect((await f.load()).draining).toBe(true);
+  });
+  return { ...f, serving };
+}
+
+it("still cancels a named run after a supervisor fault", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await faulted();
+  const foreign = await f.command({ action: "resume", all: true });
+  await f.command({
+    action: "cancel",
+    lane: "coordinator",
+    run: (await f.record()).runId,
+  });
+  const started = Date.now();
+  await expect(f.serving).rejects.toThrow("Synthetic ENOSPC");
+  expect(Date.now() - started).toBeLessThan(8000);
+  const state = await f.load();
+  expect(state.running).toBe(false);
+  expect(state.controlLog?.map((entry) => entry.code)).toEqual([
+    "CANCEL_REQUESTED",
+  ]);
+  expect(state.commands).not.toContain(`${foreign}.json`);
+  expect(state.records[key]).toMatchObject({
+    status: "paused",
+    reason: "Cancelled by operator; retry when ready",
+  });
+  expect(state.records[key]?.pid).toBeUndefined();
+}, 25000);
+
+it("records stop intent and ends live runs after a supervisor fault", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await faulted();
+  await f.command({ action: "stop", cancelActive: true });
+  await expect(f.serving).rejects.toThrow("Synthetic ENOSPC");
+  expect((await f.load()).controlLog?.at(-1)?.code).toBe("STOP_CANCEL");
+  expect(
+    JSON.parse(await readFile(join(f.directory, "desired.json"), "utf8")),
+  ).toMatchObject({ desiredRunning: false, reason: "intentional-stop" });
+}, 25000);
