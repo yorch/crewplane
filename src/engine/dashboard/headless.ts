@@ -70,6 +70,7 @@ const count = (n: number | undefined) =>
   Number.isSafeInteger(n) && (n ?? -1) >= 0 ? n : null;
 
 // Explicit projection: never forward config, notices, summaries or raw run logs.
+// The one summary the dashboard shows is a waiting decision's (decisions.ts).
 export function projectHeadless(
   config: Config | null,
   value: State | null,

@@ -1,0 +1,69 @@
+import { expect, it } from "vitest";
+import type { State } from "../../contracts.ts";
+import { pendingDecisions } from "./decisions.ts";
+
+const pauseId = "00000000-0000-4000-8000-0000000000d1";
+const state = (record: object) =>
+  ({
+    records: {
+      "a:CP-1": {
+        lane: "a",
+        task: "CP-1",
+        status: "paused",
+        pauseKind: "decision",
+        pauseId,
+        ...record,
+      },
+    },
+  }) as unknown as State;
+const question = (summary: unknown) => pendingDecisions(state({ summary }))[0];
+
+it("returns the request of agents paused for a decision, and only those", () => {
+  expect(pendingDecisions(state({ summary: "May I?" }))).toEqual([
+    {
+      lane: "a",
+      task: "CP-1",
+      pauseId,
+      question: "May I?",
+      questionTruncated: false,
+    },
+  ]);
+  for (const other of [
+    { pauseKind: "failure" },
+    { pauseKind: "operator" },
+    { status: "running" },
+    { lane: 7 },
+  ])
+    expect(pendingDecisions(state({ summary: "private", ...other }))).toEqual(
+      [],
+    );
+  expect(pendingDecisions(null)).toEqual([]);
+});
+
+it("strips what could disguise the text and keeps line breaks", () => {
+  expect(
+    question("a\u0000b\u001b[0m\u009f\r\n\u202Ec\u2066d\u200B\u{E0041}\u2028 é")
+      ?.question,
+  ).toBe("ab[0m\ncd é");
+  // Joiners shape real words and emoji.
+  expect(question("\u{1F469}\u200D\u{1F680}")?.question).toBe(
+    "\u{1F469}\u200D\u{1F680}",
+  );
+  expect(question("x\ud800y")?.question).toBe("x\ufffdy");
+});
+
+it("caps the text at 2,000 characters and says when it was cut", () => {
+  expect(question("x".repeat(2000))).toMatchObject({
+    question: "x".repeat(2000),
+    questionTruncated: false,
+  });
+  expect(question("x".repeat(2001))).toMatchObject({
+    question: "x".repeat(2000),
+    questionTruncated: true,
+  });
+});
+
+it("reports a missing, empty or malformed request as none", () => {
+  for (const summary of [undefined, "", " \n\u202E", 5, { a: 1 }])
+    expect(question(summary)?.question).toBeNull();
+});

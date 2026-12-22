@@ -176,6 +176,8 @@ export interface SnapshotOptions {
  */
 export interface SnapshotContext {
   configured: ReturnType<typeof normalizeConfig> | null;
+  /** The persisted supervisor state, for what only the dashboard shows. */
+  runtime: ReturnType<typeof normalizeState> | null;
   policy: ReturnType<typeof projectPolicy>;
   /** Ids of the assignments not yet accepted (the board's, cards or not). */
   assignmentIds: string[];
@@ -336,6 +338,7 @@ export async function snapshotWithContext(
   };
   const context: SnapshotContext = {
     configured,
+    runtime,
     policy,
     assignmentIds: board.tasks.flatMap((t) =>
       !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
