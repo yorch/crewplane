@@ -123,7 +123,9 @@ it.runIf(process.platform === "linux")(
         for (const group of [dead, held])
           expect(leader(group)).toEqual({ state: "Z", group });
       }, 5000);
-      expect(probeProcess(-dead)).toBe("dead");
+      // One scan may prove nothing (any process exiting meanwhile is doubt), so
+      // ask again, as the supervisor does.
+      await vi.waitFor(() => expect(probeProcess(-dead)).toBe("dead"), 5000);
       // Signal 0 alone still sees the unreaped group.
       expect(probeDetail(-dead).state).toBe("alive");
       expect(probeProcess(-held)).toBe("alive");
