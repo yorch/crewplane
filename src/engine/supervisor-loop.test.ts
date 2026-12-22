@@ -403,3 +403,76 @@ it("records stop intent and ends live runs after a supervisor fault", async () =
     JSON.parse(await readFile(join(f.directory, "desired.json"), "utf8")),
   ).toMatchObject({ desiredRunning: false, reason: "intentional-stop" });
 }, 25000);
+
+it.each([
+  ["recovers within the retries", 1200],
+  ["stays unreadable past them", 4000],
+])(
+  "keeps a finished run's result when the board %s",
+  async (_name, outage) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = await fixture(complete("working"));
+    // The harness ends at once, so its completion falls inside the outage.
+    let until = 0;
+    f.run({
+      readBoard: async (root) => {
+        if (!until && (await f.prompts()).length) until = Date.now() + outage;
+        if (Date.now() < until) throw new Error("Synthetic unreadable board");
+        return snapshot(root);
+      },
+    });
+    try {
+      await eventually(async () =>
+        expect((await f.record()).status).toBe("idle"),
+      );
+      expect(until).toBeGreaterThan(0);
+      expect(await f.record()).toMatchObject({
+        exitCode: 0,
+        finalState: "working",
+        summary: "Synthetic",
+        noProgress: outage > 2500 ? 0 : 1,
+      });
+    } finally {
+      await f.stop();
+    }
+  },
+  25000,
+);
+
+it("records why nothing is scheduled while the board is unreadable, and clears it", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await fixture();
+  let broken = false;
+  f.run({
+    readBoard: async (root) => {
+      if (broken)
+        throw new Error("Unreadable board record messages/x.json\n\u0007");
+      return snapshot(root);
+    },
+  });
+  try {
+    await eventually(async () => expect((await f.load()).queue).toBeTruthy());
+    broken = true;
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.queue).toBeUndefined();
+      expect(state.schedulingError).toMatchObject({
+        code: "BOARD_UNREADABLE",
+        detail: "Unreadable board record messages/x.json",
+      });
+    });
+    await settle(2200);
+    const logged = errors.mock.calls
+      .flat()
+      .filter((line) => String(line).includes("messages/x.json"));
+    expect(logged).toHaveLength(1);
+    broken = false;
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.queue).toBeTruthy();
+      expect(state.schedulingError).toBeNull();
+    });
+  } finally {
+    await f.stop();
+  }
+}, 25000);

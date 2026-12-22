@@ -83,8 +83,14 @@ export interface State {
   checkedAt: string;
   pid: number;
   draining: boolean;
-  /** Set when scheduling input was invalid; cleared by the next clean evaluation. */
-  schedulingError?: { code: string; at: string; taskIds?: string[] } | null;
+  /** Set when the board or scheduling input was unusable; cleared by the next clean evaluation. */
+  schedulingError?: {
+    code: string;
+    at: string;
+    taskIds?: string[];
+    /** Bounded cause, e.g. which board record could not be read. */
+    detail?: string;
+  } | null;
   held: Lane[];
   commands: string[];
   records: Record<string, RecordState>;

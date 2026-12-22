@@ -1050,6 +1050,9 @@ it("retries failed claimed checkout setup without binding the session to the pri
         (r) => r.lane === "worker",
       );
       expect(failed?.cwd).toBe("");
+      // The cause is recorded, not just that something failed.
+      expect(failed?.reason).toContain("inspect ownership before retry: ");
+      expect(failed?.reason).toContain("ENOENT");
       await mkdir(join(f.root, ".crewplane-local"), { recursive: true });
       execFileSync(
         "git",

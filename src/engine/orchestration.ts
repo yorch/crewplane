@@ -25,6 +25,7 @@ export interface SchedulingError {
   code: string;
   taskIds?: string[];
   at: string;
+  detail?: string;
 }
 export function evaluateOrchestration(
   board: Board,

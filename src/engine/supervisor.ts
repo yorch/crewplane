@@ -119,6 +119,17 @@ async function read<T>(path: string, fallback: T): Promise<T> {
   }
 }
 const atomic = publishJson;
+/** One bounded line naming the cause; git's own words when a git command failed. */
+const causeOf = (error: unknown) => {
+  const { message, stderr } = (error ?? {}) as {
+    message?: unknown;
+    stderr?: unknown;
+  };
+  return String(stderr || message || "unknown cause")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim()
+    .slice(0, 300);
+};
 export function validateConfig(
   value: Config,
   options: { checkBinary?: boolean } = {},
@@ -1006,6 +1017,7 @@ export async function serve(
     await save();
     options.onStarted?.();
     let stopRecorded = false;
+    let boardProblem = "";
     while (!state.draining || children.size) {
       if (signal.aborted && !stopRecorded) {
         stopRecorded = true;
@@ -1336,10 +1348,22 @@ export async function serve(
         let board: Board;
         try {
           board = await readBoard(config.root);
-        } catch {
-          console.error(
-            "Board temporarily unavailable; retrying without launching lanes",
-          );
+          boardProblem = "";
+        } catch (error) {
+          // Never let a stale queue read as current: withhold it and record why.
+          const detail = causeOf(error);
+          delete state.queue;
+          state.planning = null;
+          state.schedulingError = {
+            code: "BOARD_UNREADABLE",
+            at: new Date().toISOString(),
+            detail,
+          };
+          if (detail !== boardProblem)
+            console.error(
+              `Board unavailable; retrying without launching lanes: ${detail}`,
+            );
+          boardProblem = detail;
           await save();
           if (signal.aborted && children.size)
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1473,7 +1497,9 @@ export async function serve(
           let cwd: string;
           try {
             cwd = await workdir(work, board, config);
-          } catch {
+          } catch (error) {
+            const cause = causeOf(error);
+            console.error(`Task checkout for ${work.lane} failed: ${cause}`);
             const failed: RecordState = {
               ...state.records[work.key],
               key: work.key,
@@ -1482,8 +1508,7 @@ export async function serve(
               cwd: state.records[work.key]?.cwd ?? "",
               // Keeps the stored status so re-failing is not a change.
               status: state.records[work.key]?.status ?? "idle",
-              reason:
-                "Task checkout/setup validation failed; inspect ownership before retry",
+              reason: `Task checkout/setup validation failed; inspect ownership before retry: ${cause}`,
               seen: state.records[work.key]?.seen ?? [],
               runs: state.records[work.key]?.runs ?? [],
               noProgress: 0,
@@ -1860,7 +1885,14 @@ export async function serve(
               work.task !== null;
             const budgetPause = stream.budgetExceeded === true;
             if (valid && outcome.persist) await atomic(output, final);
-            const completedBoard = await readBoard(config.root);
+            // A momentarily unreadable board must not cost a finished run its
+            // result; without one, progress is unknown, not absent.
+            let current: Board | undefined;
+            for (let attempt = 0; !current && attempt < 5; attempt++) {
+              if (attempt) await new Promise((r) => setTimeout(r, 500));
+              current = await readBoard(config.root).catch(() => undefined);
+            }
+            const completedBoard = current ?? board;
             const after = await progress(
               completedBoard,
               cwd,
@@ -1885,7 +1917,7 @@ export async function serve(
                   work.events.some((e) => !record.seen.includes(e)))
                   ? 0
                   : record.noProgress,
-              progressChanged: after !== before,
+              progressChanged: !current || after !== before,
               finalState: valid ? final.state : "working",
               failure:
                 forcedDrain || cancelled
