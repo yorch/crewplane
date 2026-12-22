@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -111,10 +112,20 @@ it.runIf(process.platform === "linux")(
     const live = start("sleep 30 & exit 0");
     const [dead, held] = await Promise.all([groupOf(zombie), groupOf(live)]);
     try {
-      await vi.waitFor(() => expect(probeProcess(-dead)).toBe("dead"), 5000);
+      // A group that setsid has not created yet reads as dead too, so wait
+      // until each leader has exited inside its own group.
+      const leader = (group: number) => {
+        const stat = readFileSync(`/proc/${group}/stat`, "utf8");
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        return { state: fields[0], group: Number(fields[2]) };
+      };
+      await vi.waitFor(() => {
+        for (const group of [dead, held])
+          expect(leader(group)).toEqual({ state: "Z", group });
+      }, 5000);
+      expect(probeProcess(-dead)).toBe("dead");
       // Signal 0 alone still sees the unreaped group.
       expect(probeDetail(-dead).state).toBe("alive");
-      await new Promise((resolve) => setTimeout(resolve, 200));
       expect(probeProcess(-held)).toBe("alive");
     } finally {
       process.kill(-held, "SIGKILL");
