@@ -1459,3 +1459,36 @@ it("treats EPERM from the group probe as not proven dead until ESRCH", () =>
       spy.mockRestore();
     }
   }));
+
+it("accepts the first proof that a group is gone, even if a later probe is inconclusive", () =>
+  withEnv(async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    let probes = 0;
+    const running = serve(f.config, f.directory, controller.signal, {
+      cleanupGraceMs: 200,
+      stdioGraceMs: 40,
+      // Present, then proven gone once, then never provable again.
+      probe: (target) => {
+        if (target > 0) return probeProcess(target);
+        probes++;
+        return probes === 2 ? "dead" : "unknown";
+      },
+    });
+    const record = async () => (await f.load()).records["coordinator:control"];
+    try {
+      await until(async () => {
+        try {
+          return !!(await record())?.finishedAt;
+        } catch {
+          return false;
+        }
+      });
+      expect((await record())?.reason).not.toContain("Result handling failed");
+      expect((await record())?.processGroupId).toBeUndefined();
+    } finally {
+      controller.abort();
+      await running;
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));

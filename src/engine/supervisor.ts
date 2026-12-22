@@ -1836,17 +1836,23 @@ export async function serve(
               consumeLine(buffer);
               buffer = "";
             }
+            // The first proof that the group is gone is final: probing again can
+            // only turn it back into doubt (a busy host defeats the zombie scan).
+            const groupGone = async () => {
+              const until = Date.now() + (options.cleanupGraceMs ?? 1000);
+              while (groupAlive()) {
+                if (Date.now() >= until) return false;
+                await new Promise((r) => setTimeout(r, 20));
+              }
+              return true;
+            };
             if (groupAlive()) {
               killGroup("SIGTERM");
-              const until = Date.now() + (options.cleanupGraceMs ?? 1000);
-              while (groupAlive() && Date.now() < until)
-                await new Promise((r) => setTimeout(r, 20));
-              if (groupAlive()) killGroup("SIGKILL");
-              const killedUntil = Date.now() + (options.cleanupGraceMs ?? 1000);
-              while (groupAlive() && Date.now() < killedUntil)
-                await new Promise((r) => setTimeout(r, 20));
-              if (groupAlive())
-                throw new Error("Process group cleanup unverified");
+              if (!(await groupGone())) {
+                killGroup("SIGKILL");
+                if (!(await groupGone()))
+                  throw new Error("Process group cleanup unverified");
+              }
             }
             const stdioDeadline = Date.now() + (options.stdioGraceMs ?? 1000);
             while (!closed && Date.now() < stdioDeadline)
@@ -2061,7 +2067,11 @@ export async function serve(
             if (finished) return;
             finished = true;
             const completion = finish(code)
-              .catch(async () => {
+              .catch(async (error) => {
+                // The operator needs the cause; it is not kept in the state.
+                console.error(
+                  `crewplane: result handling failed for ${work.lane}: ${String(error instanceof Error ? error.message : error).slice(0, 500)}`,
+                );
                 transition(record, "paused", "failure");
                 delete record.cancelRequested;
                 record.reason =
