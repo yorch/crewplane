@@ -40,9 +40,9 @@ Usage: crewplane [--project PATH] COMMAND
   cancel --all true            Terminate every live run
   stop [--cancel-active true]  Request intentional stop and drain
   rollout                      Request an authorized drain; no automatic restart
-  dashboard [--port PORT] [--controls]
+  dashboard [--port PORT] [--controls true]
                                Serve the dashboard on loopback (default 4310); read-only
-                               unless --controls enables token-guarded controls
+                               unless --controls true enables token-guarded controls
   evidence list|create|append|manifest  Manage bounded screenshot/video artifacts
   monitor [--once|--status]     Observe task progress and unanswered messages
   watchdog start|once|status    Independent notice-only health observer

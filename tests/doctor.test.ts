@@ -145,9 +145,10 @@ describe("crewplane doctor", () => {
     expect(status).toBe(0);
     expect(report.ok).toBe(true);
     expect(report.problems).toEqual([]);
-    // A missing global instructions file is a warning, never a failure.
+    // Neither missing file is a failure: the project has defaults for both.
     expect(report.warnings.map((item) => item.code)).toEqual([
       "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      "POLICY_MISSING",
     ]);
     expect(report.runtime).toBe("compiled");
     expect(report.config).toBe("valid");
@@ -271,7 +272,10 @@ describe("crewplane doctor", () => {
     ).toEqual([expect.objectContaining({ lane: "builder" })]);
     expect(report.harnesses[0]?.instructions).not.toBe("ok");
     expect(report.globalInstructions).not.toBe("ok");
-    expect(report.warnings).toHaveLength(1);
+    expect(report.warnings.map((item) => item.code)).toEqual([
+      "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      "POLICY_MISSING",
+    ]);
   });
 
   it("turns an invalid releases directory into a problem instead of aborting", () => {
