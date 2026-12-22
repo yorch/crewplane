@@ -819,7 +819,8 @@ describe("GET /api/usage", () => {
       input: null,
       output: null,
     });
-    expect(body.coverage.counters.state).toBe("unavailable");
+    // No supervisor has run here: absent, which is not the same as unreadable.
+    expect(body.coverage.counters.state).toBe("missing");
     expect(body.coverage.ledger.connected).toBe(false);
     expect(body.window.bucketStarts).toHaveLength(24);
   });

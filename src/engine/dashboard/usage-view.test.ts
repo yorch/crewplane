@@ -132,6 +132,7 @@ it("takes every cap from the installed configuration and shows the loaded values
   const view = usageView(state, config, null, now);
   expect(view.caps).toEqual({
     source: "configured",
+    configMissing: false,
     perLaneDefault: { maxRunsPerHour: 99, maxRunMinutes: 60 },
     loaded: { maxRunsPerHour: 8, maxRunMinutes: 15 },
     loadedDiffers: true,
@@ -219,4 +220,17 @@ it("ignores invalid numbers and counts only records with a usable counter as rep
     recordsReportingOutput: 1,
     retainedRecords: 2,
   });
+});
+
+it("tells files that do not exist yet apart from unreadable ones", () => {
+  const traces = { runs: [], retentionLimited: false, incomplete: false };
+  const fresh = usageView(null, null, traces, now, {
+    state: true,
+    config: true,
+  });
+  expect(fresh.coverage.counters.state).toBe("missing");
+  expect(fresh.caps.configMissing).toBe(true);
+  const broken = usageView(null, null, traces, now);
+  expect(broken.coverage.counters.state).toBe("unavailable");
+  expect(broken.caps.configMissing).toBe(false);
 });

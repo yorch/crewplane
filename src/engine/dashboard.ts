@@ -583,17 +583,19 @@ export function createDashboard(
           const query = parseControlLogQuery(url.searchParams);
           if (!query)
             return json({ error: "Invalid control-log request" }, 400);
+          const { state, missing } = await readRuntime(root);
           return json(
             await controlLogView(
-              (await readRuntime(root)).state,
+              state,
               query,
               historyReaderFor(controlDirectory(root)),
+              missing.state,
             ),
           );
         }
         if (url.pathname === "/api/usage") {
           if (url.search) return json({ error: "Invalid usage request" }, 400);
-          const { state, config } = await readRuntime(root);
+          const { state, config, missing } = await readRuntime(root);
           let traces: TraceCoverage | null = null;
           try {
             const store = await getTraces();
@@ -623,7 +625,7 @@ export function createDashboard(
           } catch {
             traces = null;
           }
-          return json(usageView(state, config, traces));
+          return json(usageView(state, config, traces, Date.now(), missing));
         }
       }
       if (request.url === "/api/snapshot") {

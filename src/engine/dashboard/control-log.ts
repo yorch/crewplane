@@ -103,6 +103,7 @@ export async function controlLogView(
   state: State | null,
   query: ControlLogQuery,
   readHistory: HistoryReader = noHistory,
+  missing = false,
 ) {
   const windowEntries = (
     Array.isArray(state?.controlLog) ? state.controlLog : []
@@ -179,6 +180,8 @@ export async function controlLogView(
   return {
     version: 1,
     available: state !== null,
+    /** True when there is no state yet (no supervisor has run), not a read failure. */
+    missing: state === null && missing,
     entries: page,
     latestSeq: latest,
     /** The oldest sequence actually available (history file or in-state window). */
