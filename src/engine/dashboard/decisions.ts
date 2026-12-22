@@ -19,6 +19,8 @@ export interface PendingDecision {
   /** The agent's request as plain text, or null when it gave none. */
   question: string | null;
   questionTruncated: boolean;
+  /** The task was accepted meanwhile, so nothing waits for the answer. */
+  accepted: boolean;
 }
 
 /**
@@ -26,7 +28,10 @@ export interface PendingDecision {
  * paused run ended with. Agent-written, untrusted text: clients render it as
  * text only.
  */
-export function pendingDecisions(state: State | null): PendingDecision[] {
+export function pendingDecisions(
+  state: State | null,
+  acceptedTasks: ReadonlySet<string> = new Set(),
+): PendingDecision[] {
   return Object.values(state?.records ?? {})
     .filter(
       (r) =>
@@ -51,6 +56,7 @@ export function pendingDecisions(state: State | null): PendingDecision[] {
             : null,
         question: question || null,
         questionTruncated: question.length < text.length,
+        accepted: typeof r.task === "string" && acceptedTasks.has(r.task),
       };
     });
 }

@@ -26,8 +26,12 @@ it("returns the request of agents paused for a decision, and only those", () => 
       pauseId,
       question: "May I?",
       questionTruncated: false,
+      accepted: false,
     },
   ]);
+  expect(
+    pendingDecisions(state({ summary: "May I?" }), new Set(["CP-1"]))[0],
+  ).toMatchObject({ question: "May I?", accepted: true });
   for (const other of [
     { pauseKind: "failure" },
     { pauseKind: "operator" },

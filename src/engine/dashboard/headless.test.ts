@@ -483,10 +483,31 @@ it("ignores a pause left on an accepted task unless its cleanup is unverified", 
       new Set(["P1-01"]),
     ).lanes.find((lane) => lane.lane === "B");
   expect(status({})).toMatchObject({ status: "idle", task: "P1-02" });
-  expect(status({ cleanupUnverified: true })).toMatchObject({
-    status: "paused",
-    task: "P1-01",
+  // Neither may a pause whose processes were never proven gone be hidden.
+  for (const unverified of [
+    { cleanupUnverified: true },
+    { pid: 7 },
+    { processGroupId: 7 },
+  ])
+    expect(status(unverified)).toMatchObject({
+      status: "paused",
+      task: "P1-01",
+    });
+  // Also when it is the last thing the lane did.
+  const last = (extra: Record<string, unknown>) =>
+    projectHeadless(
+      config,
+      withRecords([laneRecord("P1-01", 1, { status: "paused", ...extra })]),
+      now,
+      () => null,
+      [],
+      new Set(["P1-01"]),
+    ).lanes.find((lane) => lane.lane === "B");
+  expect(last({})).toMatchObject({
+    status: "idle",
+    scheduling: { code: "NO_PENDING_EVENT" },
   });
+  expect(last({ pid: 7 })?.status).toBe("paused");
 });
 
 it("rate limits a lane by its own hourly cap when it has one", () => {

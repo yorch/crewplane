@@ -352,7 +352,7 @@ function renderAgentDetail(all) {
       ]),
     ),
     section(
-      "Recorded usage (latest session)",
+      "Recorded usage (this session)",
       fields([
         ["Input tokens", formatCount(usage.inputTokens), "unknown"],
         ["Output tokens", formatCount(usage.outputTokens), "unknown"],

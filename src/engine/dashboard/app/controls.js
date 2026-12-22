@@ -673,6 +673,9 @@ async function track(p, answer, item) {
       after = log.nextAfter ?? after;
     }
     if (entry) {
+      // Delivered after all: offering the same note again would queue a copy.
+      if (["applied", "noop"].includes(entry.outcome))
+        drafts.delete(draftKey(p));
       item.say(`${subject(p)} — ${explainOutcome(entry)}`, entry.outcome);
       loadControls(true);
       refresh();

@@ -84,6 +84,8 @@ it("gives the supervisor's git a credential-free environment", () => {
     GIT_CONFIG_GLOBAL: "/home/x/.gitconfig",
     GIT_OPTIONAL_LOCKS: "0",
     GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "none",
+    GIT_NO_LAZY_FETCH: "1",
   });
 });
 it("discovers the explicitly selected project despite a foreign inherited Git directory", () => {

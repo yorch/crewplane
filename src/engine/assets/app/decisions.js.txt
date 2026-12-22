@@ -6,11 +6,14 @@ import { el, link } from "./dom.js";
 import { hrefFor } from "./route.js";
 import { store } from "./store.js";
 
-export const pendingDecisions = () => store.data?.decisions ?? [];
+const decisions = () => store.data?.decisions ?? [];
+
+/** Decisions somebody still has to make; accepting the task settles one. */
+export const pendingDecisions = () => decisions().filter((d) => !d.accepted);
 
 /** The decision a control entry refers to, tied to the exact pause it pins. */
 export const decisionFor = (lane, entry) =>
-  pendingDecisions().find(
+  decisions().find(
     (d) =>
       d.lane === lane &&
       d.task === (entry.task ?? null) &&

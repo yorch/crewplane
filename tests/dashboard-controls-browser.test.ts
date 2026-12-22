@@ -721,6 +721,46 @@ it("checks the control log after a network failure and does not offer a second a
   }
 });
 
+it("does not offer a delivered note again when its answer was lost and the dialog closed", async () => {
+  nextOutcome = { outcome: "applied", code: "NOTICE_QUEUED" };
+  const { page } = await open(
+    on,
+    `token=${session}&controls=${controls.token}`,
+    agentHash("builder"),
+  );
+  let deliver = () => {};
+  const closed = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  await page.route("**/api/control", async (route) => {
+    await closed;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  try {
+    await button(page, "Nudge").click();
+    await page.locator("#control-note").fill("delivered once");
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Nudge", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(() => page.locator("dialog").isVisible(), { timeout: 5000 })
+      .toBe(false);
+    deliver();
+    await page
+      .locator("#control-feedback")
+      .getByText(/Applied: The note was queued/)
+      .waitFor({ timeout: 15000 });
+    await button(page, "Nudge").click();
+    expect(await page.locator("#control-note").inputValue()).toBe("");
+  } finally {
+    await page.unroute("**/api/control");
+    await page.close();
+  }
+});
+
 const openControls = (view: string) =>
   open(on, `token=${session}&controls=${controls.token}`, view);
 

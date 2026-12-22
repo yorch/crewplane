@@ -170,17 +170,19 @@ export function projectHeadless(
       // What the lane is doing now, else what still needs an operator (any
       // paused record, as the controls view counts it), else its last run. A
       // pause left on an accepted task needs nobody, unless its processes may
-      // still be alive.
+      // still be alive (which blocks the lane, as in the controls view).
+      const paused = (r: (typeof records)[number]) =>
+        r.status === "paused" &&
+        (r.cleanupUnverified === true ||
+          !!r.pid ||
+          !!r.processGroupId ||
+          !r.task ||
+          !acceptedTasks.has(r.task));
       const r =
         records.find((r) => r.status === "running") ??
-        records.find(
-          (r) =>
-            r.status === "paused" &&
-            (r.cleanupUnverified === true ||
-              !r.task ||
-              !acceptedTasks.has(r.task)),
-        ) ??
+        records.find(paused) ??
         records[0];
+      const waiting = r !== undefined && paused(r);
       const enabled = config?.lanes[lane]?.enabled ?? false;
       const held =
         value?.instanceHeld === true || (value?.held?.includes(lane) ?? false);
@@ -208,7 +210,7 @@ export function projectHeadless(
           ? fresh && value?.running && processAlive === true
             ? "running"
             : "stale"
-          : held || r?.status === "paused"
+          : held || waiting
             ? "paused"
             : !enabled
               ? "standby"
@@ -223,7 +225,7 @@ export function projectHeadless(
             ? "STOPPED"
             : held
               ? "LANE_HELD"
-              : r?.status === "paused"
+              : waiting
                 ? "FAILURE_PAUSED"
                 : rateLimited
                   ? "RATE_LIMITED"
