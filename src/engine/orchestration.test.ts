@@ -926,3 +926,14 @@ it("is not made due by a note for another task, which its run would not deliver"
   // Untagged text that merely looks like a tag is still an untagged note.
   expect(due(operatorNote("[task:P1-01] typed by hand"))).toBe(true);
 });
+it("shows a review of a task outside the allowlist as unauthorized instead of hiding it", () => {
+  const b = board([task("P9-99", "B", "ready")]);
+  const request = message("hidden-review", "P9-99", "reviewer");
+  b.messages.push(request);
+  b.unanswered.push(request);
+  const result = evaluateOrchestration(b, state(), config, now);
+  expect(result.work.some((w) => w.lane === "reviewer")).toBe(false);
+  expect(
+    result.queue.queue.find((row) => row.lane === "reviewer"),
+  ).toMatchObject({ status: "blocked", reason: "UNAUTHORIZED" });
+});

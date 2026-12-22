@@ -309,7 +309,6 @@ export function evaluateOrchestration(
           m.to === lane &&
           m.kind === "request" &&
           m.task &&
-          config.allowedTasks.includes(m.task) &&
           !!m.reviewCommit,
       )) {
         const key = `${lane}:${request.id}${suffix}`;
