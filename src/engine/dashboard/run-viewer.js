@@ -1,3 +1,8 @@
+import { badge } from "./app/badges.js";
+import { emptyState, link, el as make } from "./app/dom.js";
+import { clearButton, syncClear } from "./app/filters.js";
+import { failureText } from "./app/resource.js";
+import { hrefFor } from "./app/route.js";
 import {
   comparable,
   compareRuns,
@@ -46,6 +51,7 @@ import {
   let meta = null;
   let query = "";
   const COMPARE_MAX_PAGES = 60;
+  const TAIL_PAGE = 100;
   let other = null;
   let otherToken = 0;
   // The in-flight comparison read, so leaving the view or closing the panel
@@ -61,23 +67,10 @@ import {
     const node = get(id);
     if (node.textContent !== text) node.textContent = text;
   };
-  const make = (tag, text, className) => {
-    const node = document.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
-  };
-  const badge = (text, tone) => {
-    const node = make("span", undefined, `badge tone-${tone}`);
-    node.append(make("span", undefined, "badge-dot"), make("span", text));
-    return node;
-  };
-  const anchor = (view, params, text, className) => {
-    const node = make("a", text, className);
-    node.href = window.crewplane.hrefFor(view, params);
-    return node;
-  };
-  // One shared formatter (app/time.js, exposed as window.crewplane.formatTime) so every view prints the same text.
+  const anchor = (view, params, text, className) =>
+    link(hrefFor(view, params), text, className);
+  // A timeline is read against logs, so it shows exact times rather than the
+  // relative ones of the other views. One formatter (app/time.js) prints both.
   const stamp = (value) => window.crewplane.formatTime(value);
   const timeNode = (value) => {
     const node = make("time", stamp(value), "time");
@@ -111,7 +104,7 @@ import {
     if (e.inputTokens !== null) details.push(`input ${e.inputTokens}`);
     if (e.outputTokens !== null) details.push(`output ${e.outputTokens}`);
     if (e.durationMs !== null && e.durationMs !== undefined)
-      details.push(`${e.durationMs} ms`);
+      details.push(formatSpan(e.durationMs));
     row.append(head, make("p", e.message, "timeline-message"));
     if (details.length)
       row.append(make("p", details.join(" · "), "timeline-details"));
@@ -134,7 +127,13 @@ import {
           : make("span", "coordination", "mono"),
         make("span", meta.harness, "badge tone-neutral"),
         badge(meta.status, statusTones[meta.status] ?? "unknown"),
-        make("span", `final ${meta.finalState ?? "not recorded"}`, "count"),
+        make(
+          "span",
+          meta.finalState
+            ? `reported ${meta.finalState}`
+            : "no final report yet",
+          "count",
+        ),
       );
       // Evidence captured for this run's task (filtered gallery, with a count).
       const evidence = meta.task
@@ -358,7 +357,8 @@ import {
         after = value.nextCursor;
       }
     } catch (error) {
-      if (token === otherToken) text(get("run-compare-status"), error.message);
+      if (token === otherToken)
+        text(get("run-compare-status"), failureText(error));
       return;
     }
     if (otherAbort === controller) otherAbort = null;
@@ -487,27 +487,34 @@ import {
     const id = selected;
     tailing = run;
     try {
-      const response = await window.crewplaneFetch(
-        `/api/runs/${encodeURIComponent(id)}?after=${cursor}&limit=100`,
-        { cache: "no-store", signal: AbortSignal.timeout(10000) },
-      );
-      if (response.status === 401) throw Error(SESSION_MESSAGE);
-      if (!response.ok)
-        throw Error("Selected run unavailable or no longer retained");
-      const value = await response.json();
-      if (run !== generation) return;
-      events.push(...value.events);
-      events = events.slice(-MAX_EVENTS);
-      cursor = value.nextCursor;
-      appendEvents(value.events);
-      meta = value.meta;
-      renderSummary(value.meta, value.incomplete);
-      syncTools();
+      // One read returns at most 100 events, oldest first. Read on until the
+      // latest is here (a run keeps at most MAX_EVENTS), so following, the
+      // search and the exports never work on the first part only.
+      let more = true;
+      for (let page = 0; more && page < MAX_EVENTS / TAIL_PAGE; page++) {
+        const response = await window.crewplaneFetch(
+          `/api/runs/${encodeURIComponent(id)}?after=${cursor}&limit=${TAIL_PAGE}`,
+          { cache: "no-store", signal: AbortSignal.timeout(10000) },
+        );
+        if (response.status === 401) throw Error(SESSION_MESSAGE);
+        if (!response.ok)
+          throw Error("Selected run unavailable or no longer retained");
+        const value = await response.json();
+        if (run !== generation) return;
+        events.push(...value.events);
+        events = events.slice(-MAX_EVENTS);
+        cursor = value.nextCursor;
+        appendEvents(value.events);
+        meta = value.meta;
+        renderSummary(value.meta, value.incomplete);
+        syncTools();
+        more = value.events.length === TAIL_PAGE;
+      }
       if (!events.length)
         timelinePlaceholder("No events retained for this run.");
     } catch (error) {
       if (run === generation && !events.length)
-        timelinePlaceholder(error.message);
+        timelinePlaceholder(failureText(error));
       throw error;
     } finally {
       if (tailing === run) tailing = -1;
@@ -537,6 +544,7 @@ import {
     });
     return button;
   }
+  const isFiltered = () => filterKey !== JSON.stringify(["", "", ""]);
   function renderHistory() {
     const history = get("run-history");
     const ordered = [...runs.values()].sort((a, b) =>
@@ -544,15 +552,11 @@ import {
     );
     if (!ordered.length) {
       if (!history.querySelector(".empty-state")) {
-        const empty = make("div", undefined, "empty-state");
-        const filtered = filterKey !== JSON.stringify(["", "", ""]);
-        empty.append(
-          make(
-            "p",
-            filtered ? "No runs match these filters." : "No runs recorded yet.",
-            "empty-title",
-          ),
+        const filtered = isFiltered();
+        const empty = emptyState(
+          filtered ? "No runs match these filters." : "No runs recorded yet.",
         );
+        if (filtered) empty.append(clearButton("runs"));
         history.replaceChildren(empty);
       }
       return;
@@ -655,22 +659,23 @@ import {
         }
       }
       renderHistory();
-      let status = runs.size
-        ? "Incremental private metadata"
-        : "No normalized runs recorded yet";
-      if (value.incomplete || value.retentionLimited)
-        status += " · limited/retained history";
+      // The list grows by pages, so the number is what is loaded, not a total.
+      let status = `${runs.size}${before ? "+" : ""} ${isFiltered() ? "matching " : ""}${runs.size === 1 && !before ? "run" : "runs"}`;
+      if (value.retentionLimited) status += " · older runs were pruned";
+      if (value.incomplete) status += " · some records could not be read";
       setText("runs-status", status);
       if (!runs.size && !selected && !urlRun) {
         setText(
           "run-note",
-          "The previous supervisor has no retroactive normalized history. New collection starts after safe native reload.",
+          isFiltered()
+            ? ""
+            : "Runs appear here after the supervisor starts an agent.",
         );
         timelinePlaceholder("No runs to show yet.");
       }
       await tail();
     } catch (error) {
-      setText("runs-status", error.message);
+      setText("runs-status", failureText(error));
     } finally {
       busy = false;
       if (pending) {
@@ -708,6 +713,7 @@ import {
       return;
     }
     const { lane = "", harness = "", task = "", run = null } = route.params;
+    syncClear("runs");
     setControl("run-lane", lane);
     setControl("run-harness", harness);
     setControl("run-task", task);

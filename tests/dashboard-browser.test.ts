@@ -990,10 +990,7 @@ it("does not rewrite the URL back to Runs when another view was already navigate
   // The browser has committed the new fragment but hashchange has not run yet.
   await page.evaluate(() => history.pushState(null, "", "#/relationships"));
   release();
-  await page
-    .locator("#runs-status")
-    .filter({ hasText: "Incremental private metadata" })
-    .waitFor();
+  await page.locator("#runs-status").filter({ hasText: "1 run" }).waitFor();
   expect(await hash(page)).toBe("#/relationships");
   await page.evaluate(() =>
     window.dispatchEvent(new HashChangeEvent("hashchange")),
