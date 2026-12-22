@@ -336,6 +336,30 @@ describe("paging", () => {
     expect(page?.messages).toHaveLength(MESSAGE_THREAD_CAP);
     expect(page?.hasMore).toBe(true);
   });
+  it("keeps the requested message and its ancestors when a thread is cut", () => {
+    // Pre-order: the root, 300 direct replies, the last with its own reply.
+    const all: Message[] = [message(0)];
+    for (let n = 1; n <= 300; n++)
+      all.push(message(n, { replyTo: uuidOf(0) }));
+    all.push(message(301, { replyTo: uuidOf(300) }));
+    const page = threadMessages(all, uuidOf(301));
+    const ids = page?.messages.map((m) => m.id) ?? [];
+    expect(ids).toHaveLength(MESSAGE_THREAD_CAP);
+    expect(ids.slice(0, 2)).toEqual([uuidOf(0), uuidOf(1)]);
+    expect(ids.slice(-2)).toEqual([uuidOf(300), uuidOf(301)]);
+    expect(page?.hasMore).toBe(true);
+    expect(page?.total).toBe(MESSAGE_THREAD_CAP);
+  });
+  it("keeps the root and the nearest ancestors of a very deep reply", () => {
+    const all: Message[] = [message(0)];
+    for (let n = 1; n < 400; n++)
+      all.push(message(n, { replyTo: uuidOf(n - 1) }));
+    const ids =
+      threadMessages(all, uuidOf(399))?.messages.map((m) => m.id) ?? [];
+    expect(ids).toHaveLength(MESSAGE_THREAD_CAP);
+    expect(ids[0]).toBe(uuidOf(0));
+    expect(ids.slice(-2)).toEqual([uuidOf(398), uuidOf(399)]);
+  });
 });
 
 describe("query and cursor parsing", () => {
