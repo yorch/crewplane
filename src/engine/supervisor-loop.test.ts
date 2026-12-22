@@ -173,9 +173,16 @@ it("drops a note whose task was accepted, but keeps one whose task is not assign
     );
     for (const task of ["T1", "T2"])
       await f.command({ action: "nudge", lane: "B", task, text: "Synthetic" });
-    await eventually(async () =>
-      expect((await f.load()).notices.B).toEqual(["[task:T2] Synthetic"]),
-    );
+    // Commands of the same millisecond apply in either order, one save each,
+    // so the kept note alone does not show that the other was read yet.
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.controlLog?.map((entry) => entry.outcome)).toEqual([
+        "applied",
+        "applied",
+      ]);
+      expect(state.notices.B).toEqual(["[task:T2] Synthetic"]);
+    });
     expect(errors.mock.calls.flat().join("\n")).toContain(
       "Dropped 1 operator note(s) for B",
     );
