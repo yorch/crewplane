@@ -19,15 +19,14 @@ interface Owner {
   token: string;
 }
 /**
- * Tokens of the locks this process holds or is acquiring. A lock naming our
- * own PID with any other token was left by an earlier process that had this
- * PID (a restarted container, say): no other live process can have it.
+ * Why a lock naming our own PID is refused rather than recovered: another
+ * container sharing the directory has its own PID 1, so an equal PID never
+ * proves that the owner is gone. Only a person can tell the two apart.
  */
-export const ownLockTokens = new Set<string>();
-export const isAbandonedOwnLock = (lock: Owner) =>
-  lock.pid === process.pid && !ownLockTokens.has(lock.token);
-const isStale = (lock: Owner) =>
-  isAbandonedOwnLock(lock) || !isProcessAlive(lock.pid);
+export const ownPidHint = (pid: number, path: string) =>
+  pid === process.pid
+    ? `; that is also this process's own PID, so the owner may be another container or an earlier run of this one. Only if nothing else uses this directory, remove ${path} and start again`
+    : "";
 async function owner(path: string): Promise<Owner | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -90,7 +89,6 @@ export async function withProcessLock<T>(
   await durableMkdir(dirname(path));
   const lease: Owner = { pid: process.pid, token: randomUUID() },
     deadline = Date.now() + 10000;
-  ownLockTokens.add(lease.token);
   try {
     await acquireLock(path, lease, deadline);
     return await operation();
@@ -100,7 +98,6 @@ export async function withProcessLock<T>(
     } catch {
       /* Release is best-effort; it must not mask the operation result or error. */
     }
-    ownLockTokens.delete(lease.token);
   }
 }
 async function acquireLock(path: string, lease: Owner, deadline: number) {
@@ -126,13 +123,13 @@ async function acquireLock(path: string, lease: Owner, deadline: number) {
     } catch {
       /* A just-created owner file may not be flushed yet. Never remove unverified data. */
     }
-    if (previous && isStale(previous)) {
+    if (previous && !isProcessAlive(previous.pid)) {
       const recovery = `${path}.recovery`;
       let recoveryHandle: Awaited<ReturnType<typeof open>> | undefined;
       try {
         recoveryHandle = await open(recovery, "wx", 0o600);
         const latest = await owner(path);
-        if (latest?.token === previous.token && isStale(latest)) {
+        if (latest?.token === previous.token && !isProcessAlive(latest.pid)) {
           await unlink(path);
           await sweepOrphans(path);
         }
@@ -150,7 +147,9 @@ async function acquireLock(path: string, lease: Owner, deadline: number) {
       }
     }
     if (Date.now() >= deadline)
-      throw Error("Process lock unavailable; inspect ownership before retry");
+      throw Error(
+        `Process lock unavailable; inspect ownership before retry${previous ? ownPidHint(previous.pid, path) : ""}`,
+      );
     await delay(10);
   }
 }

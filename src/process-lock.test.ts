@@ -104,7 +104,7 @@ it("sweeps stale temp files orphaned by a crash while recovering a dead owner", 
   }
 });
 
-it("recovers a lock left by an earlier process that had this PID", async () => {
+it("never takes over a lock that names its own PID", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
   const path = join(root, "lock");
   try {
@@ -113,12 +113,14 @@ it("recovers a lock left by an earlier process that had this PID", async () => {
       JSON.stringify({ pid: process.pid, token: randomUUID() }),
       { mode: 0o600 },
     );
-    await expect(withProcessLock(path, async () => "ran")).resolves.toBe("ran");
-    expect(await readdir(root)).toEqual([]);
+    await expect(withProcessLock(path, async () => "ran")).rejects.toThrow(
+      "another container",
+    );
+    expect(await readdir(root)).toEqual(["lock"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 it("gives up on a FIFO at the lock path instead of blocking on it", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));

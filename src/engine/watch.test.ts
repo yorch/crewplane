@@ -109,7 +109,7 @@ it("shares one lock, safely recovers a dead owner and does not release a success
   }
 });
 
-it("recovers a lock left by an earlier process that had this PID", async () => {
+it("never takes over a lock that names its own PID, which another container may hold", async () => {
   const directory = await mkdtemp(join(tmpdir(), "relay-watch-samepid-"));
   try {
     const path = join(directory, "watcher.lock");
@@ -117,10 +117,12 @@ it("recovers a lock left by an earlier process that had this PID", async () => {
       path,
       JSON.stringify({ pid: process.pid, token: "before-restart" }),
     );
-    const release = await acquire(directory);
-    // A lock this process did issue is still a live owner.
-    await expect(acquire(directory)).rejects.toThrow("already owns");
-    await release();
+    await expect(acquire(directory)).rejects.toThrow(
+      /already owns.*another container.*watcher\.lock/,
+    );
+    expect(JSON.parse(await readFile(path, "utf8")).token).toBe(
+      "before-restart",
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -264,7 +266,7 @@ it("treats a young empty lock as another starter's publication in progress", asy
     setTimeout(() => {
       void writeFile(
         path,
-        JSON.stringify({ pid: process.ppid, token: "live-owner" }),
+        JSON.stringify({ pid: process.pid, token: "live-owner" }),
       );
     }, 200);
     await expect(acquire(directory)).rejects.toThrow("already owns");
@@ -282,7 +284,7 @@ it("treats a young half-written lock as another starter's publication in progres
     setTimeout(() => {
       void writeFile(
         path,
-        JSON.stringify({ pid: process.ppid, token: "live-owner" }),
+        JSON.stringify({ pid: process.pid, token: "live-owner" }),
       );
     }, 200);
     await expect(acquire(directory)).rejects.toThrow("already owns");

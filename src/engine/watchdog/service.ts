@@ -17,11 +17,7 @@ import {
   readPrivateFile,
 } from "../../io.ts";
 import { probeDetail } from "../../liveness.ts";
-import {
-  isAbandonedOwnLock,
-  ownLockTokens,
-  withProcessLock,
-} from "../../process-lock.ts";
+import { ownPidHint, withProcessLock } from "../../process-lock.ts";
 import type {
   WatchdogInput,
   WatchdogNotice,
@@ -113,14 +109,11 @@ async function run(
             typeof previous.identity !== "string"
           )
             throw Error("Watchdog lease unavailable");
-          const owner = isAbandonedOwnLock({
-            pid: previous.pid,
-            token: previous.identity,
-          })
-            ? { state: "dead" as const }
-            : probeDetail(previous.pid);
+          const owner = probeDetail(previous.pid);
           if (owner.state === "alive")
-            throw Error("Watchdog lease unavailable");
+            throw Error(
+              `Watchdog lease unavailable${ownPidHint(previous.pid, lease)}`,
+            );
           if (owner.state === "unknown")
             throw Error(`Watchdog lease unavailable (${owner.code})`);
           await unlink(ownerPath);
@@ -128,8 +121,6 @@ async function run(
           await mkdir(lease, { mode: 0o700 });
         }
       }
-      // Registered before publication so a concurrent starter here sees it held.
-      ownLockTokens.add(owner.identity);
       await atomic(ownerPath, owner, options.directory);
     },
   );
@@ -235,7 +226,6 @@ async function run(
       } catch {
         /* a missing or unreadable owner file is left for next-start recovery */
       }
-      ownLockTokens.delete(owner.identity);
     }
   }
 }
