@@ -193,6 +193,8 @@ export function projectPolicy(
     p.instructionsPath,
   ])
     validateProjectPath(path);
+  // Git object paths (SHA:tasks/ID.md) do not collapse repeated separators.
+  p.tasksPath = p.tasksPath.replace(/\/+/g, "/").replace(/\/$/, "");
   if (p.promptFiles !== undefined) {
     if (
       !p.promptFiles ||

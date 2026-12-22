@@ -741,3 +741,15 @@ it("compiled CLI enforces v2 before writes and exposes version/help for recovery
     rmSync(f.outer, { recursive: true, force: true });
   }
 });
+
+it("normalizes a trailing or doubled slash in tasksPath", () => {
+  const f = fixture();
+  try {
+    for (const tasksPath of ["work/cards/", "work//cards"]) {
+      f.save({ version: 1, tasksPath });
+      expect(projectPolicy(f.root).tasksPath).toBe("work/cards");
+    }
+  } finally {
+    rmSync(f.outer, { recursive: true, force: true });
+  }
+});

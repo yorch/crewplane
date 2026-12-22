@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { snapshot } from "./board.ts";
+import { assertRoadmapFormat, snapshot } from "./board.ts";
 import type { Config, State } from "./contracts.ts";
 import {
   bindControl,
@@ -544,6 +544,21 @@ async function main() {
       };
     } else ctx = (await agents(["init"], requested)) as ProjectContext;
     policy = projectPolicy(ctx.projectRoot);
+    // Only verbs that read or prepare the board: halting is never refused.
+    if (
+      [
+        "init",
+        "setup",
+        "configure",
+        "start",
+        "dashboard",
+        "agents",
+        "task",
+        "agent",
+        "monitor",
+      ].includes(command)
+    )
+      assertRoadmapFormat(policy.roadmapFormat);
   } catch (error) {
     const pinned = error instanceof ProjectVersionError;
     if (pinned) dispatchSkip = await dispatchToPin(error, command, requested);

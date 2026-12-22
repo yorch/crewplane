@@ -117,6 +117,31 @@ const seedLegacy = (legacy: string, state: object = validState()) => {
 };
 
 describe.each(runners)("%s CLI", (_name, runner) => {
+  it("names an unregistered roadmapFormat on every board read but still halts", () => {
+    const p = project();
+    expect(p.run(runner, "init").status).toBe(0);
+    writeFileSync(
+      join(p.root, "crewplane.json"),
+      JSON.stringify({ version: 1, roadmapFormat: "nope" }),
+    );
+    for (const args of [
+      ["init"],
+      ["agents", "board"],
+      ["agents", "prompt", "builder"],
+      ["task", "list"],
+      ["agent", "list"],
+      ["monitor", "--status"],
+    ]) {
+      const result = p.run(runner, ...args);
+      expect(result.status, args.join(" ")).toBe(1);
+      expect(result.stderr, args.join(" ")).toContain(
+        'Unsupported roadmapFormat "nope"',
+      );
+    }
+    expect(p.run(runner, "stop").status).toBe(0);
+    expect(p.run(runner, "status").status).toBe(0);
+  });
+
   it("refuses every state-touching command while a legacy layout exists", () => {
     const p = project();
     expect(p.run(runner, "init").status).toBe(0);
