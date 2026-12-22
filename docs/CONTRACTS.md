@@ -47,8 +47,12 @@ order is (tasks and messages are sorted, lanes follow configuration order).
 
 **Exit codes.** `0` success, including a queued control without `--wait` and an
 `applied` or `noop` `--wait` outcome; `1` operational failure, invalid local
-input, unconfigured project (except `doctor`, see below) or release-pin
-mismatch; `2` a supervisor
+input (including a flag that does not apply to the command, or a boolean flag
+given anything but `true`), a command that needs a configuration on an
+unconfigured project (`start`, `retry` and `resolve` with `--lane`, `resume`
+with `--lane`; read-only commands such as `status`, `task list`, `agent list`,
+`monitor --status`, `agents inbox` and `watchdog status` exit `0`) or
+release-pin mismatch; `2` a supervisor
 `refused` or `invalid` outcome under `--wait`, or, for `doctor`, a diagnosed
 problem (the JSON report is still printed to stdout). The meaning of `2` depends
 on the command; `doctor` on an unconfigured project exits `2` with
@@ -56,11 +60,28 @@ on the command; `doctor` on an unconfigured project exits `2` with
 `--wait`; `124` a `--wait` timeout, where the command remains queued and may
 still apply.
 
+**Help and new fields.** `COMMAND --help`, `COMMAND -h` and `help COMMAND`
+print that command's forms on stdout and exit `0` without touching the project.
+`init` carries `next` (suggested commands). Before the first start `status.view`
+is `null` unless controls are queued, in which case it lists them with
+`supervisor.observed: "not-started"` (`intent: null`). `observed` is `dead` when
+the recorded supervisor PID no longer exists, even with a fresh heartbeat.
+`start` prints a banner on stderr once it is running.
+
+**Unusable policy.** When `crewplane.json` cannot be loaded, `status`, `stop`,
+`pause` and `cancel` still run (with a warning on stderr) against the same
+control directory, and `doctor` reports `POLICY_INVALID`. Every other command,
+including the widening controls, fails.
+
 **Doctor.** `doctor` never aborts on a failed check: each failure becomes an
 entry in `problems` (`{code, lane?, message}`), `ok` is `problems.length === 0`,
 and the exit code is `0` when `ok` and `2` otherwise, with the report on stdout
 either way. `message` is a fixed validation message, never raw engine text.
-`code` is a closed set: `CONFIG_MISSING` (not configured), `CONFIG_INVALID`
+`code` is a closed set: `POLICY_INVALID` (`crewplane.json` cannot be loaded),
+`BINDING_INVALID` (the store and control directory do not match, so `start` would
+refuse; `CONFIG_MISSING` is then omitted), `STATE_INVALID` (`state.json` or
+`desired.json` in the control directory is unreadable or invalid),
+`CONFIG_MISSING` (not configured), `CONFIG_INVALID`
 (unreadable or invalid configuration, or a lane that is not a plain object or
 names an unsupported harness), `BINARY_MISSING` (no binary configured, or the
 path does not exist), `BINARY_INVALID` (not a string, relative, or not a regular

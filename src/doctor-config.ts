@@ -1,7 +1,13 @@
+import { lstatSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "./contracts.ts";
-import { checkControlDirectory, legacySupervisorDirectory } from "./control.ts";
+import {
+  type BindingIdentity,
+  checkBinding,
+  checkControlDirectory,
+  legacySupervisorDirectory,
+} from "./control.ts";
 import {
   type BinaryProbe,
   type DoctorProblem,
@@ -10,6 +16,7 @@ import {
   failureMessage,
   inspectBinary,
 } from "./doctor.ts";
+import { validState } from "./engine/control-policy.ts";
 import {
   harnessCapabilities,
   instructionFileProblem,
@@ -277,4 +284,54 @@ export async function inspectConfiguration(input: {
     lanesTruncated,
     problemsTruncated,
   };
+}
+
+/** A regular file holding JSON that passes `valid`, or no file at all. */
+function usableJson(path: string, valid: (value: unknown) => boolean) {
+  try {
+    return (
+      lstatSync(path).isFile() && valid(JSON.parse(readFileSync(path, "utf8")))
+    );
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
+ * The checks `start` and `status` make beyond the configuration: the store is
+ * bound to this control directory and the supervisor's files are readable.
+ */
+export function inspectSupervisorFiles(input: {
+  store: string;
+  controlDir: string;
+  identity: BindingIdentity;
+  legacyLayout: boolean;
+}): DoctorProblem[] {
+  const { controlDir } = input;
+  try {
+    checkControlDirectory(controlDir);
+  } catch {
+    return []; // Already reported with the configuration.
+  }
+  const problems: DoctorProblem[] = [];
+  // An older layout has no binding yet; `migrate` creates it.
+  if (!input.legacyLayout)
+    try {
+      checkBinding(input.store, controlDir, input.identity);
+    } catch (error) {
+      problems.push({
+        code: "BINDING_INVALID",
+        message: failureMessage(error, "Control binding cannot be verified"),
+      });
+    }
+  for (const [name, valid] of [
+    ["state.json", validState],
+    ["desired.json", (v: unknown) => typeof v === "object" && v !== null],
+  ] as const)
+    if (!usableJson(join(controlDir, name), valid))
+      problems.push({
+        code: "STATE_INVALID",
+        message: `${name} in the control directory is unreadable or invalid; inspect before recovery`,
+      });
+  return problems;
 }

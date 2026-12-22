@@ -127,9 +127,16 @@ export function projectPolicy(
   try {
     raw = JSON.parse(readPolicyFile(`${root}/crewplane.json`));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { ...defaultPolicy };
-    throw new Error("Invalid crewplane.json");
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return { ...defaultPolicy };
+    // Name the failure class only: parser text can echo file content.
+    throw new Error(
+      error instanceof SyntaxError
+        ? "Invalid crewplane.json: not valid JSON"
+        : code
+          ? `Invalid crewplane.json: cannot be read (${code})`
+          : "Invalid crewplane.json",
+    );
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new Error("Invalid project policy");

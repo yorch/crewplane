@@ -8,6 +8,9 @@ import { binarySafetyProblem, type SafetyCheck } from "./binary-safety.ts";
  * code is a documented contract change (docs/CONTRACTS.md).
  */
 export type DoctorProblemCode =
+  | "POLICY_INVALID"
+  | "BINDING_INVALID"
+  | "STATE_INVALID"
   | "CONFIG_MISSING"
   | "CONFIG_INVALID"
   | "BINARY_MISSING"

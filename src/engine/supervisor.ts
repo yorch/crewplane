@@ -473,6 +473,8 @@ export async function serve(
     store?: string;
     gitCommon?: string;
     readBoard?: typeof snapshot;
+    /** Called once, after startup checks passed and state reports running. */
+    onStarted?: () => void;
     writeState?: typeof publishJson;
     runTimeoutMs?: number;
     cleanupGraceMs?: number;
@@ -678,6 +680,7 @@ export async function serve(
     const initial = await readBoard(config.root);
 
     await save();
+    options.onStarted?.();
     let stopRecorded = false;
     while (!state.draining || children.size) {
       if (signal.aborted && !stopRecorded) {
