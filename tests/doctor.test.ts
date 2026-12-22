@@ -63,7 +63,9 @@ function project() {
   git("init", "-q", "--initial-branch=main");
   git("config", "user.name", "Synthetic");
   git("config", "user.email", "fixture@example.invalid");
-  writeFileSync(join(root, "seed.txt"), "seed\n");
+  // The task the configuration allows has a committed card.
+  mkdirSync(join(root, "tasks"));
+  writeFileSync(join(root, "tasks", "CP-1.md"), "# CP-1: Seed\n");
   git("add", ".");
   git("commit", "-qm", "test: seed");
   const tools = join(outer, "tools");

@@ -68,7 +68,7 @@ function taskCard(task) {
   );
   card.dataset.taskId = task.id;
   const head = el("div", undefined, "card-head");
-  head.append(el("span", task.id, "mono card-id"), taskBadge(task.state));
+  head.append(el("span", task.id, "mono card-id"), taskBadge(task.state, task));
   const body = el("div", undefined, "card-body");
   const title = el("h3", undefined, "card-title");
   const anchor = link(
@@ -209,7 +209,7 @@ function renderTaskDetail() {
   const titleLine = el("div", undefined, "detail-tags");
   titleLine.append(
     el("span", task.id, "mono"),
-    taskBadge(task.state),
+    taskBadge(task.state, task),
     el("span", `Phase ${task.phase}`, "badge tone-neutral"),
   );
   header.append(
@@ -224,7 +224,7 @@ function renderTaskDetail() {
   if (live?.status) {
     progress.append(
       fields([
-        ["Reported", progressBadge(live.status.state, true)],
+        ["Reported", progressBadge(live.status.state, true, task)],
         ["Updated", timeEl(live.status.at)],
         ["Commit", live.status.commit],
       ]),

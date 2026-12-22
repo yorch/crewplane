@@ -63,6 +63,16 @@ export function noteList(items) {
   return list;
 }
 
+/** One command to run in a terminal, with a copy button. */
+export function commandLine(command, what) {
+  const node = el("div", undefined, "command-line");
+  node.append(
+    el("code", command, "command-text"),
+    copyButton(command, { key: command, what }),
+  );
+  return node;
+}
+
 function commandItem(step, scope) {
   const item = el("li", undefined, "command-item");
   const body = el("div", undefined, "command-body");

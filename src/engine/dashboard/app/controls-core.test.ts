@@ -7,6 +7,7 @@ import {
   kinds,
   plan,
   requestBody,
+  supervisorWarning,
 } from "./controls-core.js";
 
 const run = "1794100000001-00000000-0000-4000-8000-000000000001";
@@ -141,4 +142,16 @@ it("says when an agent at its hourly limit can start after a retry", () => {
   expect(
     explainOutcome({ outcome: "stale", reason: "RETRY" }, "10:42"),
   ).not.toContain("10:42");
+});
+
+it("warns only about commands that a restart would refuse", () => {
+  for (const state of ["stopped", "not-started"])
+    expect(supervisorWarning("nudge", state)).toContain("crewplane start");
+  expect(supervisorWarning("resolve-approve", "stale")).toContain(
+    "crewplane status",
+  );
+  for (const kind of ["pause", "cancel"])
+    expect(supervisorWarning(kind, "stopped")).toBeNull();
+  for (const state of ["running", "draining", undefined])
+    expect(supervisorWarning("nudge", state)).toBeNull();
 });

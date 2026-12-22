@@ -15,7 +15,7 @@ export const COMMANDS = {
   configure: {
     command: "crewplane configure --file PATH",
     label: "Install a configuration file",
-    why: "Validates and installs a configuration you wrote. Replace PATH with your file.",
+    why: "Validates and installs a configuration you wrote. Replace PATH with your file. It is refused while the supervisor runs.",
   },
   endRuns: {
     command: "crewplane cancel --all true",
@@ -31,6 +31,11 @@ export const COMMANDS = {
     command: "crewplane recover",
     label: "Go on without a damaged state file",
     why: "Explains what is wrong and what would be lost. It changes nothing without --confirm true.",
+  },
+  stop: {
+    command: "crewplane stop",
+    label: "Stop the supervisor first",
+    why: "A configuration can be installed only while it is stopped. Running agents finish their current run.",
   },
   start: {
     command: "crewplane start",
@@ -188,6 +193,22 @@ export const supervisorIdle = (state) =>
  * order). `supervisor` is the snapshot's supervisor state, when known.
  */
 export function nextSteps(config, supervisor) {
+  return stopFirst(plannedSteps(config, supervisor), supervisor);
+}
+/** Setup and configure are refused while a supervisor runs: say so in order. */
+export function stopFirst(commands, supervisor) {
+  const at = commands.findIndex(
+    (step) => step === COMMANDS.setup || step === COMMANDS.configure,
+  );
+  if (at < 0 || !["running", "stale"].includes(supervisor)) return commands;
+  return [
+    ...commands.slice(0, at),
+    COMMANDS.stop,
+    ...commands.slice(at),
+    ...(commands.includes(COMMANDS.start) ? [] : [COMMANDS.start]),
+  ];
+}
+function plannedSteps(config, supervisor) {
   if (!config) return [];
   if (config.state === "invalid") return [COMMANDS.doctor, COMMANDS.configure];
   if (config.state === "not-configured")

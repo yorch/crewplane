@@ -19,6 +19,7 @@ import {
 } from "../migrate.ts";
 import {
   discoverProject,
+  policyError,
   projectPolicy,
   validId,
   validTaskId,
@@ -184,16 +185,33 @@ export function createDashboard(
   });
   const routes = assetRoutes();
   const guard = createControlGuard(options.controlGuard);
-  const unreadable =
-    "Could not read coordination data. Check task cards and local board, then retry.";
+  // Names the cause when it is one of our own fixed texts; anything else could
+  // carry a path or file content.
+  const unreadable = (error: unknown) => {
+    const policy = policyError(root);
+    if (policy)
+      return `The project policy cannot be used. ${policy}. Fix crewplane.json; this page then recovers by itself.`;
+    if (
+      error instanceof Error &&
+      (error as NodeJS.ErrnoException).code === "RECORD_UNREADABLE"
+    )
+      return `${error.message}. The board cannot be read until it is repaired.`;
+    return "Could not read coordination data. Check task cards and local board, then retry.";
+  };
+  let liveProblem = "";
   // One computation serves every event-stream client; it only runs while a
   // client is connected. The hash ignores `updatedAt` so an unchanged board
   // never produces a push.
   const live = createLiveHub({
     ...options.live,
-    errorMessage: unreadable,
+    get errorMessage() {
+      return liveProblem;
+    },
     compute: async () => {
-      const full = await dashboardView(root);
+      const full = await dashboardView(root).catch((error) => {
+        liveProblem = unreadable(error);
+        throw error;
+      });
       const { updatedAt: _updatedAt, ...content } = full;
       return {
         hash: sha256Hex(JSON.stringify(content)),
@@ -674,12 +692,12 @@ export function createDashboard(
         let full: Awaited<ReturnType<typeof dashboardView>>;
         try {
           full = await dashboardView(root);
-        } catch {
+        } catch (error) {
           // Still a failure to every client; the page also gets the agents.
           const supervision = await supervisionView(root);
           response.writeHead(503).end(
             JSON.stringify({
-              error: unreadable,
+              error: unreadable(error),
               ...(supervision ? { supervision } : {}),
             }),
           );
@@ -929,10 +947,10 @@ export function createDashboard(
       }
       response.setHeader("Content-Type", `${route.type}; charset=utf-8`);
       response.end(embeddedAssets[route.name]);
-    } catch {
+    } catch (error) {
       response
         .writeHead(503, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ error: unreadable }));
+        .end(JSON.stringify({ error: unreadable(error) }));
     }
   });
   // Event streams never end on their own: close them with the server, then

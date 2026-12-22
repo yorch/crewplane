@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -1319,6 +1321,28 @@ describe("GET /api/events", () => {
       await junk.waitFor((t) => t.includes("event: snapshot"));
     } finally {
       junk.close();
+    }
+  });
+
+  it("names a broken policy or board record, without its content or path", async () => {
+    const policy = join(root, "crewplane.json");
+    const before = existsSync(policy) ? readFileSync(policy, "utf8") : null;
+    const errorOf = async (path: string) => {
+      const response = await get(path);
+      expect(response.status).toBe(503);
+      const { error } = (await response.json()) as { error: string };
+      expect(error).not.toContain(root);
+      return error;
+    };
+    writeFileSync(policy, "{ SENTINEL");
+    try {
+      const text =
+        "The project policy cannot be used. Invalid crewplane.json: not valid JSON. Fix crewplane.json; this page then recovers by itself.";
+      expect(await errorOf("/api/snapshot")).toBe(text);
+      expect(await errorOf("/api/config")).toBe(text);
+    } finally {
+      if (before === null) rmSync(policy);
+      else writeFileSync(policy, before);
     }
   });
 

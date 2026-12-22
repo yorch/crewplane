@@ -1,3 +1,4 @@
+import { answerCommand } from "./answer-core.js";
 import { badge } from "./badges.js";
 import { decisionBlock } from "./controls.js";
 import {
@@ -38,6 +39,7 @@ import {
 import { hrefFor } from "./route.js";
 import { $, hooks, store } from "./store.js";
 import { timeEl } from "./time.js";
+import { commandLine } from "./view-parts.js";
 
 // The messages this page can show: the snapshot's bounded window plus whatever
 // was paged in. Search, filters and thread lookups work on these only; the
@@ -545,6 +547,7 @@ function renderThreadDetail(index) {
     card.append(meta);
     if (openIds.has(message.id))
       card.append(el("p", "Awaiting answer", "text-warning"));
+    const answer = openIds.has(message.id) ? answerCommand(message) : null;
     if (message.replyTo && !index.byId.has(message.replyTo)) {
       // "Gone" only when the server read the whole thread and the parent
       // is not in it; until then it is just not loaded (and a failed read
@@ -583,6 +586,18 @@ function renderThreadDetail(index) {
       extras.push(`Review commit ${message.reviewCommit}`);
     if (message.assignmentId) extras.push(`Assignment ${message.assignmentId}`);
     if (extras.length) card.append(el("p", extras.join(" · "), "note mono"));
+    if (answer) {
+      const how = el("div", undefined, "answer-command");
+      how.append(
+        el(
+          "p",
+          `To answer as ${message.to === "all" ? "one of your agents" : message.to}, run this in the project's terminal with your own text:`,
+          "note",
+        ),
+        commandLine(answer, "the answer command"),
+      );
+      card.append(how);
+    }
     item.append(card);
     list.append(item);
   }

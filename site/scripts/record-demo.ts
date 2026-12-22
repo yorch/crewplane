@@ -230,7 +230,9 @@ for (const [id, owner] of cards) {
     "normal",
   );
   if (id === "API-101") {
-    type(`crewplane agents assign --task ${id} --owner ${owner} --ref main`);
+    type(
+      `crewplane agents assign --agent captain --task ${id} --owner ${owner} --ref main --text "Approved scope"`,
+    );
     const a = JSON.parse(assigned.stdout);
     show(
       JSON.stringify(

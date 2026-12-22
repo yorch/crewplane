@@ -44,6 +44,14 @@ export function tasksNotAllowed(tasks, lanes) {
   );
 }
 
+/** An agent on hold whose current run is not over yet. */
+export const holdPending = (agent) =>
+  agent.held === true && ["running", "stale"].includes(agent.status);
+
+/** A blocked task whose owner saved a checkpoint instead of reporting a block. */
+export const isCheckpointed = (task) =>
+  task?.state === "blocked" && task.live?.status?.checkpointed === true;
+
 /** An agent that would be free to run but has used up its hourly runs. */
 export const atHourlyLimit = (agent) =>
   agent.status === "idle" && agent.scheduling?.code === "RATE_LIMITED";

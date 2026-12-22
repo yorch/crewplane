@@ -11,12 +11,17 @@ import { $, store } from "./store.js";
 import { date, timeEl } from "./time.js";
 import { commandList } from "./view-parts.js";
 
+/** Live regions: rewriting one with the same state would announce it again. */
+function showHealth(id, state) {
+  const node = $(id);
+  if (node.dataset.state === state) return;
+  node.dataset.state = state;
+  node.replaceChildren(healthBadge(state));
+}
 export function renderSystem() {
   const headless = store.data.headless;
   const left = unsupervisedText(headless);
-  $("headless-status").replaceChildren(
-    healthBadge(headless?.state ?? "not-started"),
-  );
+  showHealth("headless-status", headless?.state ?? "not-started");
   const reload = headless?.configReload;
   const rows = headless?.checkedAt
     ? [
@@ -89,6 +94,16 @@ export function renderSystem() {
           commandList([COMMANDS.start], "system"),
         ]
       : []),
+    ...(!left && headless?.state === "stale"
+      ? [
+          el(
+            "p",
+            "The supervisor has stopped reporting. If it is no longer running, start it again: that is refused while another one still runs.",
+            "note",
+          ),
+          commandList([COMMANDS.status, COMMANDS.start], "system"),
+        ]
+      : []),
   );
   const budgets = headless?.budgets;
   $("headless-budgets").replaceChildren(
@@ -115,9 +130,7 @@ export function renderSystem() {
   if (notice) $("headless-budgets").append(notice);
   const monitor = store.data.monitor;
   const watchdog = store.data.watchdog;
-  $("monitor-status").replaceChildren(
-    healthBadge(monitor?.state ?? "not-started"),
-  );
+  showHealth("monitor-status", monitor?.state ?? "not-started");
   $("monitor-note").textContent = monitor?.checkedAt
     ? `Last watcher check: ${date(monitor.checkedAt)}. ${monitor.error ?? "Reports are observations; agents still post their own progress and answers."}`
     : "Start with crewplane monitor. The dashboard continues reading the live board independently.";
@@ -136,9 +149,7 @@ export function renderSystem() {
       alertNode(`${alert.agent} · ${alert.task ?? "General"} · ${alert.text}`),
     ),
   );
-  $("watchdog-status").replaceChildren(
-    healthBadge(watchdog?.state ?? "unavailable"),
-  );
+  showHealth("watchdog-status", watchdog?.state ?? "unavailable");
   $("watchdog-note").replaceChildren(
     fields([
       ["Last check", watchdog?.checkedAt ? timeEl(watchdog.checkedAt) : null],

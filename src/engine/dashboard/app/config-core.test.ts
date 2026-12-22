@@ -119,6 +119,7 @@ it("only ever suggests the fixed commands", () => {
     "crewplane cancel --all true",
     "crewplane status",
     "crewplane recover",
+    "crewplane stop",
     "crewplane start",
     "crewplane doctor",
   ]);
@@ -329,4 +330,20 @@ it("suggests starting the supervisor only when it is not running and the configu
       "stopped",
     ),
   ).toEqual([COMMANDS.doctor, COMMANDS.setup, COMMANDS.start]);
+});
+
+it("puts stopping first when a running supervisor would refuse the step", () => {
+  const steps = (state: string, supervisor: string) =>
+    nextSteps({ state, problems: [] }, supervisor).map(
+      (step: { command: string }) => step.command,
+    );
+  expect(steps("invalid", "running")).toEqual([
+    "crewplane doctor",
+    "crewplane stop",
+    "crewplane configure --file PATH",
+    "crewplane start",
+  ]);
+  expect(steps("not-configured", "running")[0]).toBe("crewplane stop");
+  expect(steps("invalid", "stopped")).not.toContain("crewplane stop");
+  expect(steps("valid", "running")).toEqual(["crewplane doctor"]);
 });

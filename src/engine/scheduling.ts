@@ -99,7 +99,10 @@ export interface SchedulingTask {
   id: string;
   owner: string;
   state: string;
-  live?: { accepted?: unknown } | null;
+  live?: {
+    accepted?: unknown;
+    status?: { checkpointed?: boolean } | null;
+  } | null;
 }
 export function schedulingReason(
   task: SchedulingTask,
@@ -121,6 +124,11 @@ export function schedulingReason(
     return result(
       "coordinator-disposition",
       "Submitted; coordinator review/integration disposition is pending",
+    );
+  if (task.state === "blocked" && task.live?.status?.checkpointed)
+    return result(
+      "checkpointed",
+      "Owner saved a checkpoint and stopped; see its handoff note",
     );
   if (task.state === "blocked")
     return result(

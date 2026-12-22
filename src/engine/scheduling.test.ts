@@ -197,3 +197,15 @@ it("knows a task is excluded only when no allowlist names it", () => {
   s.running = false;
   expect(taskAllowed("P0-20", s, { ...cfg, allowedTasks: [] })).toBe(false);
 });
+
+it("tells a checkpoint from a reported block", () => {
+  const code = (checkpointed: boolean) =>
+    schedulingReason(
+      { ...task, state: "blocked", live: { status: { checkpointed } } },
+      state(),
+      cfg,
+      now,
+    ).code;
+  expect(code(true)).toBe("checkpointed");
+  expect(code(false)).toBe("dependency-blocked");
+});

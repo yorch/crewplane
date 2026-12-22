@@ -16,6 +16,7 @@ import {
   reloadNote,
   rolesNote,
   stateInfo,
+  stopFirst,
   truncationNotes,
 } from "./config-core.js";
 import { copyButton } from "./copy.js";
@@ -89,6 +90,8 @@ function problemItem(problem) {
     run.append(el("code", step.command, "command-text"));
   });
   body.append(run);
+  if (stopFirst(info.commands, store.data?.headless?.state) !== info.commands)
+    body.append(el("p", "Stop the supervisor first (crewplane stop).", "note"));
   item.append(head, body);
   return item;
 }

@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   atHourlyLimit,
   currentMonitorAlerts,
+  holdPending,
+  isCheckpointed,
   tasksNotAllowed,
 } from "./attention-core.js";
 
@@ -61,4 +63,18 @@ it("calls an agent limited only when nothing else stops it", () => {
   expect(atHourlyLimit({ status: "running", scheduling })).toBe(false);
   expect(atHourlyLimit({ status: "standby", scheduling })).toBe(false);
   expect(atHourlyLimit({ status: "idle" })).toBe(false);
+});
+
+it("names a hold only while the agent still runs, and a checkpoint only when saved", () => {
+  expect(holdPending({ held: true, status: "running" })).toBe(true);
+  expect(holdPending({ held: true, status: "paused" })).toBe(false);
+  expect(holdPending({ status: "running" })).toBe(false);
+  const task = (state: string, checkpointed?: boolean) => ({
+    state,
+    live: { status: { checkpointed } },
+  });
+  expect(isCheckpointed(task("blocked", true))).toBe(true);
+  expect(isCheckpointed(task("blocked"))).toBe(false);
+  expect(isCheckpointed(task("working", true))).toBe(false);
+  expect(isCheckpointed(undefined)).toBe(false);
 });

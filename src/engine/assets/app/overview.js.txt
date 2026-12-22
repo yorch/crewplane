@@ -2,6 +2,8 @@ import { agentRecords } from "./agents.js";
 import {
   atHourlyLimit,
   currentMonitorAlerts,
+  holdPending,
+  isCheckpointed,
   tasksNotAllowed,
 } from "./attention-core.js";
 import { needsAttention } from "./audit-core.js";
@@ -166,6 +168,15 @@ function attentionItems() {
         firstLine(lane.reason, 120),
         hrefFor("agents", { agent: lane.lane }),
       );
+    else if (holdPending(lane))
+      add(
+        2,
+        "warning",
+        "Agent",
+        `${lane.lane} is on hold and still running`,
+        "It finishes the current run and starts nothing more until the hold is lifted.",
+        hrefFor("agents", { agent: lane.lane }),
+      );
     else if (atHourlyLimit(lane))
       add(
         2,
@@ -197,11 +208,12 @@ function attentionItems() {
       );
   }
   for (const task of store.data.tasks) {
+    const checkpoint = isCheckpointed(task);
     if (task.state === "blocked")
       add(
         3,
-        "danger",
-        "Blocked",
+        checkpoint ? "warning" : "danger",
+        checkpoint ? "Checkpoint" : "Blocked",
         `${task.id} · ${taskTitle(task)}`,
         firstLine(task.live?.status?.text, 120) || `Owner ${task.owner}`,
         hrefFor("tasks", { task: task.id }),

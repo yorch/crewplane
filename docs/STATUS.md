@@ -281,3 +281,9 @@ Covered by `src/engine/dashboard/app/attention-core.test.ts`, `src/engine/schedu
 ## Private failure logs
 
 A failed run's reason said "inspect private log", but no log, exit code or signal was kept. The reason now says how the run ended and names a private log with the end of the harness's error output (docs/USAGE.md, "Why an agent's run failed"). Verified with fake harnesses by `src/engine/failure-log.test.ts`, `src/engine/supervisor.lifecycle.test.ts` and `src/engine/dashboard/headless.test.ts`. Limits: harnesses that report errors only on standard output leave no log, removal of credentials covers only values Crewplane passed itself, and real harnesses were not run.
+
+## Setup and guidance findings
+
+The medium findings of the persona validation: setup mistakes that `doctor` passed (unknown policy keys, allowed tasks without a committed card, a damaged board record), raw git errors, advice that failed when followed, a dashboard that misnamed the fault, a hold or a checkpoint shown as something else, commands to a stopped supervisor that were always refused, a message list that jumped, and touch layouts. The overflow of the usage page on tablets had already been fixed; a test now guards it.
+
+Covered by `tests/quickstart.test.ts` (runs the quick start of docs/USAGE.md as written, except for the wizard and the launch), `tests/control-cli.test.ts` (from source and compiled), `src/engine/dashboard-api.test.ts`, the `*-core.test.ts` files of the dashboard and `tests/dashboard-guidance-browser.test.ts` in Chromium. Not verified: real harnesses, real phones or screen readers, Safari and Firefox.

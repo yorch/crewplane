@@ -42,6 +42,7 @@ import {
   let viewActive = false;
   let filterKey = null;
   let urlRun = null;
+  let revealRun = null;
   const buttons = new Map();
   const runs = new Map();
   // Timeline tools: type chips, text search, the run header for exports and
@@ -538,11 +539,20 @@ import {
     button.append(title, meta);
     button.addEventListener("click", () => {
       const nav = window.crewplane;
+      if (run.runId === selected) return showTimeline();
+      revealRun = run.runId;
       nav.navigate(
         nav.hrefFor("runs", { ...nav.route.params, run: run.runId }),
       );
     });
     return button;
+  }
+  // On a narrow screen the timeline opens below the list, out of sight.
+  function showTimeline() {
+    if (!window.matchMedia("(max-width: 1100px)").matches) return;
+    const heading = get("timeline-heading");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start" });
   }
   const isFiltered = () => filterKey !== JSON.stringify(["", "", ""]);
   function renderHistory() {
@@ -726,8 +736,12 @@ import {
     }
     if (filtersChanged || runChanged) {
       urlRun = run;
-      if (run && RUN_ID.test(run)) selectRun(run);
-      else if (runChanged) {
+      if (run && RUN_ID.test(run)) {
+        selectRun(run);
+        // After the page has settled on the new route.
+        if (run === revealRun) requestAnimationFrame(showTimeline);
+        revealRun = null;
+      } else if (runChanged) {
         selected = null;
         resetTimeline();
         if (run) timelinePlaceholder("Unknown run id");

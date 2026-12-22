@@ -12,6 +12,7 @@ export type DoctorProblemCode =
   | "BINDING_INVALID"
   | "STATE_INVALID"
   | "STORE_UNREADABLE"
+  | "BOARD_INVALID"
   | "AGENTS_UNSUPERVISED"
   | "CONFIG_MISSING"
   | "CONFIG_INVALID"
@@ -24,6 +25,8 @@ export type DoctorProblemCode =
   | "CACHE_DIR_INVALID"
   | "LEGACY_LAYOUT"
   | "INSTRUCTIONS_GLOBAL_UNAVAILABLE"
+  | "POLICY_UNKNOWN_KEYS"
+  | "TASK_CARDS_MISSING"
   | "TASKS_NOT_ALLOWED";
 
 export interface DoctorProblem {
