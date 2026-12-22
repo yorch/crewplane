@@ -115,7 +115,7 @@ it("accepts the source only after it is integrated into primary and serializes a
     writeFileSync(
       join(store, "board-mutation.lock"),
       JSON.stringify({
-        pid: process.pid,
+        pid: process.ppid,
         token: "11111111-1111-4111-8111-111111111111",
       }),
       { mode: 0o600 },
