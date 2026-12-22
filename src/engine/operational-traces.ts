@@ -715,8 +715,14 @@ export async function createTraceStore(
         const emit = (event: TraceInput) => {
           queue = queue
             .catch(() => {})
-            .then(() =>
-              withProcessLock(`${root}.lock`, async () => {
+            .then(async () => {
+              // The event cap is final, so later events are only counted (and
+              // persisted by finish): no lock, prune or fsync per dropped one.
+              if (meta.truncated && meta.events >= limits.maxEvents) {
+                meta.omitted++;
+                return;
+              }
+              await withProcessLock(`${root}.lock`, async () => {
                 const e = project(meta, event, meta.events + 1);
                 const line = `${JSON.stringify(e)}\n`;
                 const capacity = await prune();
@@ -747,8 +753,8 @@ export async function createTraceStore(
                 meta.events++;
                 meta.bytes += Buffer.byteLength(line);
                 await atomic(meta);
-              }),
-            );
+              });
+            });
           return queue;
         };
         return {

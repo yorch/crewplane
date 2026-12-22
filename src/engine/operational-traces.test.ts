@@ -2,6 +2,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -11,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { withProcessLock } from "../process-lock.ts";
 import { createTraceStore, nativeTrace } from "./operational-traces.ts";
 
 const run = (n = 1) => `179410000000${n}-00000000-0000-4000-8000-000000000001`;
@@ -492,3 +494,31 @@ it("recovers publishJson temporaries, pages without a false cursor and records p
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("drops events past the cap without waiting for the store lock and counts them at finish", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-traces-"));
+  try {
+    const store = await createTraceStore(root, { maxEvents: 2 });
+    const writer = await store.begin({
+      runId: run(),
+      lane: "visual",
+      task: "P1-07",
+      harness: "pi",
+    });
+    for (let i = 0; i < 3; i++) await writer.emit({ kind: "assistant" });
+    expect((await store.tail(run())).meta.truncated).toBe(true);
+    // While another writer holds the store lock, dropped events must not queue
+    // behind it.
+    await withProcessLock(`${await realpath(root)}.lock`, async () => {
+      for (let i = 0; i < 50; i++) await writer.emit({ kind: "assistant" });
+    });
+    await writer.finish("finished", "ready");
+    const { meta, events } = await store.tail(run());
+    expect(events).toHaveLength(2);
+    // 1 first drop + 50 + the closing event.
+    expect(meta.omitted).toBe(52);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(`${root}.lock`, { force: true });
+  }
+}, 8000);
