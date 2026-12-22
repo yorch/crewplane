@@ -200,7 +200,7 @@ A task's `state` is `cancelled` when it was never assigned and its card's status
 
 ### `task list` `unassigned` and scheduling code `checkpointed` (additive)
 
-`task list` adds `unassigned`: `{task, title, owner}` for each open card without an assignment, or `null` when the cards cannot be read. A blocked task whose owner used `agents checkpoint` has `scheduling.code` `checkpointed`; its `state` stays `blocked`.
+`task list` adds `unassigned`: `{task, title, owner}` for each open card without an assignment, or `null` when the cards cannot be read. A blocked task whose owner used `agents checkpoint` has `scheduling.code` `checkpointed`; its `state` stays `blocked`. A snapshot lane has `held`: whether an operator hold covers it, also while its `status` is still `running`.
 
 ### Snapshot lane `lastExit` and state `exitSignal`, `failureLog` (additive)
 

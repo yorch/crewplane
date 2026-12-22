@@ -220,6 +220,8 @@ export function projectHeadless(
         lane,
         enabled,
         status,
+        // Also while it still runs: `status` alone would hide the hold.
+        held,
         reportedProcessStatus: r?.status ?? null,
         // Why it is paused, so that a failure is not listed like a hold.
         pauseKind:

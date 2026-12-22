@@ -4,6 +4,8 @@
 // Every button opens a confirmation dialog, posts to POST /api/control and then
 // shows the single outcome the supervisor records in the control log. All text
 // is set with textContent; the server stays the authority.
+
+import { resolveCommand } from "./answer-core.js";
 import { controlFetch, hasControlsToken, refresh } from "./api.js";
 import {
   errorText,
@@ -13,12 +15,14 @@ import {
   noteCount,
   plan,
   requestBody,
+  supervisorWarning,
 } from "./controls-core.js";
 import { decisionFor, pendingDecisions, requestBlock } from "./decisions.js";
 import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
 import { $, hooks, store } from "./store.js";
 import { date } from "./time.js";
+import { commandLine } from "./view-parts.js";
 
 const view = { enabled: false, data: null, signature: "", loading: false };
 let checked = false;
@@ -245,6 +249,9 @@ export function decisionBlock(headingTag = "h3") {
         );
       }
       row.append(buttons);
+    } else {
+      const command = resolveCommand(lane, t);
+      if (command) row.append(commandLine(command, "the approval command"));
     }
     list.append(row);
   }
@@ -253,7 +260,7 @@ export function decisionBlock(headingTag = "h3") {
     box.append(
       el(
         "p",
-        "This page is read-only. Answer with crewplane resolve, or from the controls URL that crewplane dashboard --controls true prints.",
+        "This page is read-only. Run the command in the project's terminal with your own note (use --deny true to refuse), or answer from the controls URL that crewplane dashboard --controls true prints.",
         "note",
       ),
     );
@@ -384,6 +391,13 @@ function openDialog(p, key, decision) {
     described.unshift("control-request");
   }
   nodes.push(effect);
+  const warning = supervisorWarning(p.kind, store.data?.headless?.state);
+  if (warning) {
+    const node = el("p", warning, "agent-callout control-warning");
+    node.id = "control-warning";
+    nodes.push(node);
+    described.push(node.id);
+  }
   d.setAttribute("aria-describedby", described.join(" "));
   if (facts.children.length) nodes.push(facts);
   let note = null;
@@ -502,9 +516,10 @@ function openDialog(p, key, decision) {
   };
   const queued = (answer) => {
     phase = "done";
+    const text = drafts.get(draftKey(p));
     drafts.delete(draftKey(p));
     if (showing()) d.close();
-    track(p, answer, moveToFeedback());
+    track(p, answer, moveToFeedback(), text);
   };
   const refused = (text) => {
     phase = "idle";
@@ -688,7 +703,11 @@ async function logAfter(after) {
  * Follows a request to its recorded outcome. Without an `afterSeq` the answer
  * was lost, so whether the command was queued at all is not known either.
  */
-async function track(p, answer, item) {
+async function track(p, answer, item, text) {
+  // A note that was not applied is offered again, unless a newer one is there.
+  const keepNote = () => {
+    if (text && !drafts.has(draftKey(p))) drafts.set(draftKey(p), text);
+  };
   const id = answer.id;
   const known = Number.isSafeInteger(answer.afterSeq);
   const waiting = known
@@ -711,6 +730,7 @@ async function track(p, answer, item) {
       // Delivered after all: offering the same note again would queue a copy.
       if (["applied", "noop"].includes(entry.outcome))
         drafts.delete(draftKey(p));
+      else keepNote();
       item.say(
         `${subject(p)} — ${explainOutcome(entry, limitedUntil(p.context?.lane))}`,
         entry.outcome,
@@ -720,6 +740,7 @@ async function track(p, answer, item) {
       return;
     }
   }
+  keepNote();
   item.say(
     known
       ? `${subject(p)} — still queued after 30 seconds. The supervisor may not be running; if it is started later this command is refused as out of date.`

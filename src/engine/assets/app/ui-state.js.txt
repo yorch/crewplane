@@ -7,6 +7,22 @@ const keyed = (key) => [
   ...(activeView()?.querySelectorAll(`[data-focus-key="${CSS.escape(key)}"]`) ??
     []),
 ];
+/**
+ * The first message row in view and where it is. New messages are listed above
+ * it, so restoring the page offset alone would move what is being read.
+ */
+function rowInView() {
+  if (window.scrollY <= 0) return null;
+  for (const node of activeView()?.querySelectorAll("[data-message-id]") ??
+    []) {
+    const { top, height } = node.getBoundingClientRect();
+    if (height && top >= 0)
+      return top < window.innerHeight
+        ? { id: node.dataset.messageId, top }
+        : null;
+  }
+  return null;
+}
 export function captureUi() {
   const active = document.activeElement;
   let focusKey = null;
@@ -25,6 +41,7 @@ export function captureUi() {
     summaryKey,
     x: window.scrollX,
     y: window.scrollY,
+    row: rowInView(),
     open: new Set(
       [...document.querySelectorAll("details[open][data-key]")].map(
         (node) => node.dataset.key,
@@ -61,4 +78,10 @@ export function restoreUi(ui) {
     target?.focus({ preventScroll: true });
   }
   window.scrollTo(ui.x, ui.y);
+  if (!ui.row) return;
+  const row = activeView()?.querySelector(
+    `[data-message-id="${CSS.escape(ui.row.id)}"]`,
+  );
+  const rect = row?.getBoundingClientRect();
+  if (rect?.height) window.scrollBy(0, rect.top - ui.row.top);
 }

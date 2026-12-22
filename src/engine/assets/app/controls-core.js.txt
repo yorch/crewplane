@@ -98,6 +98,20 @@ export function plan(kind, context) {
   };
 }
 
+/**
+ * What to know before sending while nothing supervises, or null. Only a pause
+ * outlives a restart; the supervisor refuses every other older command.
+ * Cancelling still ends agents that were left running.
+ */
+export function supervisorWarning(kind, state) {
+  if (kind === "pause" || kind === "cancel") return null;
+  if (["stopped", "not-started"].includes(state))
+    return "The supervisor is not running, so this would be refused as out of date. Run crewplane start first, then send it.";
+  if (state === "stale")
+    return "The supervisor has stopped reporting. If it is no longer running, this will be refused as out of date: check with crewplane status, run crewplane start, then send it.";
+  return null;
+}
+
 /** How much of the limit a note uses, as sent (without surrounding space). */
 export function noteCount(value) {
   const used = value.trim().length;

@@ -1,4 +1,4 @@
-import { atHourlyLimit } from "./attention-core.js";
+import { atHourlyLimit, holdPending } from "./attention-core.js";
 import { processBadge, progressBadge } from "./badges.js";
 import { laneControls } from "./controls.js";
 import { pendingDecisions, requestBlock } from "./decisions.js";
@@ -41,6 +41,12 @@ export function agentRecords() {
       a.lane.localeCompare(b.lane, undefined, { numeric: true }),
   );
 }
+const reportBadge = (agent) =>
+  progressBadge(
+    agent.taskStatus ?? null,
+    Boolean(agent.task),
+    store.data.tasks.find((task) => task.id === agent.task),
+  );
 function agentMatches(agent, params) {
   if (params.status) {
     if (params.status === "unknown") {
@@ -98,10 +104,7 @@ function agentRow(agent) {
   row.append(
     cell("Agent", name),
     cell("Process", processBadge(agent)),
-    cell(
-      "Task progress",
-      progressBadge(agent.taskStatus ?? null, Boolean(agent.task)),
-    ),
+    cell("Task progress", reportBadge(agent)),
     cell(
       "Task",
       agent.task
@@ -192,8 +195,17 @@ function attentionCallout(agent) {
   const stopped = ["paused", "stale"].includes(agent.status);
   const decisions = pendingDecisions().filter((d) => d.lane === agent.lane);
   const limited = atHourlyLimit(agent);
-  if (!stopped && !limited && !decisions.length) return null;
+  const held = agent.status === "running" && holdPending(agent);
+  if (!stopped && !limited && !held && !decisions.length) return null;
   const box = el("div", undefined, "agent-callout");
+  if (held)
+    box.append(
+      el(
+        "p",
+        "On hold: it finishes the current run and starts nothing more until the hold is lifted.",
+        "agent-callout-reason",
+      ),
+    );
   if (limited)
     box.append(
       el(
@@ -275,10 +287,7 @@ function renderAgentDetail(all) {
   }
   const header = el("div", undefined, "detail-header");
   const tags = el("div", undefined, "detail-tags");
-  tags.append(
-    processBadge(agent),
-    progressBadge(agent.taskStatus ?? null, Boolean(agent.task)),
-  );
+  tags.append(processBadge(agent), reportBadge(agent));
   header.append(tags, detailHeading(agent.lane, "agent-detail-title"));
   const callout = attentionCallout(agent);
   pane.replaceChildren(

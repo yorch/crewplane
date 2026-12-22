@@ -2391,6 +2391,28 @@ a.control-button:hover {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* A box that scrolls inside a page that scrolls hides its own end on a phone,
+   where no scrollbar shows: let the request take the room it needs. */
+@media (max-width: 860px), (pointer: coarse) {
+  .agent-request .agent-request-text {
+    max-height: none;
+  }
+}
+.command-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.command-line .command-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.control-row > .command-line {
+  flex: 1 1 100%;
+}
 .agent-callout {
   margin: 10px 0;
   padding: 10px 12px;

@@ -238,7 +238,7 @@
               </section>
               <section class="panel runs-timeline" aria-labelledby="timeline-heading">
                 <div class="panel-head">
-                  <h2 id="timeline-heading">Timeline</h2>
+                  <h2 id="timeline-heading" tabindex="-1">Timeline</h2>
                   <div class="run-controls">
                     <label class="check"><input id="run-follow" type="checkbox" checked /> Follow latest events</label>
                     <button id="run-copy" type="button">Copy safe excerpt</button>
