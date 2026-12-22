@@ -207,6 +207,8 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
       [["retry", "--lane", "a", "--approve", "maybe"], "--approve"],
       [["stop", "--lane", "a"], "--lane"],
       [["dashboard", "--controls", "yes"], "--controls"],
+      // An explicit false is valid, so the next problem is the one reported.
+      [["dashboard", "--controls", "false", "--port", "1"], "ort"],
       [["evidence", "list", "--file", "x"], "--file"],
       [["evidence", "manifest", "--run", "nope"], "--run"],
       [["migrate", "--accept-config", "abc"], "--accept-config"],

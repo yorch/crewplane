@@ -1329,7 +1329,10 @@ async function main() {
   }
   if (command === "dashboard") {
     const opts = options(rest, ["--port", "--controls"]);
-    requireTrue(opts, ["--controls"]);
+    if (!["true", "false"].includes(opts["--controls"] ?? "false"))
+      throw new Error(
+        `--controls takes true or false (got ${printablePath(String(opts["--controls"]))})`,
+      );
     const rawPort = opts["--port"] ?? "4310";
     const port = Number(rawPort);
     if (!/^\d+$/.test(rawPort) || port < 1024 || port > 65535)
