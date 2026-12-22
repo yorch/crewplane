@@ -9,19 +9,27 @@ import {
   errorText,
   explainOutcome,
   formProblem,
-  NOTE_MAX,
   newRequestId,
+  noteCount,
   plan,
   requestBody,
 } from "./controls-core.js";
 import { decisionFor, pendingDecisions, requestBlock } from "./decisions.js";
 import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
-import { $, hooks } from "./store.js";
+import { $, hooks, store } from "./store.js";
+import { date } from "./time.js";
 
 const view = { enabled: false, data: null, signature: "", loading: false };
 let checked = false;
 let currentRun = null;
+
+/** When an agent at its hourly run limit may start again, or null. */
+function limitedUntil(lane) {
+  const at = store.data?.headless?.lanes?.find((l) => l.lane === lane)
+    ?.scheduling?.nextEligibleAt;
+  return at && Date.parse(at) > Date.now() ? date(at) : null;
+}
 
 /** Controls exist only with server support and the controls token. */
 export const controlsActive = () => view.enabled && hasControlsToken();
@@ -391,17 +399,36 @@ function openDialog(p, key, decision) {
     note = el("textarea");
     note.id = "control-note";
     note.rows = 4;
-    note.maxLength = NOTE_MAX;
+    // No maxLength: a browser cuts a longer paste without a word, and the agent
+    // would act on half a note. The count says so and the note is not sent.
     note.value = drafts.get(draftKey(p)) ?? "";
-    note.addEventListener("input", () => drafts.set(draftKey(p), note.value));
-    note.setAttribute("aria-describedby", "control-note-help control-error");
+    const count = el("p", undefined, "field-help control-note-count");
+    count.id = "control-note-count";
+    const showCount = () => {
+      const { over, text } = noteCount(note.value);
+      count.textContent = text;
+      count.classList.toggle("is-over", over);
+      // Announced only once it matters, not at every keystroke.
+      count.setAttribute("aria-live", over ? "polite" : "off");
+      if (over) note.setAttribute("aria-invalid", "true");
+      else note.removeAttribute("aria-invalid");
+    };
+    note.addEventListener("input", () => {
+      drafts.set(draftKey(p), note.value);
+      showCount();
+    });
+    showCount();
+    note.setAttribute(
+      "aria-describedby",
+      "control-note-help control-note-count control-error",
+    );
     const help = el(
       "p",
       "The note is recorded and shown to the agent. Do not paste secrets.",
       "field-help",
     );
     help.id = "control-note-help";
-    wrap.append(lab, note, help);
+    wrap.append(lab, note, count, help);
     nodes.push(wrap);
   }
   if (p.ack) {
@@ -516,7 +543,8 @@ function openDialog(p, key, decision) {
       field?.removeAttribute("aria-invalid");
     if (problem) {
       const field =
-        p.noteRequired && !form.note.trim()
+        note &&
+        ((p.noteRequired && !form.note.trim()) || noteCount(form.note).over)
           ? note
           : p.ack && !form.ack
             ? ack
@@ -683,7 +711,10 @@ async function track(p, answer, item) {
       // Delivered after all: offering the same note again would queue a copy.
       if (["applied", "noop"].includes(entry.outcome))
         drafts.delete(draftKey(p));
-      item.say(`${subject(p)} — ${explainOutcome(entry)}`, entry.outcome);
+      item.say(
+        `${subject(p)} — ${explainOutcome(entry, limitedUntil(p.context?.lane))}`,
+        entry.outcome,
+      );
       loadControls(true);
       refresh();
       return;

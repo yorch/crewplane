@@ -1012,6 +1012,7 @@ it("retries failed claimed checkout setup without binding the session to the pri
       goal: "Retry setup",
       dependencies: "",
       scheduling: { code: "ready", label: "ready" },
+      allowed: true,
       markdown: "Synthetic",
       live: {
         task: "T1",
@@ -1256,6 +1257,7 @@ it("blocks a replacement lane while the same task retains unverified native owne
           goal: "Preserve old ownership",
           dependencies: "",
           scheduling: { code: "ready", label: "ready" },
+          allowed: true,
           markdown: "Synthetic",
           live: {
             task: "T1",
@@ -1332,6 +1334,7 @@ it("keeps supervising when a task carries invalid scheduling metadata", () =>
           goal: "Exercise invalid input",
           dependencies: "",
           scheduling: { code: "ready", label: "ready" },
+          allowed: true,
           markdown: "Synthetic",
           live: {
             task: "T1",

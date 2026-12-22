@@ -574,9 +574,32 @@ it("requires the explicit acknowledgement for confirm-cleanup and a long note is
   expect(await page.locator("#control-ack").getAttribute("aria-invalid")).toBe(
     "true",
   );
-  expect(await page.locator("#control-note").getAttribute("maxlength")).toBe(
-    "2000",
+  // A note over the limit is kept whole, counted and refused, never cut.
+  const note = page.locator("#control-note");
+  const count = page.locator("#control-note-count");
+  const sentBefore = seen.length;
+  await page.locator("#control-ack").check();
+  await note.evaluate((node) => {
+    (node as HTMLTextAreaElement).focus();
+    document.execCommand("insertText", false, "x".repeat(2100));
+  });
+  expect(await note.inputValue()).toHaveLength("inspected".length + 2100);
+  expect(await count.textContent()).toBe(
+    "2109 of 2000 characters: 109 too many",
   );
+  await page
+    .locator("dialog")
+    .getByRole("button", { name: "Confirm cleanup and retry" })
+    .click();
+  await page
+    .locator("#control-error")
+    .getByText(/too long: 2109 of 2000 characters/)
+    .waitFor();
+  expect(await note.getAttribute("aria-invalid")).toBe("true");
+  expect(seen).toHaveLength(sentBefore);
+  await note.fill("y".repeat(2000));
+  expect(await count.textContent()).toBe("2000 of 2000 characters");
+  expect(await note.getAttribute("aria-invalid")).toBeNull();
   await page.close();
 });
 

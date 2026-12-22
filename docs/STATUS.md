@@ -271,3 +271,9 @@ Three faults left an operator without control: an unreadable board stopped every
 - `tests/dashboard-halt-browser.test.ts`: in Chromium, controls on a page opened while the board is unreadable, its recovery without a reload, and ending an abandoned agent from the page.
 
 Not verified: real harnesses, and a container restarted into another PID namespace (its rule is unit tested only).
+
+## Dashboard statements that were not true
+
+Five findings of the persona validation: a long note was cut by the browser and still reported as applied; a cancelled card counted as completed and accepted; old `monitor` snapshots were listed as current and above real failures; a task outside `allowedTasks` was assigned, scheduled and never run without a word; and an agent at its hourly limit looked idle. Behaviour is in docs/USAGE.md ("What "Needs attention" lists").
+
+Covered by `src/engine/dashboard/app/attention-core.test.ts`, `src/engine/scheduling.test.ts`, `src/engine/dashboard/headless.test.ts`, `tests/control-cli.test.ts` (the warnings, from source and compiled), `tests/dashboard-attention-browser.test.ts` and the note test in `tests/dashboard-controls-browser.test.ts` (Chromium). Not verified: other browsers.

@@ -1,3 +1,4 @@
+import { atHourlyLimit } from "./attention-core.js";
 import { processBadge, progressBadge } from "./badges.js";
 import { laneControls } from "./controls.js";
 import { pendingDecisions, requestBlock } from "./decisions.js";
@@ -18,7 +19,7 @@ import { PROCESS_ORDER, progressLabels } from "./labels.js";
 import { taskLink } from "./links.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
-import { timeEl } from "./time.js";
+import { date, timeEl } from "./time.js";
 
 export function agentRecords() {
   const lanes = store.data.headless?.lanes ?? [];
@@ -96,7 +97,7 @@ function agentRow(agent) {
   if (selected) name.setAttribute("aria-current", "true");
   row.append(
     cell("Agent", name),
-    cell("Process", processBadge(agent.status)),
+    cell("Process", processBadge(agent)),
     cell(
       "Task progress",
       progressBadge(agent.taskStatus ?? null, Boolean(agent.task)),
@@ -190,8 +191,17 @@ export function renderAgents() {
 function attentionCallout(agent) {
   const stopped = ["paused", "stale"].includes(agent.status);
   const decisions = pendingDecisions().filter((d) => d.lane === agent.lane);
-  if (!stopped && !decisions.length) return null;
+  const limited = atHourlyLimit(agent);
+  if (!stopped && !limited && !decisions.length) return null;
   const box = el("div", undefined, "agent-callout");
+  if (limited)
+    box.append(
+      el(
+        "p",
+        `Hourly run limit reached. It starts nothing before ${date(agent.scheduling.nextEligibleAt)}.`,
+        "agent-callout-reason",
+      ),
+    );
   if (stopped)
     box.append(
       el(
@@ -266,7 +276,7 @@ function renderAgentDetail(all) {
   const header = el("div", undefined, "detail-header");
   const tags = el("div", undefined, "detail-tags");
   tags.append(
-    processBadge(agent.status),
+    processBadge(agent),
     progressBadge(agent.taskStatus ?? null, Boolean(agent.task)),
   );
   header.append(tags, detailHeading(agent.lane, "agent-detail-title"));

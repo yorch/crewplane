@@ -23,7 +23,8 @@ export type DoctorProblemCode =
   | "RELEASES_ROOT_INVALID"
   | "CACHE_DIR_INVALID"
   | "LEGACY_LAYOUT"
-  | "INSTRUCTIONS_GLOBAL_UNAVAILABLE";
+  | "INSTRUCTIONS_GLOBAL_UNAVAILABLE"
+  | "TASKS_NOT_ALLOWED";
 
 export interface DoctorProblem {
   code: DoctorProblemCode;

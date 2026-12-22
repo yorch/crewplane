@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import type { ScheduleReason } from "./fair-scheduler.ts";
-import { loadedScheduling, schedulingReason } from "./scheduling.ts";
+import {
+  loadedScheduling,
+  schedulingReason,
+  taskAllowed,
+} from "./scheduling.ts";
 import type { Config, State } from "./supervisor.ts";
 
 const cfg: Config = {
@@ -168,4 +172,28 @@ it("never calls a blocked task queued", () => {
   expect(observed("SELECTED").code).toBe("queued");
   // state.json written by another release.
   expect(observed("toString" as ScheduleReason).code).toBe("queued");
+});
+
+it("claims acceptance only when one is recorded", () => {
+  const code = (taskState: string, accepted?: object) =>
+    schedulingReason(
+      { ...task, state: taskState, live: accepted ? { accepted } : null },
+      state(),
+      cfg,
+      now,
+    ).code;
+  expect(code("completed", { commit: "a" })).toBe("accepted");
+  expect(code("completed")).toBe("finished");
+  expect(code("cancelled")).toBe("cancelled");
+});
+it("knows a task is excluded only when no allowlist names it", () => {
+  const s = state();
+  expect(taskAllowed("P0-20", s, cfg)).toBe(true);
+  expect(taskAllowed("P9", s, cfg)).toBe(false);
+  // On disk but not loaded yet: a reload is due, not a missing permission.
+  expect(taskAllowed("P9", s, { ...cfg, allowedTasks: ["P9"] })).toBe(true);
+  expect(taskAllowed("P9", null, null)).toBeNull();
+  // What a stopped supervisor had loaded no longer counts.
+  s.running = false;
+  expect(taskAllowed("P0-20", s, { ...cfg, allowedTasks: [] })).toBe(false);
 });

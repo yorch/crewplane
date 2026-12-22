@@ -133,7 +133,8 @@ export function renderTasks() {
             (a, b) =>
               Number(b.state === "blocked") - Number(a.state === "blocked"),
           );
-        if (layout === "list" && !tasks.length) return [];
+        if (!tasks.length && (layout === "list" || name === "Cancelled"))
+          return [];
         const column = el("section", undefined, "column");
         const heading = el("h2", undefined, "column-title");
         heading.append(

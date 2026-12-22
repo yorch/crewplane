@@ -12,14 +12,23 @@ import {
   discoverProject,
   projectPolicy,
 } from "../project.ts";
-import { cardFinished, cardOwner, cardStatus } from "../task-card.ts";
+import {
+  cardCancelled,
+  cardFinished,
+  cardOwner,
+  cardStatus,
+} from "../task-card.ts";
 import { main as coordination } from "./agents.mjs";
 import {
   normalizeConfig,
   normalizeState,
   readHeadless,
 } from "./dashboard/headless.ts";
-import { schedulingFingerprint, schedulingReason } from "./scheduling.ts";
+import {
+  schedulingFingerprint,
+  schedulingReason,
+  taskAllowed,
+} from "./scheduling.ts";
 import { watchdogHealth } from "./watchdog/dashboard.ts";
 
 export type { Board, LiveTask, Message } from "../contracts.ts";
@@ -81,7 +90,9 @@ export function parseTask(id: string, markdown: string, live?: LiveTask) {
           : live?.assignment
             ? "assigned"
             : cardFinished(markdown)
-              ? "completed"
+              ? cardCancelled(markdown)
+                ? "cancelled"
+                : "completed"
               : /^in progress\b/i.test(documentedStatus)
                 ? "working"
                 : "todo";
@@ -291,8 +302,12 @@ export async function snapshotWithContext(
           .catch(() => null)
       : null,
   ]);
-  for (const task of tasks)
-    task.scheduling = schedulingReason(task, runtime, configured);
+  const observed = tasks.map((task) => ({
+    ...task,
+    scheduling: schedulingReason(task, runtime, configured),
+    /** Whether the allowlist lets an agent run it; null when none is known. */
+    allowed: taskAllowed(task.id, runtime, configured),
+  }));
   const headless = await headlessStatus(
     control,
     board.tasks.filter((t) => !t.accepted).map((t) => t.assignment.owner),
@@ -352,7 +367,7 @@ export async function snapshotWithContext(
             : "reload required (disk config differs from runtime)",
       lanes: agents,
     },
-    tasks,
+    tasks: observed,
     messages: board.messages,
     unanswered: board.unanswered,
     orphanAssignments: board.tasks.filter(

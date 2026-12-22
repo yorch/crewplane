@@ -1,3 +1,4 @@
+import { atHourlyLimit } from "./attention-core.js";
 import { el } from "./dom.js";
 import {
   healthTones,
@@ -17,7 +18,10 @@ export function badge(text, tone = "neutral") {
 export function taskBadge(state) {
   return badge(stateLabels[state] ?? state, stateTones[state] ?? "unknown");
 }
-export function processBadge(status) {
+export function processBadge(agent) {
+  const { status } = agent;
+  // "Idle" would say that it is free to work.
+  if (atHourlyLimit(agent)) return badge("Hourly limit", "warning");
   if (!status) return badge("No record", "unknown");
   return badge(processLabels[status] ?? status, processTones[status]);
 }
