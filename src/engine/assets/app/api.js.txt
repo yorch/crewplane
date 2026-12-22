@@ -1,6 +1,7 @@
 import { retainOpen, retainSlidOut } from "./messages-core.js";
+import { failureText } from "./resource.js";
 import { $, hooks, store } from "./store.js";
-import { date, refreshRelativeTimes } from "./time.js";
+import { clock, date, refreshRelativeTimes } from "./time.js";
 
 // Per-launch session: the printed URL carries `#token=…` (a fragment, so no
 // server, log or Referer ever sees it). Keep it in sessionStorage (scoped to
@@ -136,8 +137,10 @@ export function markFresh(at) {
     store.appliedAt = ms;
   }
   store.lastSuccess = Date.now();
+  // A quiet board sends only heartbeats; its "5m ago" texts must still age.
+  refreshRelativeTimes();
   setConnection("live", "Live");
-  checkedAt = date(at);
+  checkedAt = clock(at);
   paintChecked();
   $("error").hidden = true;
 }
@@ -195,13 +198,14 @@ export function applySnapshot(next, { stream = false } = {}) {
   store.lastSuccess = Date.now();
   refreshRelativeTimes();
   setConnection("live", "Live");
-  checkedAt = date(updatedAt);
+  checkedAt = clock(updatedAt);
   paintChecked();
   $("error").hidden = true;
   return true;
 }
 export function showDisconnected(message, retry = "every 5s") {
   setConnection("disconnected", "Disconnected");
+  refreshRelativeTimes();
   $("connection-time").textContent = `Retrying ${retry}`;
   const context = store.lastSuccess
     ? `Showing the last snapshot from ${date(store.lastSuccess)}; it may be out of date.`
@@ -234,7 +238,7 @@ export async function refresh({ signal } = {}) {
     // A read the caller itself cancelled (alerts turned off) says nothing
     // about the connection.
     if (!signal?.aborted && store.applied === started)
-      showDisconnected(error.message);
+      showDisconnected(failureText(error));
     return;
   } finally {
     store.busy = false;

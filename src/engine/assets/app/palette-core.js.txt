@@ -79,7 +79,12 @@ export const ACTIONS = [
  * Entries for every kind. `runs` and `artifacts` are whatever the other views
  * have loaded (possibly nothing); `data` is the latest snapshot or undefined.
  */
-export function entriesFromData({ data, runs = [], artifacts = [] }) {
+export function entriesFromData({
+  data,
+  runs = [],
+  artifacts = [],
+  filters = {},
+}) {
   const out = [];
   for (const action of ACTIONS)
     out.push({
@@ -100,7 +105,7 @@ export function entriesFromData({ data, runs = [], artifacts = [] }) {
       title: meta.title,
       subtitle: meta.subtitle,
       keys: [view],
-      href: hrefFor(view),
+      href: hrefFor(view, filters[view]),
     });
   if (!data) return out;
   for (const task of data.tasks ?? [])

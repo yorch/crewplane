@@ -34,6 +34,7 @@ function build() {
       data: store.data,
       runs: loadedRuns(),
       artifacts: loadedArtifacts(),
+      filters: store.filterMemory,
     }),
   );
 }

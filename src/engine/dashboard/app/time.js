@@ -11,6 +11,14 @@ export function date(value) {
   if (!validTime(value)) return "not reported";
   return new Date(value).toLocaleString();
 }
+/** The time of day alone while it is today, the full date otherwise. */
+export function clock(value) {
+  if (!validTime(value)) return "not reported";
+  const at = new Date(value);
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString()
+    : at.toLocaleString();
+}
 function relative(value) {
   const seconds = Math.round((Date.now() - new Date(value).getTime()) / 1000);
   if (seconds < -60) return date(value);
