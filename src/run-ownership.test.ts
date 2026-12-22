@@ -137,6 +137,18 @@ const cancelAll = () =>
   });
 
 describe("proof of ownership", () => {
+  it("does not depend on PATH", async () => {
+    const pid = await agent();
+    const run = owned(pid);
+    vi.stubEnv("PATH", "/nonexistent");
+    try {
+      expect(run.identity).not.toBeNull();
+      expect(processIdentity(pid)).toBe(run.identity);
+      expect(inspectOwnedRun(run)).toEqual({ state: "ours", pid });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("accepts the launched process and nothing else with its PID", async () => {
     const pid = await agent();
     expect(inspectOwnedRun(owned(pid))).toEqual({ state: "ours", pid });

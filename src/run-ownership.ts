@@ -90,12 +90,17 @@ export function processIdentity(pid: number): string | null {
       const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
       return ticks ? `${pidScope()}|${ticks}` : null;
     }
-    const started = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, LC_ALL: "C", TZ: "UTC" },
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5000,
-    }).trim();
+    // By its fixed path: proof must not depend on, or be faked through, PATH.
+    const started = execFileSync(
+      "/bin/ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        env: { LC_ALL: "C", TZ: "UTC" },
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+      },
+    ).trim();
     return started ? `${pidScope()}|${started}` : null;
   } catch {
     return null;
