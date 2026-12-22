@@ -1909,6 +1909,7 @@ export async function serve(
             await pruneFailureLogs(directory);
             return "kept" as const;
           };
+          const groupStuck = new Error("Process group cleanup unverified");
           const finish = async (
             code: number | null,
             exitSignal: NodeJS.Signals | null,
@@ -1935,8 +1936,7 @@ export async function serve(
               killGroup("SIGTERM");
               if (!(await groupGone())) {
                 killGroup("SIGKILL");
-                if (!(await groupGone()))
-                  throw new Error("Process group cleanup unverified");
+                if (!(await groupGone())) throw groupStuck;
               }
             }
             const stdioDeadline = Date.now() + (options.stdioGraceMs ?? 1000);
@@ -1949,6 +1949,7 @@ export async function serve(
             record.exitCode = code ?? 1;
             if (exitSignal) record.exitSignal = exitSignal;
             record.finishedAt = new Date().toISOString();
+            const group = record.processGroupId;
             delete record.pid;
             delete record.processGroupId;
             const outcome = await adapter.finalize(stream, output);
@@ -2094,7 +2095,7 @@ export async function serve(
                   : budgetPause
                     ? "Native budget cap reached; inspect before retry"
                     : forcedDrain
-                      ? "Native stdio drain unverified; inspect descendants before retry"
+                      ? `The agent exited, but something it started still holds its output open${group ? ` (it began in process group ${group})` : ""}. Find and end it, then retry and confirm the cleanup`
                       : traceIOFailed
                         ? "Operational trace persistence unavailable"
                         : deniedReady
@@ -2183,7 +2184,9 @@ export async function serve(
                 transition(record, "paused", "failure");
                 delete record.cancelRequested;
                 record.reason =
-                  "Result handling failed; inspect controlled result and storage before retry";
+                  error === groupStuck
+                    ? `The agent's processes did not end${record.processGroupId ? ` (process group ${record.processGroupId})` : ""}. End them, then retry and confirm the cleanup`
+                    : "Result handling failed; inspect controlled result and storage before retry";
                 record.finishedAt = new Date().toISOString();
                 if (!record.failureLog)
                   await keepErrorOutput("result handling failed");

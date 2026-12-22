@@ -217,12 +217,13 @@ export function createLiveHub(options: LiveOptions) {
     }
     const finishedAt = now();
     if (result === null) {
-      if (latest?.kind !== "error")
+      const data = JSON.stringify({ error: options.errorMessage });
+      if (latest?.kind !== "error" || latest.data !== data)
         latest = {
           id: `${boot}-${++counter}`,
           kind: "error",
           hash: "error",
-          data: JSON.stringify({ error: options.errorMessage }),
+          data,
           at: finishedAt,
         };
       else latest.at = finishedAt;

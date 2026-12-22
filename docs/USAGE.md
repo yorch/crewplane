@@ -65,6 +65,32 @@ A successful `updated` outcome reports `integrity`: `"signed"` (with `signingKey
 
 The update cache records `target`, `lastAttemptAt`, `latest`, `updatedAt` and the last `error`. A signed release is not a freshness guarantee: someone with release write access can still point `latest` at an older, validly signed release, and signatures do not expire (see docs/RELEASING.md, trust model). Until a release key is configured, checksums come from the same release as the binary: verification proves transport integrity, not publisher identity, and assumes the GitHub release account and storage are not compromised. Once a key is configured, a release must carry a valid signature from a key compiled into the running binary, so replacing release assets is no longer enough to ship a binary to auto-updating machines. Notarization is still not done.
 
+## Quick start
+
+From an ordinary Git repository to a supervised agent. You need one harness installed and signed in (Codex, Claude Code, OpenCode or pi). Run this in the repository:
+
+```sh
+crewplane init
+cat > tasks/T1.md <<'CARD'
+# T1: Describe the project
+Owner: implementer
+Status: queued
+Goal: add a short project description to README.md
+CARD
+git add crewplane.json tasks
+git commit -m "Add Crewplane policy and a first task"
+crewplane setup
+crewplane agents assign --agent coordinator --task T1 --owner implementer --ref HEAD --text "Do what the task card says"
+crewplane doctor
+crewplane start
+```
+
+- `crewplane setup` asks which harness to use and which tasks agents may run. Allow `T1`, and let it install the result.
+- `crewplane doctor` should print `"ok": true`. Read its `warnings` as well: they name what would keep a task from running.
+- `crewplane start` stays in the foreground and starts the agents. In a second terminal, `crewplane dashboard` prints the address of the page that shows what they do; `crewplane stop` ends the supervisor when the current runs are done.
+
+An `AGENTS.md` with your project's instructions is worth adding first: every agent reads it. The sections below explain each step.
+
 ## Initialize a project
 
 Run `crewplane --project /path/to/repo init` in a non-bare Git project. This creates a `crewplane.json` policy if absent, a task directory and private shared file store. It adds private runtime directories to Git's local exclude file, as does any other command that creates the store. Existing instructions and configuration are preserved. Commit policy and task cards; never commit runtime state.
@@ -426,12 +452,14 @@ Harness settings never cross harnesses: Pi, Claude and OpenCode fields on the wr
 
 ## Assign and supervise
 
-After committing a card owned by `builder`:
+The examples use the role names a new project gets, `coordinator` and `implementer`. Use yours if `crewplane.json` or your configuration names others, such as the `captain` and `builder` of the configuration example above.
+
+After committing a card owned by `implementer`:
 
 ```sh
-crewplane agents scope --agent captain --task CP-101 --paths-json '["src/feature"]'
-crewplane agents assign --agent captain --task CP-101 --owner builder --ref HEAD --text 'Approved bounded implementation'
-crewplane agents schedule --agent captain --task CP-101 --priority normal --dependencies-json '[]'
+crewplane agents scope --agent coordinator --task CP-101 --paths-json '["src/feature"]'
+crewplane agents assign --agent coordinator --task CP-101 --owner implementer --ref HEAD --text 'Approved bounded implementation'
+crewplane agents schedule --agent coordinator --task CP-101 --priority normal --dependencies-json '[]'
 crewplane start
 ```
 
@@ -440,18 +468,18 @@ crewplane start
 The scheduler retains a four-process ceiling, reserves coordinator capacity when enabled, and applies holds/dependencies/authorization before priority and FIFO/aging. Scoped overlap is serialized. Unknown scopes remain protocol-governed: publish known scope before pipelining. Global budgets are run/time limits; per-lane overrides may only tighten them, and `maxCostUsdPerRun` is a native Claude invocation cap rather than a dollar budget.
 
 ```sh
-crewplane task list
+crewplane task list   # assigned tasks, and `unassigned` cards
 crewplane agent list
-crewplane agents inbox --agent builder
-crewplane agents send --agent builder --to captain --kind question --task CP-101 --text 'Precise blocking question'
-crewplane agents send --agent captain --to builder --kind answer --reply-to UUID --text 'Explicit decision'
+crewplane agents inbox --agent implementer
+crewplane agents send --agent implementer --to coordinator --kind question --task CP-101 --text 'Precise blocking question'
+crewplane agents send --agent coordinator --to implementer --kind answer --reply-to UUID --text 'Explicit decision'
 ```
 
 `agents` commands refuse options they do not take and recipients nobody can be: a new message goes to `all`, the coordinator, a reviewer, a configured lane, an owner named by an assignment or a task card, or an agent that already wrote to the board; the error lists them. A reply always reaches the original sender. `agents inbox` returns everything addressed to the agent by default; `--unanswered true`, `--task ID`, `--since ISO-TIME` and `--limit N` (the newest N) narrow it. `agents brief` shortens the text of an unanswered message to 1,000 characters and marks it `"truncated": true`; read the whole text with `agents inbox --agent RECIPIENT --unanswered true`.
 
 Some results carry a `warnings` array. It is advice in that one result, never a refusal and never stored: `agents claim` warns when a published dependency is not satisfied (only the supervisor enforces dependencies), and `agents status --state ready` and `agents accept` warn about changed paths outside the published scope.
 
-A board record that cannot be read (invalid JSON, not a regular file, over 16 MiB) stops every board command, and the error names it, for example `Unreadable board record messages/UUID.json (invalid JSON); inspect it`.
+A board record that cannot be read (invalid JSON, not a regular file, over 16 MiB) stops every board command and the supervisor, and the error, `crewplane doctor` (`BOARD_INVALID`) and the dashboard name it, for example `Unreadable board record messages/UUID.json (invalid JSON); inspect it`.
 
 A clean committed `ready` submission is frozen. Send an exact-SHA request to the configured reviewer; findings return to the coordinator, which requests a task-specific correction from the original author using `--commit CURRENT_READY_SHA`. Both review and author correction requests bind the current assignment identity. New unpinned reviewer requests are rejected; serviced corrections are closed on the next submission and cannot reopen a newer frozen SHA. The next submission also closes reviews pinned to the commit it replaces, and acceptance closes every coordinator request still open for the assignment; the closing answers say that no review is inferred. To have accepted work reviewed, send the request after accepting. A disjoint task can proceed while a submission waits. Checkpoint a different active task before routing a required correction. Code review is not integration acceptance.
 
@@ -460,12 +488,12 @@ Integration remains an explicit coordinator Git operation: rebase and fast-forwa
 ## Controls and observation
 
 ```sh
-crewplane pause --lane builder
-crewplane nudge --lane builder --text 'Informational update'
-crewplane resume --lane builder
-crewplane retry --lane builder
+crewplane pause --lane implementer
+crewplane nudge --lane implementer --text 'Informational update'
+crewplane resume --lane implementer
+crewplane retry --lane implementer
 # Only after inspecting and terminating escaped descendants:
-crewplane retry --lane builder --confirm-cleanup true --text "Inspected and terminated escaped descendants"
+crewplane retry --lane implementer --confirm-cleanup true --text "Inspected and terminated escaped descendants"
 crewplane stop
 crewplane status
 ```

@@ -234,7 +234,7 @@ export function checkBinding(
     // the store marker was lost or rewritten; widening and start are not.
     if (!options.narrowing && (!marker || marker.id !== ident.bindingId))
       throw new Error(
-        `Control directory ${printable(control)} belongs to a different checkout of this path (the project store has no matching control-binding.json); refusing to inherit its configuration. If this is intended, move that directory aside`,
+        `Control directory ${printable(control)} belongs to a different checkout of this path (the project store has no matching control-binding.json); refusing to inherit its configuration. If only control-binding.json was lost or damaged, run \`crewplane migrate --rebind\`; if this really is another checkout, move that directory aside`,
       );
   } else if (marker && !populated)
     throw new Error(

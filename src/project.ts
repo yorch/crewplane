@@ -110,6 +110,19 @@ export const defaultPolicy: ProjectPolicy = {
   statusPath: "STATUS.md",
   instructionsPath: "AGENTS.md",
 };
+const policyKeys = [
+  "version",
+  "requiredVersion",
+  "roadmapFormat",
+  "coordinator",
+  "reviewers",
+  "reviewerRoles",
+  "promptFiles",
+  "tasksPath",
+  "planPath",
+  "statusPath",
+  "instructionsPath",
+];
 const maxPolicyBytes = 256 * 1024;
 /** Policy is committed repository content: no symlinks, FIFOs or unbounded reads. */
 function readPolicyFile(path: string): string {
@@ -222,6 +235,35 @@ export function projectPolicy(
     }
   }
   return p;
+}
+
+/** Why the policy cannot be used, or null. Never echoes file content. */
+export function policyError(root: string): string | null {
+  try {
+    projectPolicy(root, { checkVersion: false });
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "Invalid crewplane.json";
+  }
+}
+/**
+ * Says which keys of crewplane.json mean nothing to this release: they are
+ * ignored, so a misspelled one silently leaves its default in force. Null when
+ * there are none, or the file cannot be read (which is reported on its own).
+ */
+export function unknownPolicyKeysNotice(root: string): string | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readPolicyFile(`${root}/crewplane.json`));
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const unknown = Object.keys(raw)
+    .filter((key) => key !== "$schema" && !policyKeys.includes(key))
+    .map((key) => printablePath(key.slice(0, 64)));
+  if (!unknown.length) return null;
+  return `crewplane.json has ${unknown.length === 1 ? "a key" : "keys"} Crewplane does not know and ignores: ${unknown.slice(0, 10).join(", ")}${unknown.length > 10 ? ` and ${unknown.length - 10} more` : ""}. Known keys: ${policyKeys.join(", ")}`;
 }
 
 /**

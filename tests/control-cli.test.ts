@@ -892,3 +892,99 @@ describe.each(runners)("a task outside the allowlist (%s)", (_name, runner) => {
     expect(excluded()).toEqual([]);
   });
 });
+
+describe.each(runners)("setup mistakes are named (%s)", (_name, runner) => {
+  it("by assign, task list and doctor", () => {
+    const p = project();
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: p.root, env: p.env, stdio: "pipe" });
+    git("config", "user.name", "Synthetic");
+    git("config", "user.email", "fixture@example.invalid");
+    git("commit", "-q", "--allow-empty", "-m", "test: seed");
+    expect(p.run(runner, "init").status).toBe(0);
+    const policy = join(p.root, "crewplane.json");
+    writeFileSync(
+      policy,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(policy, "utf8")),
+        taskPath: "cards",
+        $schema: "x",
+      }),
+    );
+    const assign = (ref: string) => {
+      const result = p.run(
+        runner,
+        ...["agents", "assign", "--agent", "coordinator", "--task", "T1"],
+        ...["--owner", "worker", "--ref", ref, "--text", "Synthetic"],
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).not.toContain("fatal:");
+      return result.stderr;
+    };
+    expect(assign("HEAD")).toContain("There is no task card tasks/T1.md at");
+    writeFileSync(join(p.root, "tasks", "T1.md"), "# T1: One\nOwner: worker\n");
+    expect(assign("HEAD")).toContain("tasks/T1.md is not committed at --ref");
+    expect(assign("no-such-ref")).toContain(
+      '--ref "no-such-ref" names no commit',
+    );
+    const schedule = p.run(
+      runner,
+      ...["agents", "schedule", "--agent", "coordinator", "--task", "T1"],
+      ...["--priority", "normal"],
+    );
+    expect(schedule.stderr).toContain("tasks/T1.md is not committed at HEAD");
+
+    const config = join(p.base, "config.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        version: 1,
+        root: p.root,
+        binary: "/bin/sh",
+        allowedTasks: ["T1"],
+        maxParallel: 1,
+        intervalSeconds: 10,
+        maxRunMinutes: 5,
+        maxRunsPerHour: 5,
+        confirmedStoppedAt: new Date().toISOString(),
+        lanes: { coordinator: { enabled: true }, worker: { enabled: true } },
+      }),
+    );
+    expect(p.run(runner, "configure", "--file", config).status).toBe(0);
+    const doctor = () => JSON.parse(p.run(runner, "doctor").stdout);
+    const warning = (code: string) =>
+      doctor().warnings.find((w: { code: string }) => w.code === code)?.message;
+    expect(warning("POLICY_UNKNOWN_KEYS")).toMatch(
+      /ignores: taskPath\. Known keys: .*tasksPath/,
+    );
+    expect(warning("TASK_CARDS_MISSING")).toMatch(
+      /^T1 is in allowedTasks but has no committed task card/,
+    );
+    git("add", "tasks");
+    git("commit", "-qm", "test: card");
+    expect(warning("TASK_CARDS_MISSING")).toBeUndefined();
+    const list = () => JSON.parse(p.run(runner, "task", "list").stdout);
+    expect(list().unassigned).toEqual([
+      { task: "T1", title: "T1: One", owner: "worker" },
+    ]);
+    const assigned = p.run(
+      runner,
+      ...["agents", "assign", "--agent", "coordinator", "--task", "T1"],
+      ...["--owner", "worker", "--ref", "HEAD", "--text", "Synthetic"],
+    );
+    expect(assigned.status, assigned.stderr).toBe(0);
+    expect(list().unassigned).toEqual([]);
+
+    expect(doctor().ok).toBe(true);
+    writeFileSync(join(p.store, "tasks", "T1", "assignment.json"), "{");
+    const broken = doctor();
+    expect(broken.ok).toBe(false);
+    expect(broken.problems).toEqual([
+      {
+        code: "BOARD_INVALID",
+        message:
+          "Unreadable board record tasks/T1/assignment.json (invalid JSON); inspect it",
+      },
+    ]);
+  });
+});

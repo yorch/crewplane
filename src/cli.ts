@@ -39,7 +39,7 @@ import { notAllowedNotice, taskAllowed } from "./engine/scheduling.ts";
 import { serve, validateConfig } from "./engine/supervisor.ts";
 import { monitorMain } from "./engine/watch.ts";
 import { watchdogMain } from "./engine/watchdog/runner.ts";
-import { standaloneBinary } from "./environment.ts";
+import { gitEnvironment, standaloneBinary } from "./environment.ts";
 import { commandHelp, controlVerbs, help } from "./help.ts";
 import { isProcessAlive } from "./liveness.ts";
 import {
@@ -57,8 +57,10 @@ import {
   discoverProject,
   type ProjectPolicy,
   ProjectVersionError,
+  policyError,
   printablePath,
   projectPolicy,
+  unknownPolicyKeysNotice,
   writeProjectPin,
 } from "./project.ts";
 import { recoverControl } from "./recover.ts";
@@ -134,6 +136,41 @@ const notAllowedTasks = async (
     return ids.filter((id) => taskAllowed(id, null, config) === false).sort();
   } catch {
     return [];
+  }
+};
+/** Names allowed tasks that have no committed card, so cannot be assigned. */
+const missingCardsNotice = async (
+  root: string,
+  directory: string,
+  tasksPath: string,
+): Promise<string | null> => {
+  try {
+    const { allowedTasks } = await readConfig(directory);
+    if (!allowedTasks.length) return null;
+    let committed = "";
+    try {
+      committed = execFileSync(
+        "git",
+        ["ls-tree", "--name-only", "HEAD", "--", `${tasksPath}/`],
+        {
+          cwd: root,
+          env: gitEnvironment(),
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          maxBuffer: 64 * 1024 * 1024,
+        },
+      );
+    } catch {
+      // No commit yet: nothing is committed.
+    }
+    const cards = new Set(committed.split("\n"));
+    const missing = allowedTasks.filter(
+      (id) => !cards.has(`${tasksPath}/${id}.md`),
+    );
+    if (!missing.length) return null;
+    return `${missing.slice(0, 20).join(", ")}${missing.length > 20 ? ` and ${missing.length - 20} more` : ""} ${missing.length === 1 ? "is" : "are"} in allowedTasks but ${missing.length === 1 ? "has" : "have"} no committed task card. Write ${tasksPath}/ID.md, commit it, then assign it`;
+  } catch {
+    return null; // An unusable configuration is reported on its own.
   }
 };
 /** Read an operator-named input file, naming it when it does not exist. */
@@ -298,14 +335,6 @@ const boardFreeCommands = new Set([
   "recover",
 ]);
 /** Why crewplane.json cannot be loaded at all (release pin aside), else null. */
-function policyError(root: string): string | null {
-  try {
-    projectPolicy(root, { checkVersion: false });
-    return null;
-  } catch (error) {
-    return failureMessage(error, "Invalid crewplane.json");
-  }
-}
 const knownCommands = new Set([
   "init",
   "doctor",
@@ -884,8 +913,19 @@ async function main() {
     }
     return output(result);
   }
-  if (command === "task" && rest.length === 1 && rest[0] === "list")
-    return output(await agents(["board"], root));
+  if (command === "task" && rest.length === 1 && rest[0] === "list") {
+    const board = (await agents(["board"], root)) as Board;
+    // Cards nobody was assigned yet are no board records; name them too.
+    const known = new Set(board.tasks.map((task) => task.task));
+    const cards = await snapshot(root).catch(() => null);
+    return output({
+      ...board,
+      unassigned:
+        cards?.tasks
+          .filter((task) => task.state === "todo" && !known.has(task.id))
+          .map(({ id, title, owner }) => ({ task: id, title, owner })) ?? null,
+    });
+  }
   if (command === "agent" && rest.length === 1 && rest[0] === "list")
     return output((await snapshot(root)).headless);
   if (command === "configure") {
@@ -967,6 +1007,12 @@ async function main() {
     });
     const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
     // `configure` would be refused too, so do not suggest it for a mismatch.
+    // Agents and the supervisor read the whole board: one bad record stops both.
+    let recordProblem: string | null = null;
+    if (boardProblem === null && policyProblem === null)
+      await agents(["board"], root).catch((error) => {
+        recordProblem = failureMessage(error, "The board cannot be read");
+      });
     const unbound = supervision.some((p) => p.code === "BINDING_INVALID");
     const problems: DoctorProblem[] = [
       ...(policyProblem === null
@@ -980,6 +1026,9 @@ async function main() {
               message: `${boardProblem}: agents cannot use it either. Restore access to it; pause, cancel, stop and status work without it`,
             },
           ]),
+      ...(recordProblem === null
+        ? []
+        : [{ code: "BOARD_INVALID" as const, message: recordProblem }]),
       ...(leftRunning === null
         ? []
         : [{ code: "AGENTS_UNSUPERVISED" as const, message: leftRunning }]),
@@ -1028,7 +1077,19 @@ async function main() {
     // A missing global file is reported at prompt time, not a hard failure.
     const excluded =
       boardProblem === null ? await notAllowedTasks(root, controlDir) : [];
+    const unknownKeys =
+      policyProblem === null ? unknownPolicyKeysNotice(root) : null;
+    const cardless =
+      policyProblem === null
+        ? await missingCardsNotice(root, controlDir, policy.tasksPath)
+        : null;
     const warnings: DoctorProblem[] = [
+      ...(unknownKeys
+        ? [{ code: "POLICY_UNKNOWN_KEYS" as const, message: unknownKeys }]
+        : []),
+      ...(cardless
+        ? [{ code: "TASK_CARDS_MISSING" as const, message: cardless }]
+        : []),
       ...(globalProblem
         ? [
             {

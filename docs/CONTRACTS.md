@@ -125,6 +125,9 @@ never affects `ok` or the exit code: `INSTRUCTIONS_GLOBAL_UNAVAILABLE` reports
 a missing or unusable global instructions file, `TASKS_NOT_ALLOWED` names open
 tasks that an enabled agent owns but `allowedTasks` excludes, so nothing will run
 them (`start`, `agents assign` and `agents schedule` say the same on stderr).
+`POLICY_UNKNOWN_KEYS` names keys of `crewplane.json` that are ignored, and
+`TASK_CARDS_MISSING` allowed tasks without a committed card. The problem
+`BOARD_INVALID` names a board record that cannot be read.
 `config` is `valid`, `invalid`
 or `not-configured`; `runtime` is `compiled` for a standalone executable and
 `bun` otherwise. Credentials and provider operation are not probed. The configuration, lane and binary checks live in `src/doctor-config.ts` and are shared with the dashboard's `GET /api/config`. Pin
@@ -194,6 +197,10 @@ It is absent when the graph is unavailable (the page then draws `graphs` without
 ### Snapshot task `state: "cancelled"` and `allowed`, lane `pauseKind` (additive)
 
 A task's `state` is `cancelled` when it was never assigned and its card's status starts with "cancelled", "canceled" or "abandoned" (it read `completed` before; an assigned task's state still comes from the board). `scheduling.code` is `accepted` only for recorded acceptances; it is `finished` for a card that merely says so and `cancelled` for a cancelled one. `allowed` is whether an allowlist names the task (the one the running supervisor loaded, or the one on disk), or `null` when neither is known. A lane's `pauseKind` is `failure`, `no-progress`, `decision` or `operator` (a hold) while its `status` is `paused`, else `null`.
+
+### `task list` `unassigned` and scheduling code `checkpointed` (additive)
+
+`task list` adds `unassigned`: `{task, title, owner}` for each open card without an assignment, or `null` when the cards cannot be read. A blocked task whose owner used `agents checkpoint` has `scheduling.code` `checkpointed`; its `state` stays `blocked`.
 
 ### Snapshot lane `lastExit` and state `exitSignal`, `failureLog` (additive)
 

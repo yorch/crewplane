@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
@@ -37,6 +37,32 @@ function git(args, cwd) {
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: maxGitOutput,
   }).trim();
+}
+/** The commit a ref names, or an error that says what to pass instead. */
+function commitOf(ref, cwd) {
+  try {
+    return git(
+      ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+      cwd,
+    );
+  } catch {
+    throw new Error(
+      `--ref ${JSON.stringify(ref.slice(0, 100))} names no commit in this repository; pass a commit, branch or HEAD`,
+    );
+  }
+}
+/** A task card as committed, or an error that says how to get one there. */
+function committedCard(ctx, commit, id, label) {
+  const path = `${ctx.policy.tasksPath}/${id}.md`;
+  try {
+    return git(["show", `${commit}:${path}`], ctx.root);
+  } catch {
+    throw new Error(
+      existsSync(join(ctx.root, path))
+        ? `The task card ${path} is not committed at ${label}; commit it, then use a commit that contains it`
+        : `There is no task card ${path} at ${label}; write it, commit it, then try again`,
+    );
+  }
 }
 function isAncestor(ancestor, commit, cwd) {
   try {
@@ -895,7 +921,7 @@ async function execute(command, o, ctx) {
       "Only the coordinator publishes scheduling metadata",
     );
     // Require an actual committed task card; a priority entry does not authorize implementation.
-    git(["show", `HEAD:${ctx.policy.tasksPath}/${id}.md`], ctx.root);
+    committedCard(ctx, "HEAD", id, "HEAD");
     ensure(priorities.includes(o.priority), "Unknown scheduling priority");
     const prior = await read(taskPath(ctx, id, "metadata.json"), null);
     const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
@@ -978,19 +1004,18 @@ async function execute(command, o, ctx) {
       "Send reviewers a pinned verification request; do not assign implementation ownership",
     );
     ensure(o.ref, "Assignment requires an approved --ref commit");
-    const baseCommit = git(
-      ["rev-parse", "--verify", `${o.ref}^{commit}`],
-      ctx.root,
-    );
+    const baseCommit = commitOf(o.ref, ctx.root);
     const primaryHead = git(["rev-parse", "HEAD"], ctx.primary);
     try {
       git(["merge-base", "--is-ancestor", baseCommit, primaryHead], ctx.root);
     } catch {
       throw new Error("Assignment base must be primary HEAD or its ancestor");
     }
-    const card = git(
-      ["show", `${baseCommit}:${ctx.policy.tasksPath}/${id}.md`],
-      ctx.root,
+    const card = committedCard(
+      ctx,
+      baseCommit,
+      id,
+      `--ref ${baseCommit.slice(0, 12)}`,
     );
     const named = cardOwner(card);
     ensure(
