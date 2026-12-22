@@ -125,6 +125,13 @@ function safe(path: string, directory: boolean) {
     fail();
   return stat;
 }
+/** Directory entries, without the file Finder leaves in every folder it opens. */
+function entries(path: string) {
+  return readdirSync(path).filter(
+    (name) =>
+      name !== ".DS_Store" || !lstatSync(join(path, ".DS_Store")).isFile(),
+  );
+}
 async function privateDir(path: string, root: string) {
   await durableMkdir(path, { root });
   safe(path, true);
@@ -238,15 +245,15 @@ async function openStore(
   function load(recover = false): EvidenceManifest[] {
     unavailableRuns.clear();
     const result: EvidenceManifest[] = [];
-    for (const task of readdirSync(absolute)) {
+    for (const task of entries(absolute)) {
       if (!evidenceTaskPattern.test(task)) fail();
       const taskPath = join(absolute, task);
       safe(taskPath, true);
-      for (const run of readdirSync(taskPath)) {
+      for (const run of entries(taskPath)) {
         if (!validEvidenceId(run, "qa")) fail();
         const rp = join(taskPath, run);
         safe(rp, true);
-        const commits = readdirSync(rp);
+        const commits = entries(rp);
         if (commits.length === 0) {
           if (recover) rmSync(rp, { recursive: true });
           continue;
@@ -261,8 +268,8 @@ async function openStore(
         safe(cp, true);
         const file = join(cp, "manifest.json");
         // A crash before the first manifest leaves an invisible empty run.
-        if (!readdirSync(cp).includes("manifest.json")) {
-          for (const entry of readdirSync(cp)) {
+        if (!entries(cp).includes("manifest.json")) {
+          for (const entry of entries(cp)) {
             const p = join(cp, entry);
             safe(p, false);
             if (!/^\.partial-[a-f0-9-]+$/.test(entry)) fail();
@@ -324,7 +331,7 @@ async function openStore(
         if (bytes > limits.maxRunBytes) fail();
         const expected = new Set(m.artifacts.map((a) => artifactPath(m, a)));
         function inspect(path: string, depth: number) {
-          for (const entry of readdirSync(path)) {
+          for (const entry of entries(path)) {
             const child = join(path, entry);
             const st = lstatSync(child);
             if (st.isSymbolicLink()) fail();
@@ -394,21 +401,17 @@ async function openStore(
       fail();
     return bytes;
   }
-  const total = (runs: EvidenceManifest[]) =>
-    runs.reduce(
-      (n, m) =>
-        n +
-        m.artifacts.reduce((sum, a) => {
-          let actual = 0;
-          try {
-            actual = safe(artifactPath(m, a), false).size;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
-          return sum + Math.max(a.bytes, actual);
-        }, 0),
-      0,
-    );
+  const stored = (m: EvidenceManifest, a: EvidenceArtifact) => {
+    let actual = 0;
+    try {
+      actual = safe(artifactPath(m, a), false).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return Math.max(a.bytes, actual);
+  };
+  const runBytes = (m: EvidenceManifest) =>
+    m.artifacts.reduce((sum, a) => sum + stored(m, a), 0);
   function trim(
     runs: EvidenceManifest[],
     current: EvidenceManifest,
@@ -416,11 +419,12 @@ async function openStore(
     extraRun: boolean,
     protectedArtifact: string | null = null,
   ) {
+    let used = extra + runs.reduce((sum, m) => sum + runBytes(m), 0);
     // Prefer successful oldest video, retaining findings and original rechecks.
     for (const m of [...runs].reverse()) {
       if (unavailableRuns.has(m.runId)) continue;
       for (const a of [...m.artifacts]) {
-        if (total(runs) + extra <= limits.maxTotalBytes) break;
+        if (used <= limits.maxTotalBytes) break;
         if (
           a.artifactId === protectedArtifact ||
           a.mime !== "video/webm" ||
@@ -432,6 +436,7 @@ async function openStore(
         )
           continue;
         content(m, a);
+        used -= stored(m, a);
         m.artifacts = m.artifacts.filter((x) => x !== a);
         m.truncated = true;
         m.retention.omittedArtifacts++;
@@ -443,7 +448,7 @@ async function openStore(
     for (const m of [...runs].reverse()) {
       if (unavailableRuns.has(m.runId)) continue;
       if (
-        total(runs) + extra <= limits.maxTotalBytes &&
+        used <= limits.maxTotalBytes &&
         runs.length + Number(extraRun) <= limits.maxRuns
       )
         break;
@@ -462,6 +467,7 @@ async function openStore(
         continue;
       // Manifest-derived paths are reconstructed exclusively from validated keys.
       safe(join(absolute, m.task, m.runId), true);
+      used -= runBytes(m);
       rmSync(join(absolute, m.task, m.runId), { recursive: true });
       runs.splice(runs.indexOf(m), 1);
       current.truncated = true;
@@ -469,7 +475,7 @@ async function openStore(
       current.retention.reason = "global-cap";
     }
     return (
-      total(runs) + extra <= limits.maxTotalBytes &&
+      used <= limits.maxTotalBytes &&
       runs.length + Number(extraRun) <= limits.maxRuns
     );
   }
