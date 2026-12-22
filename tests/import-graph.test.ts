@@ -91,6 +91,7 @@ const CORE_ROOTS = [
   "engine/control-policy.ts",
   "engine/control-queue.ts",
   "engine/end-runs.ts",
+  "engine/failure-log.ts",
   "engine/scheduling.ts",
   "engine/evidence/contract.ts",
   "engine/evidence/store.ts",

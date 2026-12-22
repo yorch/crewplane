@@ -552,3 +552,29 @@ it("says why an agent is paused, and nothing when it is not", () => {
   expect(kind({ pauseKind: "failure" }, ["B"])).toBe("operator");
   expect(kind({ status: "idle" })).toBeNull();
 });
+
+it("says how the last run ended without a field for its private log", () => {
+  const lane = (extra: object) => {
+    const value = structuredClone(state);
+    Object.assign(value.records.b as object, extra);
+    const result = projectHeadless(config, value, now, () => false);
+    return result.lanes.find((l) => l.lane === "B");
+  };
+  const ended = { status: "paused", pauseKind: "failure", pid: undefined };
+  const failed = lane({
+    ...ended,
+    exitCode: 1,
+    exitSignal: "SIGKILL",
+    failureLog: "failure-logs/synthetic.log",
+  });
+  expect(failed?.lastExit).toEqual({ code: 1, signal: "SIGKILL" });
+  expect(JSON.stringify(failed)).not.toContain("failure-logs");
+  expect(lane({ ...ended, exitCode: 7 })?.lastExit).toEqual({
+    code: 7,
+    signal: null,
+  });
+  expect(lane(ended)?.lastExit).toBeNull();
+  expect(
+    lane({ ...ended, exitCode: 1, exitSignal: "<b>" })?.lastExit?.signal,
+  ).toBeNull();
+});

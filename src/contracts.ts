@@ -52,6 +52,10 @@ export interface RecordState {
   startedAt?: string;
   finishedAt?: string;
   exitCode?: number;
+  /** Set when a signal ended the run; `exitCode` is then 1. */
+  exitSignal?: string;
+  /** Private error output of the failed run, relative to the control directory. */
+  failureLog?: string;
   runs: number[];
   progress?: string;
   noProgress: number;

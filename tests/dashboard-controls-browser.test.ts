@@ -1104,7 +1104,7 @@ it("says why an agent is paused above the controls, and keeps the table readable
       ...before.records,
       "worker:CP-201": record("worker", "CP-201", {
         pauseKind: "failure",
-        reason: "CLI run failed; inspect private log and retry",
+        reason: "CLI run failed (exit code 1); it wrote no error output",
         inputTokens: 1234567,
         inputTokensKnown: true,
       }),
@@ -1115,7 +1115,9 @@ it("says why an agent is paused above the controls, and keeps the table readable
     await page.setViewportSize({ width: 1180, height: 900 });
     const callout = page.locator("#agent-detail .agent-callout");
     await callout
-      .getByText("Paused: CLI run failed; inspect private log and retry")
+      .getByText(
+        "Paused: CLI run failed (exit code 1); it wrote no error output",
+      )
       .waitFor();
     const retry = await button(page, "Retry").first().boundingBox();
     const why = await callout.boundingBox();

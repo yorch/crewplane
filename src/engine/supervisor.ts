@@ -64,6 +64,13 @@ import {
   validState,
 } from "./control-policy.ts";
 import {
+  credentialValues,
+  describeExit,
+  ErrorOutput,
+  pruneFailureLogs,
+  writeFailureLog,
+} from "./failure-log.ts";
+import {
   assertSwitch,
   type HarnessStream,
   harnessCapabilities,
@@ -1007,6 +1014,8 @@ export async function serve(
     await save(); // Publish the active generation before slow startup projections.
     for (const run of endedRuns) await forgetOwnedRun(directory, run.runId);
     await durableMkdir(commandsDir, { root: directory });
+    await pruneFailureLogs(directory);
+    let logsPrunedAt = Date.now();
     const schema = join(directory, "result-schema.json");
     await atomic(schema, {
       type: "object",
@@ -1036,6 +1045,10 @@ export async function serve(
         ? new Promise<void>((resolve) => setTimeout(resolve, 100))
         : idleWait(1000, signal);
     while (!state.draining || children.size) {
+      if (Date.now() - logsPrunedAt > 3600000) {
+        logsPrunedAt = Date.now();
+        await pruneFailureLogs(directory);
+      }
       if (signal.aborted && !stopRecorded) {
         stopRecorded = true;
         await recordStop(new Date().toISOString());
@@ -1653,6 +1666,9 @@ export async function serve(
           record.runs.push(Date.now());
           delete record.finalState;
           delete record.finishedAt;
+          delete record.exitCode;
+          delete record.exitSignal;
+          delete record.failureLog;
           state.records[work.key] = record;
           await durableMkdir(logs, { root: directory });
           await writeFile(output, "", { flag: "wx", mode: 0o600 });
@@ -1683,6 +1699,16 @@ export async function serve(
             });
           };
           let child: ChildProcess;
+          const childEnvironment = harnessEnvironment(laneHarness, {
+            passEnv: config.lanes[work.lane]?.passEnv,
+            provider:
+              laneHarness === "pi"
+                ? config.lanes[work.lane]?.piModel?.provider
+                : config.lanes[work.lane]?.model?.split("/")[0],
+          });
+          const errorOutput = new ErrorOutput(
+            credentialValues(childEnvironment),
+          );
           const owned: OwnedRun = {
             version: 1,
             runId,
@@ -1706,13 +1732,7 @@ export async function serve(
               child = spawn(invocation.binary, invocation.args, {
                 cwd,
                 env: {
-                  ...harnessEnvironment(laneHarness, {
-                    passEnv: config.lanes[work.lane]?.passEnv,
-                    provider:
-                      laneHarness === "pi"
-                        ? config.lanes[work.lane]?.piModel?.provider
-                        : config.lanes[work.lane]?.model?.split("/")[0],
-                  }),
+                  ...childEnvironment,
                   // Board only: the control directory is never given to a child.
                   CREWPLANE_COORD_DIR: store,
                   CREWPLANE_HEADLESS_LANE: work.lane,
@@ -1830,7 +1850,8 @@ export async function serve(
               emitTrace({ kind: "omitted", channel: "stdout" });
             }
           });
-          child.stderr?.on("data", () => {
+          child.stderr?.on("data", (chunk: string) => {
+            errorOutput.add(chunk);
             if (!stderrOmitted) {
               stderrOmitted = true;
               emitTrace({ kind: "omitted", channel: "stderr" });
@@ -1858,7 +1879,40 @@ export async function serve(
               (config.lanes[work.lane]?.maxRunMinutes ?? config.maxRunMinutes) *
                 60000,
           );
-          const finish = async (code: number | null) => {
+          let launchError: string | null = null;
+          /** Best-effort: a log that cannot be written must not cost the outcome. */
+          const keepErrorOutput = async (exit: string) => {
+            const kept = errorOutput.read();
+            if (!kept.text) return "none" as const;
+            try {
+              record.failureLog = await writeFailureLog(
+                directory,
+                {
+                  runId,
+                  lane: work.lane,
+                  task: work.task,
+                  harness: laneHarness,
+                  exit,
+                  at: new Date().toISOString(),
+                },
+                kept,
+              );
+            } catch (error) {
+              console.error(
+                `crewplane: the error output of ${work.lane} could not be kept (${(error as NodeJS.ErrnoException).code ?? "unknown"})`,
+              );
+              return "lost" as const;
+            }
+            console.error(
+              `crewplane: ${work.lane} failed (${exit}); error output: ${join(directory, record.failureLog)}`,
+            );
+            await pruneFailureLogs(directory);
+            return "kept" as const;
+          };
+          const finish = async (
+            code: number | null,
+            exitSignal: NodeJS.Signals | null,
+          ) => {
             clearTimeout(timer);
             clearTimeout(deadlineDrainTimer);
             clearTimeout(exitDrainTimer);
@@ -1893,6 +1947,7 @@ export async function serve(
             child.stdout?.destroy();
             child.stderr?.destroy();
             record.exitCode = code ?? 1;
+            if (exitSignal) record.exitSignal = exitSignal;
             record.finishedAt = new Date().toISOString();
             delete record.pid;
             delete record.processGroupId;
@@ -2015,6 +2070,22 @@ export async function serve(
             record.noProgress = wait.noProgress;
             record.waitingForEvent = wait.disposition === "waiting";
             record.progress = after;
+            // An operator's cancel and a reached budget are not failures.
+            const failed =
+              forcedDrain ||
+              (!cancelled &&
+                !budgetPause &&
+                (timedOut ||
+                  traceIOFailed ||
+                  deniedReady ||
+                  code !== 0 ||
+                  !valid));
+            const exit = describeExit({
+              code,
+              signal: exitSignal,
+              launchError,
+            });
+            const kept = failed ? await keepErrorOutput(exit) : "none";
             const pause =
               cancelled && !forcedDrain
                 ? "Cancelled by operator; retry when ready"
@@ -2029,7 +2100,7 @@ export async function serve(
                         : deniedReady
                           ? "Native permission denials recorded; inspect lane policy before accepting ready"
                           : code !== 0
-                            ? "CLI run failed; inspect private log and retry"
+                            ? `CLI run failed (${exit})${kept === "none" && !launchError ? "; it wrote no error output" : ""}`
                             : !valid
                               ? "No valid final result; inspect before retry"
                               : final.state === "needs_operator"
@@ -2068,8 +2139,11 @@ export async function serve(
               record.pauseId = randomUUID();
             record.summary = valid ? final.summary : "";
             transition(record, pause ? "paused" : "idle", kind);
-            record.reason =
-              pause ?? (valid ? final.summary.slice(0, 500) : "Turn complete");
+            record.reason = pause
+              ? `${pause}${kept === "kept" ? `; see ${record.failureLog} in the control directory` : kept === "lost" ? "; its error output could not be kept" : ""}`
+              : valid
+                ? final.summary.slice(0, 500)
+                : "Turn complete";
             await trace.finish(
               pause ? "paused" : "finished",
               valid ? final.state : null,
@@ -2094,10 +2168,13 @@ export async function serve(
             await rotateLogs(logs);
           };
           let finished = false;
-          const done = (code: number | null) => {
+          const done = (
+            code: number | null,
+            exitSignal: NodeJS.Signals | null = null,
+          ) => {
             if (finished) return;
             finished = true;
-            const completion = finish(code)
+            const completion = finish(code, exitSignal)
               .catch(async (error) => {
                 // The operator needs the cause; it is not kept in the state.
                 console.error(
@@ -2108,6 +2185,8 @@ export async function serve(
                 record.reason =
                   "Result handling failed; inspect controlled result and storage before retry";
                 record.finishedAt = new Date().toISOString();
+                if (!record.failureLog)
+                  await keepErrorOutput("result handling failed");
                 // Retain unverified group identity; retry must not overlap it.
                 await trace
                   .finish("paused", null, { failure: true })
@@ -2130,17 +2209,21 @@ export async function serve(
             settling.set(work.key, completion);
             void completion.catch(() => {});
           };
-          child.on("error", () => done(1));
-          child.on("close", (code) => {
+          child.on("error", (error: NodeJS.ErrnoException) => {
+            // Also emitted when a signal could not be sent; that is no launch.
+            if (child.pid === undefined) launchError = error.code ?? "unknown";
+            done(1);
+          });
+          child.on("close", (code, exitSignal) => {
             closed = true;
             clearTimeout(deadlineDrainTimer);
             clearTimeout(exitDrainTimer);
-            done(code);
+            done(code, exitSignal);
           });
-          child.on("exit", (code) => {
+          child.on("exit", (code, exitSignal) => {
             if (finished) return;
             exitDrainTimer = setTimeout(
-              () => done(code),
+              () => done(code, exitSignal),
               options.stdioGraceMs ?? 1000,
             );
           });

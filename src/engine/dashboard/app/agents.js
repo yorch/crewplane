@@ -332,6 +332,14 @@ function renderAgentDetail(all) {
         ["Last start", agent.startedAt ? timeEl(agent.startedAt) : null],
         ["Last finish", agent.finishedAt ? timeEl(agent.finishedAt) : null],
         [
+          "Last exit",
+          agent.lastExit
+            ? agent.lastExit.signal
+              ? `Ended by ${agent.lastExit.signal}`
+              : `Exit code ${agent.lastExit.code}`
+            : null,
+        ],
+        [
           "Supervisor heartbeat",
           agent.heartbeatAt ? timeEl(agent.heartbeatAt) : null,
         ],
