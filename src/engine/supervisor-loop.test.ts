@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -86,10 +93,13 @@ ${body}
         .map((line) => JSON.parse(line) as string),
     command: async (value: Record<string, unknown>) => {
       const id = randomUUID();
+      // Published whole, as the CLI does: a half-written command is dropped.
+      const path = join(directory, "commands", `${id}.json`);
       await writeFile(
-        join(directory, "commands", `${id}.json`),
+        `${path}.tmp`,
         JSON.stringify({ v: 2, at: new Date().toISOString(), ...value }),
       );
+      await rename(`${path}.tmp`, path);
       return id;
     },
     run: (options: Parameters<typeof serve>[3] = {}) => {

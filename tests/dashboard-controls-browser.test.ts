@@ -1026,10 +1026,10 @@ it("cuts a very long request and says so, and says when there is none", async ()
     const dialog = page.locator("dialog.control-dialog");
     await dialog.getByRole("link", { name: "Messages of builder" }).click();
     await dialog.waitFor({ state: "hidden" });
-    expect(await page.evaluate(() => window.crewplane.route)).toMatchObject({
-      view: "messages",
-      params: { agent: "builder" },
-    });
+    // The dialog closes before the browser reports the new address.
+    await expect
+      .poll(() => page.evaluate(() => window.crewplane.route))
+      .toMatchObject({ view: "messages", params: { agent: "builder" } });
     await page.close();
   });
 });
