@@ -265,6 +265,7 @@ export async function snapshotWithContext(
   const headless = await headlessStatus(
     control,
     board.tasks.filter((t) => !t.accepted).map((t) => t.assignment.owner),
+    new Set(board.tasks.filter((t) => t.accepted).map((t) => t.task)),
   );
   // Branch names are decoration: a slow or failing git must not fail the snapshot.
   let worktreeList = "";

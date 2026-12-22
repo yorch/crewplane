@@ -76,6 +76,7 @@ export function projectHeadless(
   now = Date.now(),
   alive: (pid: number) => boolean | null = () => null,
   knownAgents: string[] = [],
+  acceptedTasks: ReadonlySet<string> = new Set(),
 ) {
   const fresh =
     value &&
@@ -166,10 +167,18 @@ export function projectHeadless(
         (b.startedAt ?? "").localeCompare(a.startedAt ?? ""),
       );
       // What the lane is doing now, else what still needs an operator (any
-      // paused record, as the controls view counts it), else its last run.
+      // paused record, as the controls view counts it), else its last run. A
+      // pause left on an accepted task needs nobody, unless its processes may
+      // still be alive.
       const r =
         records.find((r) => r.status === "running") ??
-        records.find((r) => r.status === "paused") ??
+        records.find(
+          (r) =>
+            r.status === "paused" &&
+            (r.cleanupUnverified === true ||
+              !r.task ||
+              !acceptedTasks.has(r.task)),
+        ) ??
         records[0];
       const enabled = config?.lanes[lane]?.enabled ?? false;
       const held =
@@ -301,6 +310,7 @@ export async function readIntentionalStop(
 export async function readHeadless(
   control: string,
   knownAgents: string[] = [],
+  acceptedTasks: ReadonlySet<string> = new Set(),
 ) {
   async function read<T>(file: string): Promise<T | null> {
     try {
@@ -326,6 +336,7 @@ export async function readHeadless(
           return state === "unknown" ? null : state === "alive";
         },
         knownAgents,
+        acceptedTasks,
       ),
       intentionalStop: await readIntentionalStop(control),
     };

@@ -469,6 +469,26 @@ it("keeps reporting an older paused task after a newer one completed", () => {
   });
 });
 
+it("ignores a pause left on an accepted task unless its cleanup is unverified", () => {
+  const status = (extra: Record<string, unknown>) =>
+    projectHeadless(
+      config,
+      withRecords([
+        laneRecord("P1-01", 1, { status: "paused", ...extra }),
+        laneRecord("P1-02", 2, {}),
+      ]),
+      now,
+      () => null,
+      [],
+      new Set(["P1-01"]),
+    ).lanes.find((lane) => lane.lane === "B");
+  expect(status({})).toMatchObject({ status: "idle", task: "P1-02" });
+  expect(status({ cleanupUnverified: true })).toMatchObject({
+    status: "paused",
+    task: "P1-01",
+  });
+});
+
 it("rate limits a lane by its own hourly cap when it has one", () => {
   const runs = [now - 2000, now - 1000];
   const value = {
