@@ -1012,7 +1012,9 @@ it("shows the request on a read-only dashboard, without buttons", async () => {
     const block = page.locator("#attention .decision-block");
     await block.getByText("May I delete the old bucket?").waitFor();
     expect(await block.textContent()).toContain("This page is read-only");
-    expect(await block.locator("button").count()).toBe(0);
+    // Only the command to run elsewhere can be copied.
+    expect(await block.locator("button").allTextContents()).toEqual(["Copy"]);
+    expect(await block.locator(".control-button").count()).toBe(0);
     await go(page, "/messages");
     await page
       .locator("#questions .decision-block h2")

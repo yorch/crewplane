@@ -7,9 +7,12 @@ const keyed = (key) => [
   ...(activeView()?.querySelectorAll(`[data-focus-key="${CSS.escape(key)}"]`) ??
     []),
 ];
+const firstRowId = () =>
+  activeView()?.querySelector("[data-message-id]")?.dataset.messageId;
 /**
  * The first message row in view and where it is. New messages are listed above
- * it, so restoring the page offset alone would move what is being read.
+ * it, so restoring the page offset alone would move what is being read. Older
+ * messages somebody asked to load are not: those should come into view.
  */
 function rowInView() {
   if (window.scrollY <= 0) return null;
@@ -18,7 +21,7 @@ function rowInView() {
     const { top, height } = node.getBoundingClientRect();
     if (height && top >= 0)
       return top < window.innerHeight
-        ? { id: node.dataset.messageId, top }
+        ? { id: node.dataset.messageId, top, first: firstRowId() }
         : null;
   }
   return null;
@@ -78,7 +81,7 @@ export function restoreUi(ui) {
     target?.focus({ preventScroll: true });
   }
   window.scrollTo(ui.x, ui.y);
-  if (!ui.row) return;
+  if (!ui.row || ui.row.first === firstRowId()) return;
   const row = activeView()?.querySelector(
     `[data-message-id="${CSS.escape(ui.row.id)}"]`,
   );
