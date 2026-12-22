@@ -1,0 +1,254 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Config, RecordState, State } from "../contracts.ts";
+import { controlDirectory } from "../control.ts";
+import { snapshot } from "./dashboard.ts";
+import { boundedNotes, serve } from "./supervisor.ts";
+
+const key = "coordinator:control";
+const roots: string[] = [];
+beforeEach(() => vi.stubEnv("CREWPLANE_COORD_DIR", undefined));
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** Ends the turn with a valid result; `finish()` is available to every body. */
+const complete = (state = "waiting") => `finish(${JSON.stringify(state)});`;
+/**
+ * A project whose fake harness appends each prompt to `prompts` and then runs
+ * `body`, with a supervisor started by `run` and always stopped by `stop`.
+ */
+async function fixture(body = complete(), overrides: Partial<Config> = {}) {
+  const root = await mkdtemp(join(tmpdir(), "crewplane-loop-"));
+  roots.push(root);
+  await writeFile(join(root, ".gitignore"), "*\n!.gitignore\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("init", "-q", "--initial-branch=main");
+  git("config", "user.name", "Synthetic");
+  git("config", "user.email", "synthetic@example.invalid");
+  git("add", ".gitignore");
+  git("commit", "-qm", "test: loop fixture");
+  const binary = join(root, "fake.mjs");
+  const prompts = join(root, "prompts.jsonl");
+  await writeFile(
+    binary,
+    `#!/usr/bin/env node
+import {appendFileSync,writeFileSync} from 'node:fs';
+let prompt='';
+for await(const chunk of process.stdin)prompt+=chunk;
+const args=process.argv.slice(2),out=args[args.indexOf('--output-last-message')+1];
+const finish=(state)=>{writeFileSync(out,JSON.stringify({state,summary:'Synthetic'}));process.exit(0);};
+appendFileSync(${JSON.stringify(prompts)},JSON.stringify(prompt)+'\\n');
+console.log(JSON.stringify({type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000001'}));
+${body}
+`,
+    { mode: 0o700 },
+  );
+  const directory = controlDirectory(root);
+  await mkdir(join(directory, "commands"), { recursive: true, mode: 0o700 });
+  const config: Config = {
+    version: 1,
+    root,
+    binary,
+    allowedTasks: [],
+    maxParallel: 4,
+    intervalSeconds: 1,
+    maxRunMinutes: 1,
+    maxRunsPerHour: 20,
+    confirmedStoppedAt: new Date().toISOString(),
+    lanes: { coordinator: { enabled: true } },
+    ...overrides,
+  };
+  await writeFile(join(directory, "config.json"), JSON.stringify(config));
+  const load = async () =>
+    JSON.parse(await readFile(join(directory, "state.json"), "utf8")) as State;
+  const controller = new AbortController();
+  let running: Promise<void> | undefined;
+  return {
+    root,
+    directory,
+    config,
+    controller,
+    load,
+    record: async () => (await load()).records[key] as RecordState,
+    prompts: async () =>
+      (await readFile(prompts, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string),
+    command: async (value: Record<string, unknown>) => {
+      const id = randomUUID();
+      await writeFile(
+        join(directory, "commands", `${id}.json`),
+        JSON.stringify({ v: 2, at: new Date().toISOString(), ...value }),
+      );
+      return id;
+    },
+    run: (options: Parameters<typeof serve>[3] = {}) => {
+      running = serve(config, directory, controller.signal, options);
+      void running.catch(() => {});
+      return running;
+    },
+    stop: async () => {
+      controller.abort();
+      await running?.catch(() => {});
+    },
+  };
+}
+const eventually = (check: () => unknown, timeout = 10000) =>
+  vi.waitFor(check, { timeout, interval: 25 });
+const settle = (ms: number) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+it("delivers a task-tagged coordinator note once instead of relaunching for ever", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({
+      action: "nudge",
+      lane: "coordinator",
+      task: "T1",
+      text: "Synthetic tagged note",
+    });
+    await eventually(async () => {
+      expect((await f.prompts()).length).toBe(2);
+      expect((await f.record()).status).toBe("idle");
+    });
+    expect((await f.prompts())[1]).toContain("[task:T1] Synthetic tagged note");
+    await settle(2500);
+    expect((await f.prompts()).length).toBe(2);
+    expect((await f.load()).notices.coordinator).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("drops a note whose task was accepted, but keeps one whose task is not assigned yet", async () => {
+  const f = await fixture(undefined, {
+    lanes: { coordinator: { enabled: true }, B: { enabled: false } },
+  });
+  const accepted = {
+    id: "T1",
+    state: "completed",
+    live: {
+      task: "T1",
+      assignment: { owner: "B", baseCommit: "a".repeat(40), at: "", text: "" },
+      claim: null,
+      status: null,
+      accepted: { commit: "b".repeat(40) },
+    },
+  };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  f.run({
+    readBoard: async (root) => {
+      const board = await snapshot(root);
+      board.tasks.push(accepted as unknown as (typeof board.tasks)[number]);
+      return board;
+    },
+  });
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    for (const task of ["T1", "T2"])
+      await f.command({ action: "nudge", lane: "B", task, text: "Synthetic" });
+    await eventually(async () =>
+      expect((await f.load()).notices.B).toEqual(["[task:T2] Synthetic"]),
+    );
+    expect(errors.mock.calls.flat().join("\n")).toContain(
+      "Dropped 1 operator note(s) for B",
+    );
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("delivers every queued note across runs when they exceed one prompt", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({ action: "pause", lane: "coordinator" });
+    await eventually(async () =>
+      expect((await f.load()).held).toContain("coordinator"),
+    );
+    const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+    for (const [index, text] of [
+      "FIRST do not touch prod",
+      `SECOND ${"x".repeat(16342)}`,
+      "THIRD",
+    ].entries())
+      await f.command({
+        action: "nudge",
+        lane: "coordinator",
+        text,
+        at: at(index),
+      });
+    await eventually(async () =>
+      expect((await f.load()).notices.coordinator?.length).toBe(3),
+    );
+    await f.command({ action: "resume", lane: "coordinator" });
+    await eventually(async () => expect((await f.prompts()).length).toBe(3));
+    const [, second, third] = await f.prompts();
+    expect(second).toContain("FIRST do not touch prod");
+    expect(second).toContain("SECOND xxx");
+    expect(second).toContain("1 more operator note(s) follow");
+    expect(third).toContain("THIRD");
+    expect(third).not.toContain("FIRST");
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("cuts an oversized note with a marker rather than omitting it", () => {
+  const { encoded, count } = boundedNotes([`KEEP ${"x".repeat(30000)}`]);
+  expect(count).toBe(1);
+  const [text] = JSON.parse(encoded) as string[];
+  expect(text?.startsWith("KEEP xxx")).toBe(true);
+  expect(text?.endsWith("[notice truncated for prompt bound]")).toBe(true);
+  expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(16384);
+  expect(boundedNotes([])).toEqual({ encoded: "[]", count: 0 });
+});
+
+it("keeps a note when the harness could not be started", async () => {
+  const f = await fixture();
+  await writeFile(f.config.binary, "#!/nonexistent/interpreter\n", {
+    mode: 0o700,
+  });
+  await writeFile(
+    join(f.directory, "state.json"),
+    JSON.stringify({
+      version: 2,
+      running: false,
+      checkedAt: "",
+      pid: 1,
+      draining: false,
+      held: [],
+      commands: [],
+      records: {},
+      notices: { coordinator: ["IMPORTANT"] },
+    }),
+  );
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("paused"),
+    );
+    expect((await f.load()).notices.coordinator).toEqual(["IMPORTANT"]);
+  } finally {
+    await f.stop();
+  }
+}, 25000);

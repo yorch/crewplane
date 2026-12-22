@@ -196,6 +196,28 @@ export function control(value: unknown): Control {
       : {}),
   };
 }
+/** Task tags are a text prefix because state v2 stores notes as plain strings. */
+const noteTag = /^\[task:([^\]\s]+)\] /;
+/** The stored form of an operator note; untagged text can never read as tagged. */
+export const operatorNote = (text: string, task?: string) =>
+  (task ? `[task:${task}] ${text}` : noteTag.test(text) ? ` ${text}` : text)
+    // Persisted state refuses longer notes.
+    .slice(0, 32768);
+export const noteTask = (note: string) => noteTag.exec(note)?.[1] ?? null;
+/**
+ * Whether a run of this work delivers the note. Scheduling and launch must agree:
+ * a note that makes work due but is never delivered relaunches it for ever. The
+ * coordinator's own work has no task, so it receives every note, tag included.
+ */
+export const noteAppliesTo = (
+  note: string,
+  work: { lane: Lane; task: string | null },
+  coordinator: Lane,
+) => {
+  const task = noteTask(note);
+  return task === null || work.lane === coordinator || task === work.task;
+};
+
 export function validState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;

@@ -1,6 +1,7 @@
 import type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 import { sha256Json } from "../hash.ts";
 import { coordinatorOf, reviewersOf } from "../project.ts";
+import { noteAppliesTo } from "./control-policy.ts";
 import {
   evaluateSchedule,
   type Metadata,
@@ -187,7 +188,9 @@ export function evaluateOrchestration(
     if (
       old &&
       !fresh &&
-      !state.notices[work.lane]?.length &&
+      !state.notices[work.lane]?.some((note) =>
+        noteAppliesTo(note, work, coordinator),
+      ) &&
       !(
         unfinished &&
         !old.waitingForEvent &&

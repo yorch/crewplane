@@ -46,7 +46,14 @@ import {
 import { registerSupervisor } from "../update.ts";
 import { evaluateSchedulingReload } from "./config-reload.ts";
 import { createHistoryWriter } from "./control-history.ts";
-import { control, controlSubject, validState } from "./control-policy.ts";
+import {
+  control,
+  controlSubject,
+  noteAppliesTo,
+  noteTask,
+  operatorNote,
+  validState,
+} from "./control-policy.ts";
 import {
   assertSwitch,
   type HarnessStream,
@@ -296,22 +303,29 @@ async function workdir(work: Work, board: Board, config: Config) {
     throw new Error("Existing headless worktree collision");
   return path;
 }
-const boundedNotes = (notes: string[]) => {
-  const values = [...notes].slice(-100);
-  let encoded = encodeJson(values);
-  while (values.length && Buffer.byteLength(encoded) > 16384) {
-    values.shift();
-    encoded = encodeJson(values);
-  }
-  if (Buffer.byteLength(encoded) > 16384) {
+const maxNoteBytes = 16384;
+/**
+ * The oldest notes that fit one prompt, and how many they are; the rest stay
+ * queued for the next run. A single note over the bound is cut, with a marker.
+ */
+export function boundedNotes(notes: string[]) {
+  const fits = (values: string[]) =>
+    Buffer.byteLength(encodeJson(values)) <= maxNoteBytes;
+  let count = notes.length;
+  while (count > 1 && !fits(notes.slice(0, count))) count--;
+  const values = notes.slice(0, count);
+  if (count === 1 && !fits(values)) {
     const marker = "[notice truncated for prompt bound]";
     let text = values[0] ?? "";
-    while (text && Buffer.byteLength(encodeJson([`${text} ${marker}`])) > 16384)
-      text = text.slice(0, Math.floor(text.length / 2));
-    encoded = encodeJson([`${text} ${marker}`]);
+    while (text && !fits([`${text} ${marker}`]))
+      text = text.slice(0, Math.floor(text.length * 0.9));
+    values[0] = `${text} ${marker}`;
   }
-  return encoded;
-};
+  const left = notes.length - count;
+  if (left)
+    values.push(`[${left} more operator note(s) follow in the next run]`);
+  return { encoded: encodeJson(values), count };
+}
 const encodeJson = (value: unknown) => {
   try {
     return JSON.stringify(value);
@@ -351,7 +365,7 @@ function pinnedCard(board: Board, work: Work, config: Config, inline: boolean) {
 async function prompt(
   work: Work,
   config: Config,
-  notices: string[],
+  encodedNotes: string,
   adapter: HarnessAdapter,
   board: Board,
 ): Promise<string> {
@@ -369,7 +383,6 @@ async function prompt(
   if (noTools && globalProblem?.includes("exceeds"))
     throw new Error(`Global instructions unavailable: ${globalProblem}`);
   const card = pinnedCard(board, work, config, noTools);
-  const encodedNotes = boundedNotes(notices);
   const executable = process.env.CREWPLANE_EXECUTABLE ?? process.execPath;
   const role = reviewersOf(config).includes(work.lane)
     ? "Verification-only role: do not implement or launch child agents. Review the exact requested SHA and do not trust the working tree over it."
@@ -738,6 +751,13 @@ export async function serve(
     if (bump && changed) bumpLane(record.lane);
     return changed;
   };
+  const keepNotes = (lane: Lane, notes: string[]) => {
+    if (notes.length) state.notices[lane] = notes;
+    else {
+      delete state.notices[lane];
+      if (state.noticeQueuedAt) delete state.noticeQueuedAt[lane];
+    }
+  };
   const save = () => {
     state.checkedAt = new Date().toISOString();
     const historyStats = history.stats();
@@ -905,7 +925,7 @@ export async function serve(
           state.noticeQueuedAt[lane] ??= at;
           state.notices[lane] = [
             ...(state.notices[lane] ?? []),
-            (task ? `[task:${task}] ${text}` : text).slice(0, 32768),
+            operatorNote(text, task),
           ].slice(-100);
         };
         const { scope, target } = controlSubject(c);
@@ -1323,6 +1343,16 @@ export async function serve(
               .map((t) => t.id),
           ),
         );
+        for (const [lane, notes] of Object.entries(state.notices)) {
+          const kept = (notes ?? []).filter(
+            (note) => !undeliverable(note, lane, board, config),
+          );
+          if (!notes || kept.length === notes.length) continue;
+          console.error(
+            `Dropped ${notes.length - kept.length} operator note(s) for ${lane}: the task was accepted or reassigned before a run could deliver them`,
+          );
+          keepNotes(lane, kept);
+        }
         let evaluation: ReturnType<typeof evaluateOrchestration>;
         try {
           evaluation = evaluateOrchestration(board, state, config);
@@ -1510,11 +1540,11 @@ export async function serve(
           const logs = join(directory, "runs", work.lane);
           const output = join(logs, `${runId}.result.json`);
           const allNotes = state.notices[work.lane] ?? [];
-          const notes = allNotes.filter(
-            (note) =>
-              !note.startsWith("[task:") ||
-              note.startsWith(`[task:${work.task}]`),
+          const applicable = allNotes.filter((note) =>
+            noteAppliesTo(note, work, coordinatorOf(config)),
           );
+          const bounded = boundedNotes(applicable);
+          const notes = applicable.slice(0, bounded.count);
           let invocation: ReturnType<typeof command>;
           let promptText: string;
           try {
@@ -1525,7 +1555,13 @@ export async function serve(
               output,
               join(directory, "pi-sessions"),
             );
-            promptText = await prompt(work, config, notes, adapter, board);
+            promptText = await prompt(
+              work,
+              config,
+              bounded.encoded,
+              adapter,
+              board,
+            );
           } catch (error) {
             transition(record, "paused", "failure");
             record.reason =
@@ -1630,13 +1666,12 @@ export async function serve(
             record.processGroupId = child.pid;
           }
           children.set(work.key, child);
-          state.notices[work.lane] = allNotes.filter(
-            (note) => !notes.includes(note),
-          );
-          if (state.notices[work.lane]?.length === 0) {
-            delete state.notices[work.lane];
-            if (state.noticeQueuedAt) delete state.noticeQueuedAt[work.lane];
-          }
+          // A child that never started (no pid) has not received anything.
+          if (child.pid !== undefined)
+            keepNotes(
+              work.lane,
+              allNotes.filter((note) => !notes.includes(note)),
+            );
           const stream: HarnessStream = {
             expectedCwd: cwd,
             ...(record.sessionId ? { sessionId: record.sessionId } : {}),
@@ -2082,6 +2117,21 @@ export function idleWait(ms: number, signal: AbortSignal): Promise<void> {
     const timer = setTimeout(finish, ms);
     signal.addEventListener("abort", finish, { once: true });
   });
+}
+
+/**
+ * A note for a task its lane can no longer run: accepted, or now owned by
+ * another implementer. A task that is not assigned yet keeps its notes.
+ */
+function undeliverable(note: string, lane: Lane, board: Board, config: Config) {
+  const id = noteTask(note);
+  if (id === null || lane === coordinatorOf(config)) return false;
+  const live = board.tasks.find((task) => task.id === id)?.live;
+  if (!live) return false;
+  return (
+    !!live.accepted ||
+    (!reviewersOf(config).includes(lane) && live.assignment.owner !== lane)
+  );
 }
 
 function markSeen(record: RecordState, work: Work, board: Board) {
