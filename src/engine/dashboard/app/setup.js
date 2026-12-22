@@ -21,10 +21,11 @@ import {
 import { copyButton } from "./copy.js";
 import { el, emptyState, fields, link } from "./dom.js";
 import { hrefFor } from "./route.js";
-import { $ } from "./store.js";
+import { $, store } from "./store.js";
 import { dataTable } from "./tables.js";
 import { timeEl } from "./time.js";
 import {
+  commandList,
   errorPanel,
   loadingNote,
   noteList,
@@ -34,32 +35,9 @@ import {
 
 const retry = () => configResource.load({ force: true });
 
-function commandItem(step, scope) {
-  const item = el("li", undefined, "command-item");
-  const body = el("div", undefined, "command-body");
-  body.append(
-    el("strong", step.label),
-    el("code", step.command, "command-text"),
-    el("span", step.why, "note"),
-  );
-  item.append(
-    body,
-    copyButton(step.command, {
-      key: `${scope}:${step.command}`,
-      what: `command ${step.command}`,
-    }),
-  );
-  return item;
-}
-function commandList(steps, scope) {
-  const list = el("ul", undefined, "command-list");
-  list.append(...steps.map((step) => commandItem(step, scope)));
-  return list;
-}
-
 function statusPanel(config) {
   const info = stateInfo(config);
-  const steps = nextSteps(config);
+  const steps = nextSteps(config, store.data?.headless?.state);
   const head = badge(info.label, info.tone);
   const nodes = [
     el("p", info.headline, "setup-headline"),
@@ -217,7 +195,7 @@ function lanesPanel(config) {
     nodes.push(
       emptyState(
         "No agents are configured.",
-        "Lanes appear here once a configuration with agents is installed.",
+        "Agents appear here once a configuration with agents is installed.",
       ),
     );
   else

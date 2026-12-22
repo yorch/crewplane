@@ -109,20 +109,21 @@ it("treats unknown or hostile problem codes as plain text with the safe default 
   expect(describeWarning({ code: "X", message: "raw" }).text).toBe("raw");
 });
 
-it("only ever suggests the three fixed commands", () => {
+it("only ever suggests the fixed commands", () => {
   const all = Object.values(COMMANDS).map(
     (c: { command: string }) => c.command,
   );
   expect(all).toEqual([
     "crewplane setup",
     "crewplane configure --file PATH",
+    "crewplane start",
     "crewplane doctor",
   ]);
-  expect(
-    nextSteps({ state: "not-configured" }).map(
-      (c: { command: string }) => c.command,
-    ),
-  ).toEqual(all);
+  expect(nextSteps({ state: "not-configured" })).toEqual([
+    COMMANDS.setup,
+    COMMANDS.configure,
+    COMMANDS.doctor,
+  ]);
   expect(
     nextSteps({ state: "invalid" }).map((c: { command: string }) => c.command),
   ).toEqual(["crewplane doctor", "crewplane configure --file PATH"]);
@@ -301,4 +302,28 @@ it("surfaces the stale-roles hint and truncation markers", () => {
   expect(
     truncationNotes({ lanesTruncated: false, problemsTruncated: false }),
   ).toEqual([]);
+});
+
+it("suggests starting the supervisor only when it is not running and the configuration is valid", () => {
+  const valid = { state: "valid", problems: [] };
+  for (const idle of ["stopped", "not-started"])
+    expect(nextSteps(valid, idle)).toEqual([COMMANDS.start, COMMANDS.doctor]);
+  for (const other of [
+    "running",
+    "draining",
+    "stale",
+    "unavailable",
+    undefined,
+  ])
+    expect(nextSteps(valid, other)).toEqual([COMMANDS.doctor]);
+  expect(nextSteps({ state: "invalid" }, "stopped")).not.toContain(
+    COMMANDS.start,
+  );
+  // A broken binary comes first.
+  expect(
+    nextSteps(
+      { state: "valid", problems: [{ code: "BINARY_UNSAFE" }] },
+      "stopped",
+    ),
+  ).toEqual([COMMANDS.doctor, COMMANDS.setup, COMMANDS.start]);
 });

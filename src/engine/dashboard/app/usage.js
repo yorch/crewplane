@@ -6,9 +6,10 @@
 import { usageResource } from "./aux.js";
 import { badge } from "./badges.js";
 import { el, emptyState, fields, link } from "./dom.js";
+import { fillSelect } from "./filters.js";
 import { formatCount } from "./format.js";
 import { hrefFor } from "./route.js";
-import { $, store } from "./store.js";
+import { $, hooks, store } from "./store.js";
 import { dataTable } from "./tables.js";
 import { date, timeEl } from "./time.js";
 import {
@@ -56,8 +57,15 @@ const levelText = {
   unknown: ["Unknown", "unknown"],
 };
 
-export function chartElement(series, bucketStarts, title) {
-  const model = chartModel(series, bucketStarts);
+/** The chart is drawn at the width it is shown at (in steps, up to 720). */
+const chartWidth = () =>
+  Math.min(
+    720,
+    Math.max(280, Math.floor(($("usage-body").clientWidth - 30) / 20) * 20),
+  );
+
+function chartElement(series, bucketStarts, title) {
+  const model = chartModel(series, bucketStarts, { width: chartWidth() });
   const root = svg("svg", {
     class: "chart",
     viewBox: `0 0 ${model.width} ${model.height}`,
@@ -124,7 +132,7 @@ export function chartElement(series, bucketStarts, title) {
       zero.append(svg("title", {}, `${hourText}: 0 runs`));
       root.append(zero);
     }
-    if (bar.index % 3 === 0)
+    if (bar.index % model.labelEvery === 0)
       root.append(
         svg(
           "text",
@@ -145,7 +153,7 @@ export function chartElement(series, bucketStarts, title) {
         {
           class: "chart-value",
           x: model.peak.x + model.peak.width / 2,
-          y: Math.max(10, model.peak.y - 4),
+          y: model.peak.y - 5,
           "text-anchor": "middle",
         },
         String(model.peak.value),
@@ -179,6 +187,15 @@ function chartPanel(data, laneId) {
         "text-warning",
       ),
     );
+  if (data.coverage?.counters?.state === "missing") {
+    nodes.push(
+      emptyState(
+        "No runs yet.",
+        "Runs per hour appear here once the supervisor starts an agent.",
+      ),
+    );
+    return panel("usage-chart-heading", title, nodes);
+  }
   const { svg: chart, model } = chartElement(
     series,
     data.window?.bucketStarts,
@@ -405,7 +422,9 @@ function summaryPanel(data) {
         total.runsLastHour === null || total.runsLastHour === undefined
           ? null
           : formatCount(total.runsLastHour),
-        "Not recorded (supervisor state unreadable)",
+        data.coverage?.counters?.state === "missing"
+          ? "None yet: the supervisor has not run"
+          : "Not recorded (supervisor state unreadable)",
       ],
       [
         "Input tokens (reported counters)",
@@ -424,6 +443,9 @@ function summaryPanel(data) {
       "note",
     ),
     noteList(capsNotice(data.caps)),
+    ...(data.caps?.configMissing
+      ? [link(hrefFor("setup"), "Set up a configuration")]
+      : []),
   ]);
 }
 
@@ -440,22 +462,6 @@ function coveragePanel(data) {
   return details;
 }
 
-export function fillUsageLanes(data) {
-  const select = $("usage-lane");
-  const selected = select.value;
-  const lanes = (data?.lanes ?? []).map((lane) => lane.lane);
-  const options =
-    selected && !lanes.includes(selected) ? [...lanes, selected] : lanes;
-  const signature = JSON.stringify(options);
-  if (select.dataset.options === signature) return;
-  select.replaceChildren(
-    new Option("All agents", ""),
-    ...options.map((lane) => new Option(lane, lane)),
-  );
-  select.value = selected;
-  select.dataset.options = signature;
-}
-
 export function renderUsage() {
   const host = $("usage-body");
   const { status, data, error, loadedAt } = usageResource.state;
@@ -467,7 +473,11 @@ export function renderUsage() {
     );
     return;
   }
-  fillUsageLanes(data);
+  fillSelect(
+    $("usage-lane"),
+    "All agents",
+    (data.lanes ?? []).map((lane) => lane.lane),
+  );
   const laneId = store.route.params.lane ?? "";
   if ($("usage-lane").value !== laneId) $("usage-lane").value = laneId;
   const nodes = [];
@@ -493,6 +503,19 @@ export function renderUsage() {
   host.replaceChildren(...nodes);
 }
 
+let watchedWidth = null;
+/** Redraws the chart when the space for it changes (rotation, window size). */
+function watchWidth() {
+  if (watchedWidth !== null) return;
+  watchedWidth = chartWidth();
+  new ResizeObserver(() => {
+    const width = chartWidth();
+    if (store.route.view !== "usage" || width === watchedWidth) return;
+    watchedWidth = width;
+    hooks.render();
+  }).observe($("usage-body"));
+}
 export function openUsage() {
+  watchWidth();
   usageResource.load({ force: true });
 }

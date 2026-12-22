@@ -54,7 +54,6 @@ const setText = (node, text) => {
   if (node.textContent !== text) node.textContent = text;
 };
 
-export const isFollowing = () => view.follow;
 export function setFollow(on) {
   view.follow = on;
   // Unfollowing freezes the list at what is on screen; newer commands are
@@ -77,11 +76,19 @@ const reasonCell = (entry) => {
 const targetCell = (entry) => {
   const cell = el("div", undefined, "target-cell");
   cell.append(el("span", scopeLabel(entry.scope), "count"));
-  if (entry.target) cell.append(el("span", entry.target, "mono target-name"));
-  for (const target of entryLinks(entry)) {
-    const text = { agents: "Agent", tasks: "Task", runs: "Run" }[target.view];
-    cell.append(link(hrefFor(target.view, target.params), text, "cross-link"));
+  const targets = entryLinks(entry);
+  for (const target of targets) {
+    const name = Object.values(target.params)[0];
+    const anchor = link(
+      hrefFor(target.view, target.params),
+      name,
+      "cross-link mono target-name",
+    );
+    anchor.dataset.focusKey = `audit-target:${entry.seq}:${target.view}`;
+    cell.append(anchor);
   }
+  if (!targets.length && entry.target)
+    cell.append(el("span", entry.target, "mono target-name"));
   return cell;
 };
 const outcomeBadge = (entry) => {
@@ -385,6 +392,7 @@ export function renderAudit() {
     view.shown,
     params,
     model.available,
+    model.missing,
     [model.hasOlder, model.capped, view.olderBusy, view.olderMessage],
     status === "error" ? [error?.message, loadedAt] : null,
   ]);
@@ -416,7 +424,14 @@ export function renderAudit() {
     );
     nodes.push(bar);
   }
-  if (model.available === false)
+  if (model.missing)
+    nodes.push(
+      emptyState(
+        "No commands yet.",
+        "The supervisor has not run in this project. Its answers to pause, resume, retry and other commands appear here.",
+      ),
+    );
+  else if (model.available === false)
     nodes.push(
       emptyState(
         "The control log is unavailable.",

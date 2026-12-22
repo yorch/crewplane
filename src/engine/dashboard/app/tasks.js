@@ -15,7 +15,7 @@ import {
 import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
-import { agentLink, taskLink, taskTitle } from "./links.js";
+import { agentLink, noTasksHint, taskLink, taskTitle } from "./links.js";
 import {
   answeredNow,
   mergeMessages,
@@ -118,10 +118,7 @@ export function renderTasks() {
   }
   if (!store.data.tasks.length)
     board.replaceChildren(
-      emptyState(
-        "No task cards found.",
-        "Add Markdown task cards to the configured tasks path to populate the board.",
-      ),
+      emptyState("No task cards found.", noTasksHint(store.data)),
     );
   else if (!filtered.length) {
     const empty = emptyState("No tasks match these filters.");
@@ -170,13 +167,38 @@ function renderTaskDetail() {
   });
   pane.setAttribute("aria-labelledby", "task-detail-title");
   const task = store.data.tasks.find((candidate) => candidate.id === id);
+  const orphan = (store.data.orphanAssignments ?? []).find(
+    (candidate) => candidate.task === id,
+  );
+  if (!task && orphan) {
+    const owner = orphan.assignment?.owner;
+    const actions = el("div", undefined, "detail-actions");
+    if (owner)
+      actions.append(
+        link(hrefFor("agents", { agent: owner }), `Agent ${owner}`),
+      );
+    actions.append(
+      link(hrefFor("messages", { filter: "all", q: id }), "Messages"),
+      link(hrefFor("runs", { task: id }), "Runs for this task"),
+    );
+    pane.replaceChildren(
+      closeLink(closeHref, "Close task details"),
+      detailHeading(id, "task-detail-title"),
+      emptyState(
+        `Assigned to ${owner ?? "an unknown agent"}, but it has no task card.`,
+        `Add ${store.data.tasksPath ?? "TASKS_PATH"}/${id}.md so its goal and scope can be shown here.`,
+      ),
+      actions,
+    );
+    return;
+  }
   if (!task) {
     pane.replaceChildren(
       closeLink(closeHref, "Close task details"),
       detailHeading(id, "task-detail-title"),
       emptyState(
         "This task is not in the current snapshot.",
-        "It may have been renamed or removed from the configured tasks path.",
+        "It may have been renamed or removed from the tasks folder.",
       ),
     );
     return;

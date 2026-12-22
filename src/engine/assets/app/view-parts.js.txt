@@ -1,4 +1,5 @@
-// Small building blocks shared by the Setup, Usage, Evidence and Audit views.
+// Small building blocks shared by the System, Setup, Usage, Evidence and Audit views.
+import { copyButton } from "./copy.js";
 import { el } from "./dom.js";
 import { date } from "./time.js";
 
@@ -59,5 +60,29 @@ export function staleNote(error, loadedAt, retry) {
 export function noteList(items) {
   const list = el("ul", undefined, "note-list");
   for (const item of items) list.append(el("li", item, "note-item"));
+  return list;
+}
+
+function commandItem(step, scope) {
+  const item = el("li", undefined, "command-item");
+  const body = el("div", undefined, "command-body");
+  body.append(
+    el("strong", step.label),
+    el("code", step.command, "command-text"),
+    el("span", step.why, "note"),
+  );
+  item.append(
+    body,
+    copyButton(step.command, {
+      key: `${scope}:${step.command}`,
+      what: `command ${step.command}`,
+    }),
+  );
+  return item;
+}
+/** Commands to run in a terminal, each with a copy button; the page never runs them. */
+export function commandList(steps, scope) {
+  const list = el("ul", undefined, "command-list");
+  list.append(...steps.map((step) => commandItem(step, scope)));
   return list;
 }

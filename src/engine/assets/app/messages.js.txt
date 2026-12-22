@@ -110,6 +110,8 @@ async function loadOpen() {
     hooks.render();
   }
 }
+const THREAD_CUT =
+  "This thread is truncated: it has more messages than the dashboard loads at once, so some are missing here.";
 const THREAD_FAILED = "Could not load this thread. Try again.";
 async function fetchThread(id) {
   if (store.threads.get(id)?.state === "loading") return;
@@ -130,6 +132,7 @@ async function fetchThread(id) {
         messages: mergeMessages(
           Array.isArray(body?.messages) ? body.messages : [],
         ),
+        hasMore: body?.hasMore === true,
       };
   } catch (error) {
     if (aborted(error)) {
@@ -482,10 +485,12 @@ function renderThreadDetail(index) {
       blocks.push(emptyState(THREAD_FAILED), retry);
     } else
       blocks.push(
-        emptyState(
-          "Thread not found",
-          "No message with this id is on the board, or it was removed.",
-        ),
+        fetched?.hasMore
+          ? emptyState("This message is not shown", THREAD_CUT)
+          : emptyState(
+              "Thread not found",
+              "No message with this id is on the board, or it was removed.",
+            ),
       );
     pane.replaceChildren(...blocks);
     return;
@@ -575,7 +580,16 @@ function renderThreadDetail(index) {
     item.append(card);
     list.append(item);
   }
-  pane.replaceChildren(close, header, list);
+  const cut = [...store.threads.values()].some(
+    (entry) =>
+      entry.hasMore && entry.messages.some((message) => message.id === rootId),
+  );
+  pane.replaceChildren(
+    close,
+    header,
+    ...(cut ? [el("p", THREAD_CUT, "text-warning thread-cut")] : []),
+    list,
+  );
 }
 export function renderMessages() {
   syncClear("messages");

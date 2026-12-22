@@ -131,8 +131,15 @@ export function renderAgents() {
   syncClear("agents");
   const headless = store.data.headless;
   const budgets = headless?.budgets;
-  $("agents-supervisor").textContent =
-    `Supervisor ${headless?.state ?? "unknown"}${budgets ? ` · ${formatCount(budgets.maxParallel) ?? "not recorded"} concurrent agents · ${formatCount(budgets.maxRunsPerHour) ?? "not recorded"} runs/agent/hour` : ""}`;
+  $("agents-supervisor").textContent = [
+    `Supervisor ${headless?.state ?? "unknown"}`,
+    ...[
+      ["concurrent agents", budgets?.maxParallel],
+      ["runs/agent/hour", budgets?.maxRunsPerHour],
+    ]
+      .filter(([, value]) => formatCount(value ?? null) !== null)
+      .map(([label, value]) => `${formatCount(value)} ${label}`),
+  ].join(" · ");
   $("agents-hold").replaceChildren(
     ...[instanceHoldNotice(headless)].filter(Boolean),
   );

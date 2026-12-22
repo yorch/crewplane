@@ -64,9 +64,13 @@ input,
 select {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+}
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 /* Zero specificity, so the coarse-pointer 44px rule below can raise them. */
 :where(input, select) {
@@ -208,11 +212,10 @@ html {
   font-weight: 600;
 }
 .connection-time {
-  overflow: hidden;
   color: var(--sidebar-muted);
   font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .icon-button {
   display: inline-flex;
@@ -979,20 +982,25 @@ details.info p {
 .split.has-detail .agents-table [data-label="Harness"] {
   display: none;
 }
-.agents-table td[data-label="Agent"] a,
-.agents-table td[data-label="Task"] a {
-  display: inline-block;
-  max-width: 24ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
+.agent-name {
+  font-weight: 600;
+}
+.agents-table .agent-name,
+.agents-table td > .mono {
   white-space: nowrap;
+}
+@media (pointer: fine) {
+  .agents-table .agent-name,
+  .agents-table td > .mono {
+    display: inline-block;
+    max-width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
 }
 .agents-table tr.is-selected td {
   background: var(--accent-weak);
-}
-.agent-name {
-  font-weight: 600;
 }
 .pair {
   display: grid;
@@ -1261,6 +1269,10 @@ details.info p {
   }
   .split.has-detail > .split-main,
   .split:not(.has-detail) > .detail-pane {
+    display: none;
+  }
+  /* The list is hidden, so its filters and count would only push the detail down. */
+  .view:has(> .split.has-detail) > :is(.toolbar, .view-meta, .field-help) {
     display: none;
   }
   .close-link .icon:first-child,
@@ -2357,7 +2369,7 @@ a.control-button:hover {
 .control-dialog .agent-request {
   background: var(--surface-2);
 }
-.agent-request p {
+.agent-request > * {
   margin: 0;
 }
 .agent-request .agent-request-label {
@@ -2426,7 +2438,7 @@ a.control-button:hover {
   width: 100%;
   min-height: 88px;
   padding: 8px 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);

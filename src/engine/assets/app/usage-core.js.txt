@@ -144,16 +144,18 @@ export function hourLabel(iso) {
 }
 
 /**
- * Geometry for the 24-hour bar chart in a fixed viewBox. A bucket whose value is
+ * Geometry for the 24-hour bar chart. `dims.width` follows the space the chart
+ * has, so its text keeps its size on a phone. A bucket whose value is
  * null (history does not cover it) is `known: false` and gets no bar, so it
  * cannot be read as zero; the view draws it dashed.
  */
 export function chartModel(series, bucketStarts, dims = {}) {
   const width = dims.width ?? 720;
-  const height = dims.height ?? 200;
+  const height = dims.height ?? 216;
   const left = dims.left ?? 34;
   const right = dims.right ?? 8;
-  const top = dims.top ?? 10;
+  // Room above the plot for the busiest hour's value.
+  const top = dims.top ?? 26;
   const bottom = dims.bottom ?? 26;
   const plotW = width - left - right;
   const plotH = height - top - bottom;
@@ -203,6 +205,8 @@ export function chartModel(series, bucketStarts, dims = {}) {
     max,
     bars,
     ticks,
+    // Hours between axis labels: as many as fit without touching.
+    labelEvery: slot * 3 >= 42 ? 3 : 6,
     peak,
     total,
     measured: measured.length,
@@ -241,12 +245,14 @@ export function capsNotice(caps) {
   const minutes = caps?.perLaneDefault?.maxRunMinutes;
   if (!caps || caps.source === null || caps.source === undefined)
     return [
-      "No caps are known: the installed configuration is unreadable and the supervisor has not recorded the caps it loaded.",
+      caps?.configMissing
+        ? "No configuration is installed yet, so no caps are set."
+        : "No caps are known: the installed configuration is unreadable and the supervisor has not recorded the caps it loaded.",
     ];
   lines.push(
     caps.source === "configured"
       ? "Every cap here comes from the installed configuration."
-      : "The installed configuration could not be read, so these are the caps the running supervisor loaded. Per-agent caps are unknown; only the default applies.",
+      : `${caps.configMissing ? "No configuration is installed" : "The installed configuration could not be read"}, so these are the caps the running supervisor loaded. Per-agent caps are unknown; only the default applies.`,
   );
   if (known(perHour))
     lines.push(
@@ -277,9 +283,11 @@ export function coverageNotes(coverage, windowSize = 24) {
   notes.push({
     title: "Token and cost counters",
     text:
-      counters?.state === "unavailable"
-        ? "The supervisor state could not be read, so no counters are available."
-        : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Finished records are compacted away, so these are not lifetime totals and not billing totals.`,
+      counters?.state === "missing"
+        ? "The supervisor has not run in this project yet, so there are no counters."
+        : counters?.state === "unavailable"
+          ? "The supervisor state could not be read, so no counters are available."
+          : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Finished records are compacted away, so these are not lifetime totals and not billing totals.`,
   });
   const series = coverage?.series;
   let seriesText;

@@ -76,6 +76,7 @@ const validEntry = (item) =>
 /** Empty model, before the first answer. */
 export const emptyLog = () => ({
   available: null,
+  missing: false,
   entries: [],
   latestSeq: null,
   retainedFrom: null,
@@ -155,6 +156,8 @@ export function mergeLog(previous, body, { replace }) {
   const exhausted = !replace && previous.exhausted && !trimmed;
   return {
     available: body?.available === true,
+    // No state file yet: no supervisor has run, which is not a read failure.
+    missing: body?.missing === true,
     entries,
     latestSeq: Number.isSafeInteger(body?.latestSeq) ? body.latestSeq : last,
     retainedFrom,
@@ -323,6 +326,7 @@ export function outcomeCounts(entries) {
 
 /** What the log can and cannot tell the operator about its own completeness. */
 export function retentionNote(model) {
+  if (model.missing) return null;
   if (model.available === false)
     return "The supervisor state could not be read, so no log is available.";
   if (!model.entries.length) return null;

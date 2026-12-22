@@ -2,11 +2,13 @@ import { agentRecords } from "./agents.js";
 import { needsAttention } from "./audit-core.js";
 import { configResource, logResource } from "./aux.js";
 import { badge, healthBadge, processBadge, taskBadge } from "./badges.js";
+import { describeProblem, supervisorIdle } from "./config-core.js";
 import { decisionBlock } from "./controls.js";
+import { pendingDecisions } from "./decisions.js";
 import { el, emptyState, firstLine, link } from "./dom.js";
 import { instanceHoldNotice } from "./hold-notice.js";
-import { stateLabels, stateTones } from "./labels.js";
-import { agentLink, taskLink, taskTitle } from "./links.js";
+import { stateLabels, stateTones, watchdogMessage } from "./labels.js";
+import { agentLink, noTasksHint, taskLink, taskTitle } from "./links.js";
 import {
   openCount,
   unlistedOpen,
@@ -29,6 +31,11 @@ function recentRefusals(now = Date.now()) {
     )
     .sort((a, b) => b.seq - a.seq);
 }
+/** The first problem in words, then its code. */
+function problemSummary(problems) {
+  const { title, code, lane } = describeProblem(problems[0]);
+  return `${title}${lane ? ` on ${lane}` : ""} (${code})${problems.length > 1 ? " and more" : ""}`;
+}
 function attentionItems() {
   const items = [];
   const add = (weight, tone, type, title, note, href) => {
@@ -45,6 +52,23 @@ function attentionItems() {
       "Supervisor",
       "Supervisor heartbeat is stale",
       `Last check ${date(headless.checkedAt)}`,
+      system,
+    );
+  // Stopping on purpose is no fault, but work that waits for it is worth saying.
+  if (
+    supervisorIdle(headless?.state) &&
+    configResource.state.data?.state === "valid" &&
+    (pendingDecisions().length ||
+      store.data.tasks.some((task) =>
+        ["assigned", "working", "blocked"].includes(task.state),
+      ))
+  )
+    add(
+      0,
+      "warning",
+      "Supervisor",
+      "Supervisor is not running: no agent will start work",
+      "Work is waiting. System shows how to start it.",
       system,
     );
   if (headless?.state === "unavailable")
@@ -79,7 +103,7 @@ function attentionItems() {
       0,
       "danger",
       "Watchdog",
-      `Watchdog reported ${code}`,
+      watchdogMessage(code),
       "The watchdog keeps reporting this. Check it before you retry.",
       system,
     );
@@ -168,7 +192,7 @@ function attentionItems() {
         "info",
         "Awaiting review",
         `${task.id} · ${taskTitle(task)}`,
-        task.scheduling?.label ?? "Awaiting coordinator disposition",
+        task.scheduling?.label ?? "Waiting for the coordinator's decision",
         hrefFor("tasks", { task: task.id }),
       );
   }
@@ -179,7 +203,7 @@ function attentionItems() {
       "danger",
       "Setup",
       `Configuration problems (${config.problems.length}${config.problemsTruncated ? "+" : ""})`,
-      `${config.problems[0].code}${config.problems[0].lane ? ` on ${config.problems[0].lane}` : ""}${config.problems.length > 1 ? " and more" : ""}`,
+      problemSummary(config.problems),
       hrefFor("setup"),
     );
   const recent = recentRefusals();
@@ -199,13 +223,15 @@ function attentionItems() {
       "Orphan",
       `${orphan.task} has an assignment but no task card`,
       `Owner ${orphan.assignment?.owner ?? "unknown"}`,
-      system,
+      hrefFor("tasks", { task: orphan.task }),
     );
   return items.sort((a, b) => a.weight - b.weight);
 }
 function attentionRow(item) {
   const row = el("li", undefined, "attention-row");
   const anchor = link(item.href, undefined, "attention-link");
+  // Several rows lead to the same view, so the address alone names none of them.
+  anchor.dataset.focusKey = `attention:${item.type}:${item.title}`;
   const body = el("span", undefined, "attention-body");
   body.append(
     el("span", item.title, "attention-title"),
@@ -297,7 +323,7 @@ function renderHealthSummary() {
     list.append(row);
   }
   const held = headless?.instanceHeld
-    ? ["all lanes (instance hold)"]
+    ? ["all agents (instance hold)"]
     : (headless?.held ?? []);
   const nodes = [list];
   if (held.length) nodes.push(el("p", `Held: ${held.join(", ")}`, "note"));
@@ -310,10 +336,7 @@ function renderTaskSummary() {
   const host = $("task-summary");
   if (!total) {
     host.replaceChildren(
-      emptyState(
-        "No task cards found.",
-        "Add Markdown task cards to the configured tasks path.",
-      ),
+      emptyState("No task cards found.", noTasksHint(store.data)),
     );
     return;
   }
@@ -389,11 +412,7 @@ function renderShortcuts() {
       hrefFor("messages", { filter: "open" }),
     ],
     ["Blocked tasks", count("blocked"), hrefFor("tasks", { state: "blocked" })],
-    [
-      "Awaiting disposition",
-      count("review"),
-      hrefFor("tasks", { state: "review" }),
-    ],
+    ["Awaiting review", count("review"), hrefFor("tasks", { state: "review" })],
     ["Run history", null, hrefFor("runs")],
     ["Relationships", null, hrefFor("relationships")],
     ["Project notes", null, hrefFor("system")],
