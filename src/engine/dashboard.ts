@@ -744,12 +744,25 @@ export function createDashboard(
             /^qa_[a-f0-9]{32}$/.test(parts[4] ?? "") &&
             parts[3] === "runs"
           ) {
-            result = await store.manifest(parts[4] ?? "");
+            const manifest = url.search
+              ? undefined
+              : await store.manifest(parts[4] ?? "");
+            if (!manifest) {
+              response
+                .writeHead(manifest === null ? 404 : 400)
+                .end(manifest === null ? "Not found" : "Invalid request");
+              return;
+            }
+            result = manifest;
           } else if (
             parts.length === 5 &&
             /^ev_[a-f0-9]{32}$/.test(parts[4] ?? "") &&
             parts[3] === "artifacts"
           ) {
+            if (url.search) {
+              response.writeHead(400).end("Invalid request");
+              return;
+            }
             const artifact = await store.read(parts[4] ?? "");
             if (!artifact) {
               response.writeHead(404).end("Not found");
@@ -791,7 +804,16 @@ export function createDashboard(
         try {
           const store = await getTraces();
           let value: unknown;
+          const only = (...allowed: string[]) => {
+            const keys = [...url.searchParams.keys()];
+            if (
+              new Set(keys).size !== keys.length ||
+              keys.some((key) => !allowed.includes(key))
+            )
+              throw Error("Invalid parameters");
+          };
           if (url.pathname === "/api/runs") {
+            only("task", "lane", "harness", "before", "limit");
             const task = url.searchParams.get("task");
             if (task && !validTaskId(task)) throw Error("Invalid task");
             const lane = url.searchParams.get("lane"),
@@ -806,21 +828,32 @@ export function createDashboard(
               ...(before ? { before } : {}),
               limit: number("limit", 20),
             });
-          } else if (parts.length === 4 && traceIdPattern.test(parts[3] ?? ""))
+          } else if (
+            parts.length === 4 &&
+            traceIdPattern.test(parts[3] ?? "")
+          ) {
+            only("after", "limit");
             value = await store.tail(
               parts[3] ?? "",
               number("after", 0),
               number("limit", 100),
             );
-          else {
+          } else {
             response.writeHead(404).end("Not found");
             return;
           }
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify(value));
-        } catch {
+        } catch (error) {
+          // A missing run is 404 and any other file system failure is the
+          // outer 503; only the rest is the client's error.
+          const { code } = error as NodeJS.ErrnoException;
+          const missing = code === "ENOENT";
+          if (!missing && /^E[A-Z0-9]+$/.test(code ?? "")) throw error;
           response
-            .writeHead(400, { "Content-Type": "application/json" })
+            .writeHead(missing ? 404 : 400, {
+              "Content-Type": "application/json",
+            })
             .end(
               JSON.stringify({ error: "Run unavailable or invalid request" }),
             );

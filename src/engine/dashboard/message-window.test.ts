@@ -339,8 +339,7 @@ describe("paging", () => {
   it("keeps the requested message and its ancestors when a thread is cut", () => {
     // Pre-order: the root, 300 direct replies, the last with its own reply.
     const all: Message[] = [message(0)];
-    for (let n = 1; n <= 300; n++)
-      all.push(message(n, { replyTo: uuidOf(0) }));
+    for (let n = 1; n <= 300; n++) all.push(message(n, { replyTo: uuidOf(0) }));
     all.push(message(301, { replyTo: uuidOf(300) }));
     const page = threadMessages(all, uuidOf(301));
     const ids = page?.messages.map((m) => m.id) ?? [];

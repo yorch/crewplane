@@ -397,7 +397,7 @@ export async function monitorMain(
     for (const s of ["SIGINT", "SIGTERM"] as const)
       process.once(s, () => controller.abort());
     console.log(
-      `Watching coordination every ${settings.intervalSeconds}s; PID ${process.pid}; ${directory}`,
+      `${once ? "Checking coordination once" : `Watching coordination every ${settings.intervalSeconds}s`}; PID ${process.pid}; ${directory}`,
     );
     await run(ctx.projectRoot, directory, settings, once, controller.signal);
   }
