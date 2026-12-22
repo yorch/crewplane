@@ -469,6 +469,28 @@ it("keeps reporting an older paused task after a newer one completed", () => {
   });
 });
 
+it("names why a lane is paused, and counts waiting notes without their text", () => {
+  const code = (pauseKind: string) =>
+    laneB(
+      withRecords([laneRecord("P1-01", 1, { status: "paused", pauseKind })]),
+    )?.scheduling.code;
+  expect(code("decision")).toBe("DECISION_PAUSED");
+  expect(code("no-progress")).toBe("NO_PROGRESS_PAUSED");
+  expect(code("failure")).toBe("FAILURE_PAUSED");
+  const value = {
+    ...withRecords([laneRecord("P1-01", 1, { reason: "Operator hold" })]),
+    held: ["B"],
+    notices: { B: ["a private note", "another"] },
+    noticeQueuedAt: { B: "2026-01-01T00:00:00.000Z" },
+  };
+  const lane = laneB(value);
+  expect(lane).toMatchObject({
+    reason: "Operator hold",
+    waitingNotes: { count: 2, since: "2026-01-01T00:00:00.000Z" },
+  });
+  expect(JSON.stringify(lane)).not.toContain("private note");
+});
+
 it("ignores a pause left on an accepted task unless its cleanup is unverified", () => {
   const status = (extra: Record<string, unknown>) =>
     projectHeadless(

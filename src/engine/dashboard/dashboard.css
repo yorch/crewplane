@@ -982,6 +982,10 @@ details.info p {
 .split.has-detail .agents-table [data-label="Harness"] {
   display: none;
 }
+/* Equal shares, so that long names are cut rather than pushed under the pane. */
+.split.has-detail .agents-table {
+  table-layout: fixed;
+}
 .agent-name {
   font-weight: 600;
 }
@@ -995,6 +999,10 @@ details.info p {
     overflow: hidden;
     text-overflow: ellipsis;
     vertical-align: bottom;
+  }
+  .split.has-detail .agents-table .agent-name,
+  .split.has-detail .agents-table td > .mono {
+    max-width: 100%;
   }
 }
 .agents-table tr.is-selected td {
@@ -2541,6 +2549,19 @@ a.control-button:hover {
 .control-item-text {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
+}
+/* On a phone the page behind must stay readable. */
+@media (max-width: 720px) {
+  .control-feedback {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    max-height: 30vh;
+  }
+  .control-item {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
 }
 @media (forced-colors: active) {
   .control-dialog,

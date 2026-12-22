@@ -1,5 +1,5 @@
 import { retainOpen, retainSlidOut } from "./messages-core.js";
-import { failureText } from "./resource.js";
+import { failureText, readErrorMessage } from "./resource.js";
 import { $, hooks, store } from "./store.js";
 import { clock, date, refreshRelativeTimes } from "./time.js";
 
@@ -237,18 +237,23 @@ export function applySnapshot(next, { stream = false } = {}) {
 export function showDisconnected(message, retry = "every 5s") {
   setConnection("disconnected", "Disconnected");
   refreshRelativeTimes();
-  $("connection-time").textContent = `Retrying ${retry}`;
+  // A missing or old session never becomes valid by itself.
+  const expired = message === readErrorMessage(401);
+  $("connection-time").textContent = expired
+    ? "New URL needed"
+    : `Retrying ${retry}`;
   const context = store.data?.boardUnavailable
     ? `Agents and their controls are current; ${store.partial ? "tasks and messages are not shown" : `tasks and messages are from ${date(store.lastSuccess)}`}.`
     : store.lastSuccess
       ? `Showing the last snapshot from ${date(store.lastSuccess)}; it may be out of date.`
       : "No snapshot has been received yet.";
-  const text = `${message} ${context} Retrying ${retry}.`;
+  const text = `${message} ${context}${expired ? "" : ` Retrying ${retry}.`}`;
   if ($("error").textContent !== text) $("error").textContent = text;
   $("error").hidden = false;
   if (!store.data)
-    $("loading").textContent =
-      `Waiting for the dashboard server. Retrying ${retry}.`;
+    $("loading").textContent = expired
+      ? "Nothing can be shown without a valid session."
+      : `Waiting for the dashboard server. Retrying ${retry}.`;
 }
 export async function refresh({ signal } = {}) {
   if (store.busy) return;

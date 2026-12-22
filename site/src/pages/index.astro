@@ -260,9 +260,12 @@ const status = [
 
       const player = document.getElementById("player");
       if (player) {
+        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // Fitted to a phone, 104 columns would be too small to read: scroll instead.
+        const narrow = matchMedia("(max-width: 700px)").matches;
         AsciinemaPlayer.create(player.dataset.src as string, player, {
-          cols: 104, rows: 30, fit: "width", theme: "dracula", idleTimeLimit: 1.5,
-          autoPlay: true, loop: true, preload: true, terminalFontSize: "13px",
+          cols: 104, rows: 30, fit: narrow ? false : "width", theme: "dracula", idleTimeLimit: 1.5,
+          autoPlay: !still, loop: !still, preload: true, terminalFontSize: narrow ? "11px" : "13px",
           poster: "npt:0:12",
         });
       }

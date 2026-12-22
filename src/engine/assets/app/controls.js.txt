@@ -8,11 +8,13 @@
 import { resolveCommand } from "./answer-core.js";
 import { controlFetch, hasControlsToken, refresh } from "./api.js";
 import {
+  changedSince,
   errorText,
   explainOutcome,
   formProblem,
   newRequestId,
   noteCount,
+  pinsRevision,
   plan,
   requestBody,
   supervisorWarning,
@@ -86,6 +88,7 @@ export async function loadControls(force = false) {
   // it: one inserted together with its text may not be announced.
   if (controlsActive()) feedbackHost();
   if (changed) {
+    checkOpenDialog?.();
     hooks.render();
     syncRunActions();
   }
@@ -121,7 +124,6 @@ const open = (kind, lane, task, runId, key) => {
     kind.startsWith("resolve-") ? decisionFor(lane, ctx) : undefined,
   );
 };
-const label = (text, task) => (task ? `${text} (${task})` : text);
 
 /** Contextual controls for one agent, inside its detail pane. */
 export function laneControls(lane) {
@@ -242,11 +244,15 @@ export function decisionBlock(headingTag = "h3") {
         ["Deny", "resolve-deny"],
       ]) {
         const key = `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`;
-        buttons.append(
-          button(label(text, t.task), key, () =>
-            open(kind, lane, t.task, t.runId, key),
-          ),
+        const node = button(text, key, () =>
+          open(kind, lane, t.task, t.runId, key),
         );
+        // The row above names both; out of its context the button must too.
+        node.setAttribute(
+          "aria-label",
+          `${text} (${t.task ?? "coordination"}) for ${lane}`,
+        );
+        buttons.append(node);
       }
       row.append(buttons);
     } else {
@@ -319,6 +325,8 @@ let returnKey = null;
 let returnTo = null;
 /** What the open dialog still has to do when it closes. */
 let onClosed = null;
+/** Says in the open dialog that its target changed; set while one is open. */
+let checkOpenDialog = null;
 /** Identifies the dialog now shown; a late answer to an earlier one must not touch it. */
 let shown = null;
 // Notes typed but not sent, per action and target, so closing a dialog by
@@ -337,6 +345,7 @@ function ensureDialog() {
     if (dialog.open) return;
     onClosed?.();
     onClosed = null;
+    checkOpenDialog = null;
     // The trigger may have been rebuilt by a snapshot; find it again by key.
     const target =
       (returnTo?.isConnected ? returnTo : null) ??
@@ -352,13 +361,21 @@ function ensureDialog() {
   return dialog;
 }
 
-const factRows = (c) =>
+/** The worktree of the task's last run, when the snapshot shows that run. */
+const worktreeOf = ({ lane, task }) =>
+  store.data?.headless?.lanes?.find((l) => l.lane === lane && l.task === task)
+    ?.worktree;
+const factRows = ({ kind, context: c }) =>
   [
     ["Agent", c.lane],
     ["Task", c.task],
     ["Run", c.runId],
     ["Session", c.sessionId],
-    ["Agent revision pinned", c.rev === undefined ? null : String(c.rev)],
+    [
+      "Agent revision pinned",
+      pinsRevision(kind) && c.rev !== undefined ? String(c.rev) : null,
+    ],
+    ["Worktree", kind === "retry-confirm-cleanup" ? worktreeOf(c) : null],
   ].filter(([, value]) => value);
 
 function openDialog(p, key, decision) {
@@ -377,9 +394,12 @@ function openDialog(p, key, decision) {
   const effect = el("p", p.effect);
   effect.id = "control-effect";
   const facts = el("dl", undefined, "control-facts");
-  for (const [term, value] of factRows(p.context))
+  for (const [term, value] of factRows(p))
     facts.append(el("dt", term), el("dd", value));
-  const nodes = [title];
+  const changed = el("p", undefined, "agent-callout control-warning");
+  changed.setAttribute("role", "status");
+  changed.hidden = true;
+  const nodes = [title, changed];
   const described = ["control-effect"];
   if (p.kind.startsWith("resolve-")) {
     nodes.push(
@@ -391,7 +411,13 @@ function openDialog(p, key, decision) {
     described.unshift("control-request");
   }
   nodes.push(effect);
-  const warning = supervisorWarning(p.kind, store.data?.headless?.state);
+  const warning =
+    supervisorWarning(p.kind, store.data?.headless?.state) ??
+    (p.kind === "nudge" &&
+    store.data?.headless?.lanes?.find((l) => l.lane === p.context.lane)
+      ?.enabled === false
+      ? "This agent is disabled in the configuration. The note waits, unread, until the agent is enabled."
+      : null);
   if (warning) {
     const node = el("p", warning, "agent-callout control-warning");
     node.id = "control-warning";
@@ -400,6 +426,15 @@ function openDialog(p, key, decision) {
   }
   d.setAttribute("aria-describedby", described.join(" "));
   if (facts.children.length) nodes.push(facts);
+  if (p.kind === "retry-confirm-cleanup")
+    nodes.push(
+      el(
+        "p",
+        "To check, run this in the project's terminal: it names agents that are still running, with their process IDs. Then look at the worktree with git status.",
+        "note",
+      ),
+      commandLine("crewplane status", "the status command"),
+    );
   let note = null;
   let ack = null;
   let typed = null;
@@ -498,6 +533,12 @@ function openDialog(p, key, decision) {
     field?.setAttribute("aria-invalid", "true");
     field?.focus();
   };
+  // The complaint is about what was there before.
+  for (const field of [note, ack, typed])
+    field?.addEventListener("input", () => {
+      error.hidden = true;
+      if (field !== note) field.removeAttribute("aria-invalid");
+    });
   // "sending" while the request is in flight, "unknown" when its answer was
   // lost. Closing the dialog in either state hands the result to the feedback
   // area, so no outcome is ever dropped.
@@ -513,6 +554,16 @@ function openDialog(p, key, decision) {
         `Sending: ${subject(p)}. Waiting for the dashboard…`,
       );
     else if (phase === "unknown") track(p, { id: requestId }, moveToFeedback());
+  };
+  checkOpenDialog = () => {
+    if (!showing() || phase !== "idle") return;
+    const { lane, task, runId } = p.context;
+    const ended =
+      p.kind === "cancel" &&
+      !taskEntry(lane, task, runId)?.verbs.includes("cancel");
+    const text = changedSince(p, ended ? null : context(lane, task, runId));
+    changed.hidden = !text;
+    changed.textContent = text ?? "";
   };
   const queued = (answer) => {
     phase = "done";
@@ -637,6 +688,9 @@ const subject = (p) =>
 
 const MAX_ITEMS = 4;
 const SETTLED_MS = 10000;
+// A recorded refusal is also in the control log and on the Overview, so it need
+// not cover the page until somebody dismisses it.
+const REFUSED_MS = 60000;
 const isSettled = (node) => ["applied", "noop"].includes(node.dataset.outcome);
 
 /** One line in the feedback area, kept until its outcome is known. */
@@ -665,16 +719,17 @@ function addItem(p) {
   }
   return {
     node,
-    say(message, outcome) {
+    say(message, outcome, recorded = false) {
       text.textContent = message;
       if (!outcome) return;
       node.dataset.outcome = outcome;
-      if (isSettled(node)) expire(node);
+      if (isSettled(node)) expire(node, SETTLED_MS);
+      else if (recorded) expire(node, REFUSED_MS);
     },
   };
 }
 /** Clears a settled item after a while, but never one that is being read. */
-function expire(node) {
+function expire(node, after) {
   setTimeout(() => {
     if (!node.isConnected) return;
     if (
@@ -682,9 +737,9 @@ function expire(node) {
       anyDialogOpen() ||
       node.matches(":hover, :focus-within")
     )
-      expire(node);
+      expire(node, after);
     else node.remove();
-  }, SETTLED_MS);
+  }, after);
 }
 
 /** Entries after `after`, or null when the log cannot be read. */
@@ -734,6 +789,7 @@ async function track(p, answer, item, text) {
       item.say(
         `${subject(p)} — ${explainOutcome(entry, limitedUntil(p.context?.lane))}`,
         entry.outcome,
+        true,
       );
       loadControls(true);
       refresh();

@@ -115,7 +115,7 @@ export function renderSystem() {
             ["Minutes per run", formatCount(budgets.maxRunMinutes)],
             ["Runs per agent per hour", formatCount(budgets.maxRunsPerHour)],
             [
-              "Heartbeat interval",
+              "Check interval",
               formatCount(budgets.intervalSeconds) === null
                 ? null
                 : `${formatCount(budgets.intervalSeconds)}s`,

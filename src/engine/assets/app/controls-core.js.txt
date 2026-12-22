@@ -112,6 +112,23 @@ export function supervisorWarning(kind, state) {
   return null;
 }
 
+/** Kinds whose request names the agent revision the operator was looking at. */
+export const pinsRevision = (kind) => /^(resume|retry|resolve)/.test(kind);
+/**
+ * What changed since the dialog opened, or null. `now` is the same target as
+ * the server reports it at present (null when it is gone).
+ */
+export function changedSince(p, now) {
+  const { rev, pauseId, runId } = p.context;
+  if (p.kind.startsWith("resolve-") && now?.pauseId !== pauseId)
+    return "This decision was answered or withdrawn while this was open. Sending this will not change it.";
+  if (p.kind === "cancel" && now?.runId !== runId)
+    return "This run ended while this was open. There is nothing left to cancel.";
+  if (pinsRevision(p.kind) && now?.rev !== rev)
+    return "This agent changed while this was open, so this would be refused. Close it, review the agent and start again.";
+  return null;
+}
+
 /** How much of the limit a note uses, as sent (without surrounding space). */
 export function noteCount(value) {
   const used = value.trim().length;
@@ -237,9 +254,9 @@ const CODES = {
   AMBIGUOUS_TARGET:
     "More than one record matched, so the supervisor refused to guess.",
   STALE_GENERATION:
-    "The supervisor restarted, or was not running, after you opened this page. The command was not applied.",
+    "The supervisor was started or restarted after this command was prepared, so the command was not applied.",
   STALE_REVISION:
-    "The agent changed after you opened this, so the command was not applied. Review it and try again.",
+    "The agent changed after you opened this, so the command was not applied. A decision may already have been answered. Review it before you try again.",
   STALE_RUN:
     "A newer run replaced the one you were looking at, so the command was not applied.",
   HELD_REFUSED: "The agent is on hold; resume it first.",

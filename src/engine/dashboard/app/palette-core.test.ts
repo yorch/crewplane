@@ -56,6 +56,19 @@ it("offers every view and only navigation or dialog actions", () => {
     }
   }
 });
+it("names a task once, however its card is titled", () => {
+  const titles = entriesFromData({
+    data: {
+      tasks: [
+        { id: "CP-1", title: "CP-1: Fix it", state: "todo", phase: "unphased" },
+        { id: "CP-2", title: "CP-2", state: "todo", phase: "2" },
+      ],
+    },
+  }).filter((entry) => entry.kind === "task");
+  expect(titles.map((entry) => entry.title)).toEqual(["CP-1 · Fix it", "CP-2"]);
+  expect(titles[0]?.subtitle).toContain("No phase");
+  expect(titles[1]?.subtitle).toContain("Phase 2");
+});
 it("finds tasks, agents, threads, runs and artifacts from loaded data only", () => {
   expect(find("cp-101")[0]).toMatchObject({ kind: "task", id: "CP-101" });
   expect(find("builder").some((e) => e.kind === "agent")).toBe(true);

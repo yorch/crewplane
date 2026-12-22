@@ -345,7 +345,7 @@ it("warns before a command that a stopped supervisor would refuse, and keeps the
     });
     await page
       .locator("#control-feedback")
-      .getByText(/restarted/)
+      .getByText(/started or restarted after/)
       .waitFor();
     await nudge.click();
     expect(await page.locator("#control-note").inputValue()).toBe(
@@ -353,6 +353,70 @@ it("warns before a command that a stopped supervisor would refuse, and keeps the
     );
   } finally {
     saveState();
+    await page.context().close();
+  }
+}, 60000);
+
+it("shows that notes wait for an agent, but not what they say", async () => {
+  const page = await open(readOnly, "#/agents?agent=builder");
+  try {
+    saveState({
+      notices: { builder: ["a private note", "another"] },
+      noticeQueuedAt: { builder: "2026-01-01T00:00:00.000Z" },
+    });
+    await page
+      .locator("#agent-detail")
+      .getByText(/^2 notes wait for its next run\. The oldest was queued/)
+      .waitFor();
+    expect(await page.content()).not.toContain("a private note");
+    await shot(page, "g-notes");
+    // The table stays beside the pane, never under it.
+    const edges = await page.evaluate(() => {
+      const table = document.querySelector(".agents-table") as Element;
+      const pane = document.querySelector("#agent-detail") as Element;
+      return [
+        table.getBoundingClientRect().right,
+        pane.getBoundingClientRect().left,
+      ];
+    });
+    expect(edges[0]).toBeLessThanOrEqual(edges[1] ?? 0);
+  } finally {
+    saveState();
+    await page.context().close();
+  }
+}, 60000);
+
+it("offers no retry that cannot work without a session", async () => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(base(readOnly));
+  await page
+    .locator("#error")
+    .getByText(/Reopen the URL/)
+    .waitFor();
+  for (const id of ["error", "loading", "connection-time"])
+    expect(await page.locator(`#${id}`).textContent()).not.toContain(
+      "Retrying",
+    );
+  await page.context().close();
+}, 60000);
+
+it("says that a configured supervisor was never started", async () => {
+  // No work waits either: with some, the Overview says that instead.
+  const file = join(dir, "state.json");
+  const task = join(root, ".crewplane-state", "tasks", "T1");
+  const kept = join(root, ".crewplane-state", "kept");
+  renameSync(file, `${file}.kept`);
+  renameSync(task, kept);
+  const page = await open(readOnly, "#/overview");
+  try {
+    await page
+      .locator("#attention")
+      .getByText("The supervisor has not been started yet")
+      .waitFor();
+    await shot(page, "g-not-started");
+  } finally {
+    renameSync(kept, task);
+    renameSync(`${file}.kept`, file);
     await page.context().close();
   }
 }, 60000);

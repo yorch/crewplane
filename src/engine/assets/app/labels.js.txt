@@ -93,3 +93,7 @@ export const watchdogMessage = (code) =>
   Object.hasOwn(watchdogText, code)
     ? `${watchdogText[code]} (${code})`
     : `The watchdog reported ${code}`;
+
+/** A card without a phase is parsed as "unphased"; that is not a phase's name. */
+export const phaseLabel = (phase) =>
+  phase === "unphased" ? "No phase" : `Phase ${phase}`;

@@ -78,6 +78,12 @@ export function restoreUi(ui) {
       target = view.querySelector(
         `details[data-key="${CSS.escape(ui.summaryKey)}"] > summary`,
       );
+    // A decision that was answered takes its buttons with it: go on to the next
+    // one, or to the page title, rather than lose the place altogether.
+    if (!target && ui.focusKey?.startsWith("control:"))
+      target =
+        view?.querySelector('.decision-block [data-focus-key^="control:"]') ??
+        $("view-title");
     target?.focus({ preventScroll: true });
   }
   window.scrollTo(ui.x, ui.y);

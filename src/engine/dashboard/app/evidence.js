@@ -495,6 +495,7 @@ function buildCard(artifact) {
       ["Captured", artifact.createdAt ? timeEl(artifact.createdAt) : null],
       ["Size", formatBytes(artifact.size)],
       ["Viewport", viewportText(artifact)],
+      ["Tested commit", shortHash(artifact.testedCommit, 12)],
       [
         "Run",
         artifact.run ? shortHash(artifact.run.replace(/^qa_/, ""), 8) : null,

@@ -124,6 +124,8 @@ export interface SetupDeps {
   /** Base for relative `--out` paths: `--project` when given, else the invocation directory. */
   requested: string;
   root: string;
+  /** Prints the report of an interactive run, before the closing text. */
+  print?: (report: SetupReport) => void;
   policy: ProjectPolicy;
   env: Record<string, string | undefined>;
   /** True only when both stdin and stdout are terminals. */
@@ -599,7 +601,8 @@ export async function runSetup(
       notes,
       next,
     };
-    if (io)
+    if (io) {
+      deps.print?.(report);
       io.write(
         doneBlock(
           deps,
@@ -610,6 +613,7 @@ export async function runSetup(
           deps.style ?? plainStyle,
         ),
       );
+    }
     return report;
   } finally {
     io?.close?.();
@@ -679,7 +683,7 @@ function doneBlock(
       text += `  ${i + 1}. ${step}\n`;
     });
   }
-  text += `\n${style.dim("The JSON report is printed on stdout for scripts.")}\n`;
+  text += `\n${style.dim("The JSON report above is on stdout, for scripts.")}\n`;
   return text;
 }
 

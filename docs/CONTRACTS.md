@@ -126,7 +126,8 @@ a missing or unusable global instructions file, `TASKS_NOT_ALLOWED` names open
 tasks that an enabled agent owns but `allowedTasks` excludes, so nothing will run
 them (`start`, `agents assign` and `agents schedule` say the same on stderr).
 `POLICY_UNKNOWN_KEYS` names keys of `crewplane.json` that are ignored, and
-`TASK_CARDS_MISSING` allowed tasks without a committed card. The problem
+`TASK_CARDS_MISSING` allowed tasks without a committed card. `POLICY_MISSING`
+says that there is no `crewplane.json`, so the defaults apply. The problem
 `BOARD_INVALID` names a board record that cannot be read.
 `config` is `valid`, `invalid`
 or `not-configured`; `runtime` is `compiled` for a standalone executable and
@@ -201,6 +202,10 @@ A task's `state` is `cancelled` when it was never assigned and its card's status
 ### `task list` `unassigned` and scheduling code `checkpointed` (additive)
 
 `task list` adds `unassigned`: `{task, title, owner}` for each open card without an assignment, or `null` when the cards cannot be read. A blocked task whose owner used `agents checkpoint` has `scheduling.code` `checkpointed`; its `state` stays `blocked`. A snapshot lane has `held`: whether an operator hold covers it, also while its `status` is still `running`.
+
+### Snapshot lane `waitingNotes` and paused `scheduling.code` (additive)
+
+A lane has `waitingNotes`: `{count, since}`, how many operator notes it has yet to read and when the oldest was queued (`null` when unknown). The notes themselves are never forwarded. A paused lane's `scheduling.code` is `DECISION_PAUSED` or `NO_PROGRESS_PAUSED` for those pause kinds and `FAILURE_PAUSED` otherwise (it was always `FAILURE_PAUSED`). Commands queued by the CLI carry the issuer `cli`.
 
 ### Snapshot lane `lastExit` and state `exitSignal`, `failureLog` (additive)
 

@@ -231,6 +231,8 @@ async function open(base: string, fragment: string, view?: string) {
 }
 const go = gotoRoute;
 const agentHash = (lane: string) => `/agents?agent=${lane}`;
+/** The accessible name; the button itself reads "Approve". */
+const approve = "Approve (CP-101) for builder";
 const button = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
 
@@ -287,7 +289,7 @@ it("offers only the verbs that apply to each agent", async () => {
   );
   await button(page, "Pause").waitFor();
   expect(await button(page, "Resume").count()).toBe(0);
-  expect(await button(page, "Approve (CP-101)").count()).toBe(0);
+  expect(await button(page, approve).count()).toBe(0);
   await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
   await page.getByRole("button", { name: "Deny", exact: true }).waitFor();
   await go(page, agentHash("reviewer"));
@@ -973,7 +975,7 @@ it("shows what the agent asks in the decision row, the dialog and the agent pane
     expect(await row.locator(".agent-request-text").textContent()).toBe(
       shownText,
     );
-    await button(page, "Approve (CP-101)").click();
+    await button(page, approve).click();
     const dialog = page.locator("dialog.control-dialog");
     expect(await dialog.locator(".agent-request-text").textContent()).toBe(
       shownText,
@@ -1031,11 +1033,85 @@ it("shows the request on a read-only dashboard, without buttons", async () => {
   });
 });
 
+it("says in an open dialog that the decision was answered elsewhere, then moves focus on", async () => {
+  await withRequest("May I?", async () => {
+    const { page, errors } = await openControls("/");
+    const before = load();
+    const trigger = button(page, approve);
+    expect(await trigger.textContent()).toBe("Approve");
+    await trigger.click();
+    const notice = page.locator("dialog.control-dialog [role=status]").first();
+    expect(await notice.isVisible()).toBe(false);
+    const {
+      pauseKind: _k,
+      pauseId: _p,
+      ...answered
+    } = before.records["builder:CP-101"] as Record<string, unknown>;
+    save({
+      ...load(),
+      laneRev: { ...before.laneRev, builder: 5 },
+      records: {
+        ...before.records,
+        "builder:CP-101": { ...answered, status: "idle" },
+      },
+    });
+    await notice
+      .getByText(/was answered or withdrawn while this was open/)
+      .waitFor();
+    await page.keyboard.press("Escape");
+    // The button is gone: focus must not fall back to the top of the document.
+    await trigger.waitFor({ state: "detached" });
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.id))
+      .toBe("view-title");
+    expect(errors).toEqual([]);
+    await page.close();
+  });
+});
+
+it("helps to check a cleanup, and drops a complaint once it is met", async () => {
+  const before = load();
+  // The fixture as it starts, whatever earlier tests left in the file.
+  const fresh = state();
+  save({
+    ...before,
+    held: fresh.held,
+    records: {
+      ...fresh.records,
+      "worker:CP-201": {
+        ...fresh.records["worker:CP-201"],
+        cleanupUnverified: true,
+      },
+    },
+  });
+  try {
+    const { page } = await openControls(agentHash("worker"));
+    await button(page, "Confirm cleanup and retry").click();
+    const dialog = page.locator("dialog.control-dialog");
+    await dialog.getByText("crewplane status", { exact: true }).waitFor();
+    expect(await dialog.locator(".control-facts").textContent()).toContain(
+      `Worktree${root}`,
+    );
+    await page.keyboard.press("Escape");
+    await go(page, agentHash("runner"));
+    await button(page, "Cancel run").click();
+    await dialog.getByRole("button", { name: "Cancel run" }).click();
+    const typed = page.locator("#control-typed");
+    expect(await typed.getAttribute("aria-invalid")).toBe("true");
+    await typed.fill("runner");
+    expect(await typed.getAttribute("aria-invalid")).toBeNull();
+    expect(await page.locator("#control-error").isVisible()).toBe(false);
+    await page.close();
+  } finally {
+    save(before);
+  }
+});
+
 it("opens a decision on a small screen at the agent's request, not below it", async () => {
   await withRequest("May I run the migration? ".repeat(12), async () => {
     const { page } = await openControls("/");
     await page.setViewportSize({ width: 390, height: 420 });
-    await button(page, "Approve (CP-101)").click();
+    await button(page, approve).click();
     const dialog = page.locator("dialog.control-dialog");
     // The dialog is taller than the screen, or this would prove nothing.
     expect(
@@ -1086,7 +1162,7 @@ it("cuts a very long request and says so, and says when there is none", async ()
     const { page } = await openControls("/");
     const row = page.locator("#attention .agent-request");
     await row.getByText(/The agent gave no details/).waitFor();
-    await button(page, "Approve (CP-101)").click();
+    await button(page, approve).click();
     const dialog = page.locator("dialog.control-dialog");
     await dialog.getByRole("link", { name: "Messages of builder" }).click();
     await dialog.waitFor({ state: "hidden" });

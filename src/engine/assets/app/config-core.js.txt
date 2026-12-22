@@ -336,8 +336,10 @@ export function budgetRows(budgets) {
   });
 }
 /** The reload indication in words. */
-export function reloadNote(budgets) {
+export function reloadNote(budgets, supervisor) {
   if (!budgets?.configured) return null;
+  if (supervisorIdle(supervisor))
+    return "The supervisor is not running. It loads the installed configuration when it starts.";
   if (budgets.reloadPending === true)
     return "Reload pending: the running supervisor has loaded a different configuration than the one installed. Installed values apply once it reloads.";
   if (budgets.reloadPending === false)

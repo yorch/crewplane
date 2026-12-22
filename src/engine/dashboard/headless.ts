@@ -238,7 +238,11 @@ export function projectHeadless(
             : held
               ? "LANE_HELD"
               : waiting
-                ? "FAILURE_PAUSED"
+                ? r?.pauseKind === "decision"
+                  ? "DECISION_PAUSED"
+                  : r?.pauseKind === "no-progress"
+                    ? "NO_PROGRESS_PAUSED"
+                    : "FAILURE_PAUSED"
                 : rateLimited
                   ? "RATE_LIMITED"
                   : (code ?? "NO_PENDING_EVENT"),
@@ -278,9 +282,14 @@ export function projectHeadless(
             : null,
         heartbeatAt: value?.checkedAt ?? null,
         reason: held
-          ? `Operator hold${r?.reason ? ` · ${r.reason.slice(0, 500)}` : ""}`
+          ? `Operator hold${r?.reason && r.reason !== "Operator hold" ? ` · ${r.reason.slice(0, 500)}` : ""}`
           : (r?.reason?.slice(0, 500) ??
             (enabled ? "No run recorded" : "Lane disabled / on demand")),
+        // How many operator notes it has yet to read; never what they say.
+        waitingNotes: {
+          count: value?.notices?.[lane]?.length ?? 0,
+          since: value?.noticeQueuedAt?.[lane] ?? null,
+        },
         permissionDenials:
           r?.permissionDenialsKnown === true
             ? count(r.permissionDenials)

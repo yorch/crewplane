@@ -162,7 +162,8 @@ export async function inspectConfiguration(input: {
   } else if (configState === "not-configured")
     configProblems.push({
       code: "CONFIG_MISSING",
-      message: "Project is not configured; run crewplane configure --file PATH",
+      message:
+        "Project is not configured; run crewplane setup (or crewplane configure --file PATH with your own file)",
     });
   const reportedPaths = new Set<string>();
   const binaries: BinaryStatus[] = [];

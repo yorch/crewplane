@@ -296,6 +296,22 @@ function renderAgentDetail(all) {
     ...(callout ? [callout] : []),
     section("Quick links", links),
     ...[laneControls(agent.lane)].filter(Boolean),
+    ...(agent.waitingNotes?.count
+      ? [
+          section(
+            "Operator notes",
+            el(
+              "p",
+              `${agent.waitingNotes.count === 1 ? "1 note waits" : `${agent.waitingNotes.count} notes wait`} for ${agent.enabled === false ? "this agent, which is disabled and will not run until it is enabled" : "its next run"}.${agent.waitingNotes.since ? ` The oldest was queued ${date(agent.waitingNotes.since)}.` : ""}`,
+            ),
+            el(
+              "p",
+              "What a note says is shown to the agent only, not on this page.",
+              "note",
+            ),
+          ),
+        ]
+      : []),
     section(
       "Current task",
       fields([

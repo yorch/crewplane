@@ -157,10 +157,14 @@ export function validateConfig(
     Array.isArray(value) ||
     value.version !== 1 ||
     !isAbsolute(value.root) ||
-    (checkBinary && (!isAbsolute(value.binary) || !existsSync(value.binary)))
+    (checkBinary && !isAbsolute(value.binary))
   )
     throw new Error(
-      "Configuration requires an existing absolute CLI binary and repository root",
+      "Configuration requires an absolute CLI binary and repository root",
+    );
+  if (checkBinary && !existsSync(value.binary))
+    throw new Error(
+      `The configured agent CLI does not exist: ${JSON.stringify(value.binary)}. Install it there, or run crewplane setup to choose another`,
     );
   if (
     !value.confirmedStoppedAt ||
@@ -273,6 +277,10 @@ async function workdir(work: Work, board: Board, config: Config) {
     "--git-common-dir",
   ]);
   if (live.claim) {
+    if (!existsSync(live.claim.worktree))
+      throw new Error(
+        `the claimed worktree is gone: ${live.claim.worktree}. Restore it on its branch (git worktree prune, then git worktree add), then retry`,
+      );
     if (
       live.claim.worktree === config.root ||
       git(live.claim.worktree, [
@@ -1536,7 +1544,8 @@ export async function serve(
               cwd: state.records[work.key]?.cwd ?? "",
               // Keeps the stored status so re-failing is not a change.
               status: state.records[work.key]?.status ?? "idle",
-              reason: `Task checkout/setup validation failed; inspect ownership before retry: ${cause}`,
+              // The cause comes first: lists show only the start of a reason.
+              reason: `Task checkout failed: ${cause}. Inspect the worktree and its owner before retry`,
               seen: state.records[work.key]?.seen ?? [],
               runs: state.records[work.key]?.runs ?? [],
               noProgress: 0,
