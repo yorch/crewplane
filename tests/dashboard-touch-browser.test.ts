@@ -893,6 +893,11 @@ it("keeps the agents table inside a touch tablet's screen", async () => {
       for (const node of nodes)
         node.textContent = "a-very-long-name-".repeat(4).slice(0, 64);
     });
+  // Fonts differ between systems, so leave room for a clearly wider one.
+  await page.locator(".agents-table *").evaluateAll((nodes) => {
+    for (const node of nodes)
+      (node as HTMLElement).style.letterSpacing = "0.06em";
+  });
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(768);

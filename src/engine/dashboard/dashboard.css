@@ -991,7 +991,7 @@ details.info p {
   .agents-table td > .mono {
     display: inline-block;
     white-space: nowrap;
-    max-width: 24ch;
+    max-width: min(24ch, 13vw);
     overflow: hidden;
     text-overflow: ellipsis;
     vertical-align: bottom;
