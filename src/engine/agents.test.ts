@@ -5,11 +5,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { controlDirectory } from "../control.ts";
@@ -76,6 +77,9 @@ async function fixture(
       join(root, "tasks/P1-02.md"),
       "Owner lane: B.\nAllowed paths: example/**.\n",
     );
+    // Other lanes, so peers can address them.
+    writeFileSync(join(root, "tasks/P1-03.md"), "Owner lane: C.\n");
+    writeFileSync(join(root, "tasks/P1-04.md"), "Owner lane: D.\n");
     git(root, "init", "-q", "--initial-branch=main");
     git(root, "config", "user.name", "Synthetic Test");
     git(root, "config", "user.email", "test@example.invalid");
@@ -2253,5 +2257,315 @@ it("refuses guarded verbs under a supervised child when control state is unreach
     // With state, the guard evaluates normally and the claim succeeds.
     writeFileSync(join(control, "state.json"), JSON.stringify({ records: {} }));
     expect(supervised({}).code).toBe(0);
+  });
+});
+
+/** Work in B, submit it, and return the frozen SHA. */
+function submit(b: string, file: string, content: string | Buffer) {
+  mkdirSync(dirname(join(b, file)), { recursive: true });
+  writeFileSync(join(b, file), content);
+  git(b, "add", ".");
+  git(b, "commit", "-qm", `feat(test): change ${file}`);
+  return ok(b, ...ready);
+}
+const reviewRequest = (root: string, commit: string) =>
+  ok(
+    root,
+    "send",
+    "--agent",
+    "coordinator",
+    "--to",
+    "reviewer",
+    "--kind",
+    "request",
+    "--task",
+    "P1-01",
+    "--commit",
+    commit,
+    "--text",
+    "Review the exact submission",
+  );
+const openIds = (root: string) =>
+  ok(root, "board").unanswered.map((m: { id: string }) => m.id);
+
+it.each(["squash", "rebase"])(
+  "accepts a %s integration whose diff is larger than 1 MiB and still detects a different one",
+  async (strategy) => {
+    await fixture(({ root, b }) => {
+      assign(root);
+      ok(b, ...claim);
+      const base = git(root, "rev-parse", "HEAD");
+      const line = "synthetic fixture line\n";
+      const source = submit(b, "big.txt", line.repeat(70_000)).commit;
+      const options = ["--strategy", strategy, "--integration-base", base];
+      writeFileSync(join(root, "big.txt"), `${line.repeat(69_999)}changed\n`);
+      git(root, "add", ".");
+      git(root, "commit", "-qm", "feat(test): different content");
+      expect(cli(root, ...accept, ...options).error).toContain(
+        "Integrated changes differ from ready handoff",
+      );
+      git(root, "reset", "-q", "--hard", base);
+      git(root, "merge", "--squash", source);
+      git(root, "commit", "-qm", "feat(test): integrate big fixture");
+      expect(ok(root, ...accept, ...options).sourceCommit).toBe(source);
+    });
+  },
+);
+
+it("refuses an ff integration base that already holds the submission", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(b, ...claim);
+    const source = submit(b, "example.txt", "one\n").commit;
+    git(root, "merge", "--no-ff", "-m", "Synthetic forbidden merge", source);
+    for (const base of ["HEAD", source]) {
+      const result = cli(root, ...accept, "--integration-base", base);
+      expect(result.code).toBe(1);
+      expect(result.error).toMatch(/already contains|merge commits/);
+    }
+    expect(ok(root, "board").tasks[0].accepted).toBeNull();
+  });
+  // A submission without commits of its own has nothing to hide.
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(b, ...claim);
+    ok(b, ...ready);
+    ok(root, ...accept, "--integration-base", "HEAD");
+  });
+});
+
+it("closes a review pinned to a replaced submission, and only then", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(b, ...claim);
+    const first = submit(b, "example.txt", "one\n").commit;
+    const review = reviewRequest(root, first);
+    ok(b, ...ready);
+    expect(openIds(root)).toEqual([review.id]);
+    revisionRequest(root);
+    ok(b, ...working);
+    const next = submit(b, "example.txt", "two\n").commit;
+    expect(openIds(root)).toEqual([]);
+    const closing = ok(root, "board").messages.find(
+      (m: { replyTo: string }) => m.replyTo === review.id,
+    );
+    expect(closing).toMatchObject({ from: "reviewer", kind: "answer" });
+    expect(closing.text).toContain(first);
+    expect(closing.text).toContain(next);
+    expect(closing.text).toContain("No review is inferred");
+  });
+});
+
+it("closes outstanding coordinator requests on acceptance but not later ones", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(b, ...claim);
+    const source = submit(b, "example.txt", "one\n").commit;
+    reviewRequest(root, source);
+    revisionRequest(root);
+    expect(openIds(root)).toHaveLength(2);
+    git(root, "merge", "-q", "--ff-only", source);
+    ok(root, ...accept);
+    expect(openIds(root)).toEqual([]);
+    const later = reviewRequest(root, source);
+    expect(openIds(root)).toEqual([later.id]);
+  });
+});
+
+it("names an unreadable record and submits nothing when the board cannot be read", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(b, ...claim);
+    const { store } = ok(root, "init");
+    const name = "00000000-0000-4000-8000-000000000001.json";
+    const bad = join(store, "messages", name);
+    for (const content of ['{"id":', "{}"]) {
+      writeFileSync(bad, content);
+      const result = cli(root, "board");
+      expect(result.code).toBe(1);
+      expect(result.error).toContain(`board record messages/${name}`);
+      expect(result.error).not.toContain(store);
+    }
+    expect(cli(b, ...ready).code).toBe(1);
+    unlinkSync(bad);
+    expect(ok(root, "board").tasks[0].status).toBeNull();
+    writeFileSync(join(store, "tasks/P1-01/claim.json"), "{");
+    expect(cli(root, "brief").error).toContain("tasks/P1-01/claim.json");
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "never blocks on a FIFO in the board and still follows symlinks",
+  async () => {
+    await fixture(({ root, dir }) => {
+      const { store } = ok(root, "init");
+      const name = "00000000-0000-4000-8000-000000000002";
+      const path = join(store, "messages", `${name}.json`);
+      execFileSync("mkfifo", [path]);
+      const blocked = spawnSync(process.execPath, [script, "board"], {
+        cwd: root,
+        env,
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      expect(blocked.status).toBe(1);
+      expect(blocked.stderr).toContain(`messages/${name}.json`);
+      expect(blocked.stderr).toContain("not a regular file");
+      unlinkSync(path);
+      const target = join(dir, "message.json");
+      writeFileSync(
+        target,
+        JSON.stringify({ id: name, at: "2026-11-08T00:00:00.000Z" }),
+      );
+      symlinkSync(target, path);
+      expect(ok(root, "board").messages).toHaveLength(1);
+    });
+  },
+);
+
+it("refuses a supervised agent that names another one, except to read", async () => {
+  await fixture(({ root }) => {
+    const child = (...args: string[]) =>
+      spawnSync(process.execPath, [script, ...args], {
+        cwd: root,
+        env: { ...env, CREWPLANE_HEADLESS_LANE: "B" },
+        encoding: "utf8",
+      });
+    const send = ["--to", "all", "--kind", "update", "--text", "hello"];
+    const forged = child("send", "--agent", "coordinator", ...send);
+    expect(forged.status).toBe(1);
+    expect(forged.stderr).toContain("B cannot act as coordinator");
+    expect(child("send", "--agent", "B", ...send).status).toBe(0);
+    expect(child("inbox", "--agent", "coordinator").status).toBe(0);
+    expect(child("board").status).toBe(0);
+  });
+});
+
+it("refuses unknown options and recipients and names the valid ones", async () => {
+  await fixture(({ root }) => {
+    const send = (to: string, ...extra: string[]) =>
+      cli(
+        root,
+        ...["send", "--agent", "coordinator", "--to", to, "--kind", "update"],
+        ...["--text", "hello", ...extra],
+      );
+    expect(send("B", "--tsak", "P1-01").error).toContain(
+      "Unknown send option: --tsak",
+    );
+    expect(cli(root, "board", "--task", "P1-01").code).toBe(1);
+    expect(
+      cli(root, "inbox", "--agent", "B", "--unansweredd", "true").code,
+    ).toBe(1);
+    expect(cli(root, "inbox", "--agent", "B", "--unanswered", "yes").code).toBe(
+      1,
+    );
+    const unknown = send("buildr");
+    expect(unknown.code).toBe(1);
+    expect(unknown.error).toContain(
+      "use all or one of: B, C, D, coordinator, reviewer, visual",
+    );
+    expect(ok(root, "board").messages).toEqual([]);
+    for (const to of ["all", "B", "reviewer", "visual", "coordinator"])
+      expect(send(to).code).toBe(0);
+    // A configured lane is valid before it owns anything.
+    expect(send("later").code).toBe(1);
+    const control = controlDirectory(realpathSync(root));
+    mkdirSync(control, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(control, "config.json"),
+      JSON.stringify({ lanes: { later: { enabled: true } } }),
+    );
+    expect(send("later").code).toBe(0);
+  });
+});
+
+it("warns about unmet dependencies on claim without storing the warning", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    ok(
+      root,
+      ...["schedule", "--agent", "coordinator", "--task", "P1-01"],
+      ...["--priority", "normal", "--dependencies-json"],
+      '[{"taskId":"P1-02","require":"accepted"}]',
+    );
+    expect(ok(b, ...claim).warnings).toEqual([
+      "Published dependencies are not satisfied: P1-02 (accepted)",
+    ]);
+    expect(ok(root, "board").tasks[0].claim).not.toHaveProperty("warnings");
+  });
+});
+
+it("warns about changes outside the published scope at ready and accept", async () => {
+  await fixture(({ root, b }) => {
+    assign(root);
+    scope(root, "P1-01", ["src/feature"]);
+    ok(b, ...claim);
+    expect(submit(b, "src/feature/a.txt", "in\n")).not.toHaveProperty(
+      "warnings",
+    );
+    revisionRequest(root);
+    ok(b, ...working);
+    const warnings = [
+      "Changed paths outside the published scope: src/feature-other.txt",
+    ];
+    const status = submit(b, "src/feature-other.txt", "out\n");
+    expect(status.warnings).toEqual(warnings);
+    git(root, "merge", "-q", "--ff-only", status.commit);
+    expect(ok(root, ...accept).warnings).toEqual(warnings);
+    const [stored] = ok(root, "board").tasks;
+    expect(stored.status).not.toHaveProperty("warnings");
+    expect(stored.accepted).not.toHaveProperty("warnings");
+  });
+});
+
+it("bounds brief text and lets inbox be narrowed", async () => {
+  await fixture(({ root }) => {
+    const ask = (text: string) =>
+      ok(
+        root,
+        ...["send", "--agent", "coordinator", "--to", "B"],
+        ...["--kind", "question", "--text", text],
+      );
+    const long = ask("x".repeat(5000));
+    const short = ask("short");
+    const [first, second] = ok(root, "brief").unanswered;
+    expect(first).toMatchObject({ id: long.id, truncated: true });
+    expect(first.text).toHaveLength(1000);
+    expect(second).not.toHaveProperty("truncated");
+    const inbox = (...extra: string[]) =>
+      ok(root, "inbox", "--agent", "B", ...extra);
+    expect(inbox()[0].text).toHaveLength(5000);
+    expect(inbox("--limit", "1").map((m: { id: string }) => m.id)).toEqual([
+      short.id,
+    ]);
+    expect(inbox("--since", short.at).at(-1).id).toBe(short.id);
+    expect(inbox("--since", "2999-01-01T00:00:00Z")).toEqual([]);
+    for (const bad of [
+      ["--limit", "0"],
+      ["--limit", "x"],
+      ["--since", "never"],
+    ])
+      expect(cli(root, "inbox", "--agent", "B", ...bad).code).toBe(1);
+  });
+});
+
+it("explains common mistakes without raw internal errors", async () => {
+  await fixture(({ root, b }) => {
+    expect(cli(b, ...claim).error).toBe("agents: Task P1-01 is not assigned\n");
+    assign(root);
+    expect(cli(b, ...ready).error).toContain("Task P1-01 is not claimed");
+    expect(cli(root, ...accept).error).toContain("Task must be ready");
+    ok(b, ...claim);
+    expect(cli(b, ...claim).error).toBe(
+      "agents: Record already exists; inspect board/claim before retrying\n",
+    );
+    for (const extra of [[], ["--paths-json", "src/feature"]])
+      expect(
+        cli(
+          root,
+          ...["scope", "--agent", "coordinator", "--task", "P1-01"],
+          ...extra,
+        ).error,
+      ).toContain("--paths-json requires a JSON array");
   });
 });

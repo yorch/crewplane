@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, rename } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { constants } from "node:fs";
+import { open, readdir, readFile, rename } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import { durableMkdir, publishJson, syncDirectory } from "../io.ts";
@@ -15,7 +16,15 @@ import {
   validTaskId,
 } from "../project.ts";
 import { projectAgentPrompt } from "../prompts.ts";
+import { cardOwner } from "../task-card.ts";
+import { dependencySatisfied, validMetadata } from "./fair-scheduler.ts";
 
+/** Far above any record the CLI writes (text is at most 32768 characters) and
+ * above the 1 MiB from which the dashboard only counts a message. */
+const maxRecordBytes = 16 * 1024 * 1024;
+const maxControlBytes = 64 * 1024 * 1024;
+const maxGitOutput = 64 * 1024 * 1024;
+const briefTextLimit = 1000;
 const kinds = ["question", "answer", "update", "handoff", "request"];
 function ensure(condition, message) {
   if (!condition) throw new Error(message);
@@ -26,14 +35,54 @@ function git(args, cwd) {
     env: gitEnvironment(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: maxGitOutput,
   }).trim();
 }
-async function read(path, fallback) {
+function isAncestor(ancestor, commit, cwd) {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
+    git(["merge-base", "--is-ancestor", ancestor, commit], cwd);
+    return true;
+  } catch (error) {
+    if (error.status === 1) return false;
+    throw error;
+  }
+}
+/**
+ * Agents can write the board, so a record may be anything: never block on a
+ * FIFO and never read without a bound. Symlinks are followed.
+ */
+async function readBounded(path, maxBytes) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    ensure(stat.isFile(), "not a regular file");
+    ensure(stat.size <= maxBytes, `larger than ${maxBytes} bytes`);
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+/** Name the record store-relative; never echo its content or an absolute path. */
+function recordError(path, error) {
+  const board = path.match(/\/((?:tasks\/[^/]+|messages)\/[^/]+)$/)?.[1];
+  const name = board ? `board record ${board}` : `record ${basename(path)}`;
+  if (error.code === "ENOENT")
+    return Object.assign(new Error(`Missing ${name}`), { code: "ENOENT" });
+  const reason =
+    error instanceof SyntaxError
+      ? "invalid JSON"
+      : (error.code ?? error.message);
+  return Object.assign(
+    new Error(`Unreadable ${name} (${reason}); inspect it`),
+    { code: "RECORD_UNREADABLE" },
+  );
+}
+async function read(path, fallback, maxBytes = maxRecordBytes) {
+  try {
+    return JSON.parse(await readBounded(path, maxBytes));
   } catch (error) {
     if (error.code === "ENOENT" && fallback !== undefined) return fallback;
-    throw error;
+    throw recordError(path, error);
   }
 }
 const put = (ctx, path, value, exclusive = false) =>
@@ -42,7 +91,34 @@ const put = (ctx, path, value, exclusive = false) =>
     directoryRoot: path.startsWith(`${ctx.store}/`) ? ctx.store : ctx.common,
   });
 
-function options(args) {
+/** Every command and the options it takes; anything else is refused. */
+const commandOptions = {
+  init: [],
+  assign: ["agent", "task", "owner", "ref", "text", "file"],
+  scope: ["agent", "task", "paths-json"],
+  schedule: ["agent", "task", "priority", "dependencies-json", "enqueued-at"],
+  claim: ["agent", "task"],
+  // state and commit are refused with their own explanation.
+  checkpoint: ["agent", "task", "text", "file", "state", "commit"],
+  status: ["agent", "task", "state", "commit", "text", "file"],
+  send: ["agent", "to", "kind", "task", "reply-to", "commit", "text", "file"],
+  inbox: ["agent", "task", "unanswered", "limit", "since"],
+  board: [],
+  brief: [],
+  accept: [
+    "agent",
+    "task",
+    "commit",
+    "text",
+    "file",
+    "strategy",
+    "integration-base",
+  ],
+  release: ["agent", "task", "text", "file"],
+};
+const readOnly = ["init", "inbox", "board", "brief"];
+
+function options(command, args) {
   const result = {};
   for (let i = 0; i < args.length; i += 2) {
     ensure(
@@ -50,10 +126,21 @@ function options(args) {
       "Options require --name value pairs",
     );
     const key = args[i].slice(2);
-    ensure(!(key in result), `Duplicate option: ${key}`);
+    ensure(!Object.hasOwn(result, key), `Duplicate option: ${key}`);
+    ensure(
+      commandOptions[command].includes(key),
+      `Unknown ${command} option: --${key}; use ${commandOptions[command].map((name) => `--${name}`).join(", ") || "none"}`,
+    );
     result[key] = args[i + 1];
   }
   return result;
+}
+function jsonOption(o, name, example) {
+  try {
+    return JSON.parse(o[name]);
+  } catch {
+    throw new Error(`--${name} requires a JSON array, e.g. '${example}'`);
+  }
 }
 function lane(value) {
   ensure(validId(value), "Agent/owner must be a safe configured identifier");
@@ -101,7 +188,7 @@ async function controlState(ctx) {
     ensure(!supervised, "Supervisor control state is unavailable; refusing");
     return null;
   }
-  const state = await read(join(control, "state.json"), null);
+  const state = await read(join(control, "state.json"), null, maxControlBytes);
   ensure(
     !supervised || state !== null,
     "Supervisor control state is unavailable; refusing",
@@ -157,6 +244,12 @@ async function prepare(ctx) {
     );
   }
 }
+async function readMessage(path) {
+  const message = await read(path);
+  if (typeof message?.id !== "string" || typeof message.at !== "string")
+    throw recordError(path, new Error("not a message"));
+  return message;
+}
 async function messages(ctx) {
   const files = (await readdir(join(ctx.store, "messages"))).filter((f) =>
     /^[a-f0-9-]{36}\.json$/.test(f),
@@ -169,11 +262,20 @@ async function messages(ctx) {
       ...(await Promise.all(
         files
           .slice(i, i + 256)
-          .map((f) => read(join(ctx.store, "messages", f))),
+          .map((f) => readMessage(join(ctx.store, "messages", f))),
       )),
     );
   return found.sort(
     (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+  );
+}
+/** Questions and requests nobody has answered yet, oldest first. */
+function unanswered(all) {
+  const answered = new Set(
+    all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
+  );
+  return all.filter(
+    (m) => ["question", "request"].includes(m.kind) && !answered.has(m.id),
   );
 }
 async function send(ctx, value) {
@@ -191,9 +293,146 @@ async function send(ctx, value) {
   );
   return message;
 }
+/** Close coordinator requests of one assignment that can no longer be served. */
+async function closeRequests(ctx, all, id, assignment, moot, reason) {
+  for (const request of unanswered(all)) {
+    if (
+      request.from === coordinatorOf(ctx.policy) &&
+      request.kind === "request" &&
+      request.task === id &&
+      request.assignmentId === (assignment.id ?? assignment.at) &&
+      (request.to === assignment.owner ||
+        reviewersOf(ctx.policy).includes(request.to)) &&
+      moot(request)
+    )
+      await send(ctx, {
+        from: request.to,
+        to: request.from,
+        kind: "answer",
+        task: id,
+        assignmentId: request.assignmentId,
+        replyTo: request.id,
+        text: reason(request),
+      });
+  }
+}
+/**
+ * Agents a message can reach: policy roles, configured lanes, owners named by
+ * assignments or task cards, and anyone who already wrote to the board.
+ */
+async function knownRecipients(ctx) {
+  const known = new Set([
+    coordinatorOf(ctx.policy),
+    ...reviewersOf(ctx.policy),
+    ...Object.keys(ctx.policy.promptFiles ?? {}),
+  ]);
+  try {
+    const control = controlDirectory(ctx.primary);
+    if (checkControlDirectory(control)) {
+      const config = await read(
+        join(control, "config.json"),
+        null,
+        maxControlBytes,
+      );
+      for (const id of Object.keys(config?.lanes ?? {})) known.add(id);
+    }
+  } catch {
+    // An unusable control directory names no lanes; the board still does.
+  }
+  for (const entry of await taskEntries(ctx)) known.add(entry.assignment.owner);
+  const cards = join(ctx.primary, ctx.policy.tasksPath);
+  for (const name of await readdir(cards).catch(() => [])) {
+    if (!name.endsWith(".md") || !validTaskId(name.slice(0, -3))) continue;
+    const card = await readBounded(join(cards, name), maxRecordBytes).catch(
+      () => "",
+    );
+    const owner = cardOwner(card);
+    if (owner) known.add(owner);
+  }
+  for (const message of await messages(ctx)) known.add(message.from);
+  return [...known].filter(validId).sort();
+}
+async function requireRecipient(ctx, to) {
+  if (
+    to === "all" ||
+    to === coordinatorOf(ctx.policy) ||
+    reviewersOf(ctx.policy).includes(to)
+  )
+    return;
+  const known = await knownRecipients(ctx);
+  ensure(
+    known.includes(to),
+    `Unknown recipient ${to}; use all or one of: ${known.join(", ")}`,
+  );
+}
+/** Advisory: the supervisor enforces dependencies, a manual claim only warns. */
+async function dependencyWarnings(ctx, id) {
+  const metadata = await read(taskPath(ctx, id, "metadata.json"), null);
+  if (!validMetadata(metadata))
+    return ["Scheduling metadata is invalid; dependencies were not checked"];
+  const waiting = [];
+  for (const dependency of metadata?.dependsOn ?? []) {
+    const status = await read(
+      taskPath(ctx, dependency.taskId, "status.json"),
+      null,
+    );
+    const accepted = await read(
+      taskPath(ctx, dependency.taskId, "accepted.json"),
+      null,
+    );
+    if (
+      !dependencySatisfied(dependency, {
+        state: accepted ? "accepted" : (status?.state ?? "assigned"),
+        readyCommit: status?.commit ?? null,
+        acceptedCommit: accepted?.commit ?? null,
+        acceptedSourceCommit: accepted?.sourceCommit ?? null,
+      })
+    )
+      waiting.push(
+        `${dependency.taskId} (${dependency.require}${dependency.commit ? ` at ${dependency.commit}` : ""})`,
+      );
+  }
+  return waiting.length
+    ? [`Published dependencies are not satisfied: ${waiting.join(", ")}`]
+    : [];
+}
+function mergeBase(left, right, cwd) {
+  try {
+    return git(["merge-base", left, right], cwd);
+  } catch {
+    return null;
+  }
+}
+/** Advisory: paths a submission changes outside the coordinator's published scope. */
+async function scopeWarnings(ctx, id, base, tip) {
+  let scope;
+  try {
+    scope = await optionalScope(ctx, id);
+  } catch {
+    return ["Published scope is invalid; changed paths were not checked"];
+  }
+  if (!scope) return [];
+  const outside = git(
+    ["diff-tree", "-r", "-z", "--name-only", "--no-renames", base, tip, "--"],
+    ctx.root,
+  )
+    .split("\0")
+    .filter((path) => path && !insideScope(path, scope));
+  if (!outside.length) return [];
+  const more = outside.length - 20;
+  return [
+    `Changed paths outside the published scope: ${outside.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more` : ""}`,
+  ];
+}
+const insideScope = (path, scope) =>
+  scope.some((allowed) => path === allowed || path.startsWith(`${allowed}/`));
+/** Warnings belong to the command's result only, never to the stored record. */
+const withWarnings = (record, warnings) =>
+  warnings.length ? { ...record, warnings } : record;
 async function claimed(ctx, id, agent) {
   const assignment = await read(taskPath(ctx, id, "assignment.json"));
-  const claim = await read(taskPath(ctx, id, "claim.json"));
+  const claim = await read(taskPath(ctx, id, "claim.json"), null);
+  ensure(claim, `Task ${id} is not claimed; claim it from its worktree first`);
   ensure(
     assignment.owner === agent && claim.agent === agent,
     "Task belongs to another lane",
@@ -262,17 +501,12 @@ async function knownScope(ctx, id) {
 async function outstandingRevision(ctx, id, agent) {
   const assignment = await read(taskPath(ctx, id, "assignment.json"));
   const status = await read(taskPath(ctx, id, "status.json"), null);
-  const all = await messages(ctx);
-  const answered = new Set(
-    all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
-  );
-  return all.find(
+  return unanswered(await messages(ctx)).find(
     (m) =>
       m.from === coordinatorOf(ctx.policy) &&
       m.to === agent &&
       m.task === id &&
       m.kind === "request" &&
-      !answered.has(m.id) &&
       m.assignmentId === (assignment.id ?? assignment.at) &&
       m.reviewCommit === status?.commit,
   );
@@ -387,7 +621,7 @@ const help = `Crewplane coordination commands (JSON output)
   crewplane agents checkpoint --agent WORKER --task ID --text HANDOFF
   crewplane agents status --agent WORKER --task ID --state working|blocked|ready --text NOTE [--commit HEAD]
   crewplane agents send --agent SENDER --to RECIPIENT|all --kind question|answer|update|handoff|request [--task ID] [--reply-to UUID] [--commit SHA] --text NOTE
-  crewplane agents inbox --agent AGENT [--task ID] [--unanswered true]
+  crewplane agents inbox --agent AGENT [--task ID] [--unanswered true] [--since ISO-TIME] [--limit NEWEST-N]
   crewplane agents board|brief
   crewplane agents accept --agent COORDINATOR --task ID --commit SHA --text VALIDATION [--strategy ff|rebase|squash --integration-base SHA]
   crewplane agents release --agent COORDINATOR --task ID --text REASON
@@ -401,40 +635,21 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd()) {
     const ctx = await context(cwd);
     return projectAgentPrompt(ctx.primary, id, ctx.policy);
   }
-  const valid = [
-    "init",
-    "assign",
-    "scope",
-    "schedule",
-    "claim",
-    "checkpoint",
-    "status",
-    "send",
-    "inbox",
-    "board",
-    "brief",
-    "accept",
-    "release",
-  ];
-  ensure(valid.includes(command), `Unknown command: ${command}`);
-  const o = options(rest);
+  ensure(Object.hasOwn(commandOptions, command), `Unknown command: ${command}`);
+  const o = options(command, rest);
   const ctx = await context(cwd);
   await prepare(ctx);
-  const lock = join(ctx.store, "board-mutation.lock");
-  const mutating = [
-    "scope",
-    "schedule",
-    "assign",
-    "claim",
-    "checkpoint",
-    "status",
-    "accept",
-    "release",
-    "send",
-  ].includes(command);
-  return mutating
-    ? withProcessLock(lock, () => execute(command, o, ctx))
-    : execute(command, o, ctx);
+  if (readOnly.includes(command)) return execute(command, o, ctx);
+  try {
+    return await withProcessLock(join(ctx.store, "board-mutation.lock"), () =>
+      execute(command, o, ctx),
+    );
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(
+      "Record already exists; inspect board/claim before retrying",
+    );
+  }
 }
 async function execute(command, o, ctx) {
   if (command === "init")
@@ -461,9 +676,6 @@ async function execute(command, o, ctx) {
       });
     }
     const all = await messages(ctx);
-    const answered = new Set(
-      all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
-    );
     if (command === "brief")
       return {
         store: ctx.store,
@@ -476,9 +688,10 @@ async function execute(command, o, ctx) {
           commit: t.accepted?.commit ?? t.status?.commit ?? null,
           scheduling: t.scheduling,
         })),
-        unanswered: all.filter(
-          (m) =>
-            ["question", "request"].includes(m.kind) && !answered.has(m.id),
+        unanswered: unanswered(all).map((m) =>
+          m.text?.length > briefTextLimit
+            ? { ...m, text: m.text.slice(0, briefTextLimit), truncated: true }
+            : m,
         ),
         recent: all.slice(-5).map((m) => ({
           id: m.id,
@@ -493,30 +706,45 @@ async function execute(command, o, ctx) {
       store: ctx.store,
       messages: all,
       tasks,
-      unanswered: all.filter(
-        (m) => ["question", "request"].includes(m.kind) && !answered.has(m.id),
-      ),
+      unanswered: unanswered(all),
     };
   }
   const agent = lane(o.agent);
+  // Advisory, like controlState: a child can change its own environment.
+  const supervised = process.env.CREWPLANE_HEADLESS_LANE;
+  ensure(
+    !supervised || agent === supervised || command === "inbox",
+    `Supervised agent ${supervised} cannot act as ${agent}`,
+  );
   ensure(
     !reviewersOf(ctx.policy).includes(agent) ||
       ["inbox", "send"].includes(command),
     "Verification roles only read the board and send findings",
   );
   if (command === "inbox") {
-    const all = await messages(ctx);
-    const answered = new Set(
-      all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
-    );
     if (o.task) task(o.task);
-    return all.filter(
+    ensure(
+      [undefined, "true", "false"].includes(o.unanswered),
+      "--unanswered must be true or false",
+    );
+    const limit = o.limit === undefined ? null : Number(o.limit);
+    ensure(
+      limit === null || (/^\d+$/.test(o.limit) && limit >= 1),
+      "--limit must be a positive integer",
+    );
+    const since = o.since === undefined ? null : Date.parse(o.since);
+    ensure(
+      since === null || Number.isFinite(since),
+      "--since must be an ISO 8601 time",
+    );
+    const all = await messages(ctx);
+    const found = (o.unanswered === "true" ? unanswered(all) : all).filter(
       (m) =>
         (m.to === agent || m.to === "all") &&
         (!o.task || m.task === o.task) &&
-        (o.unanswered !== "true" ||
-          (["question", "request"].includes(m.kind) && !answered.has(m.id))),
+        (since === null || Date.parse(m.at) >= since),
     );
+    return limit === null ? found : found.slice(-limit);
   }
   if (command === "send") {
     const to = o.to === "all" ? "all" : lane(o.to);
@@ -572,7 +800,7 @@ async function execute(command, o, ctx) {
           ["question", "request"].includes(parent.kind),
           "Answers must reference a question/request",
         );
-    }
+    } else await requireRecipient(ctx, to);
     const taskAssignment = messageTask
       ? await read(taskPath(ctx, messageTask, "assignment.json"), null)
       : null;
@@ -666,18 +894,6 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator publishes scheduling metadata",
     );
-    ensure(
-      Object.keys(o).every((key) =>
-        [
-          "agent",
-          "task",
-          "priority",
-          "dependencies-json",
-          "enqueued-at",
-        ].includes(key),
-      ),
-      "Unknown schedule option",
-    );
     // Require an actual committed task card; a priority entry does not authorize implementation.
     git(["show", `HEAD:${ctx.policy.tasksPath}/${id}.md`], ctx.root);
     ensure(priorities.includes(o.priority), "Unknown scheduling priority");
@@ -705,7 +921,7 @@ async function execute(command, o, ctx) {
     const dependsOn = schedulingDependencies(
       o["dependencies-json"] === undefined
         ? (prior?.dependsOn ?? [])
-        : JSON.parse(o["dependencies-json"]),
+        : jsonOption(o, "dependencies-json", "[]"),
       id,
     );
     const metadata = {
@@ -724,7 +940,7 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator publishes scope",
     );
-    const paths = scopePaths(JSON.parse(o["paths-json"]));
+    const paths = scopePaths(jsonOption(o, "paths-json", '["src/example"]'));
     // Known scopes are exclusive across lanes as well as pipelined submissions.
     // Unknown legacy cross-lane scopes remain governed by the engineering protocol.
     const entries = await taskEntries(ctx);
@@ -776,11 +992,8 @@ async function execute(command, o, ctx) {
       ["show", `${baseCommit}:${ctx.policy.tasksPath}/${id}.md`],
       ctx.root,
     );
-    const cardOwner = card.match(
-      /Owner(?: lane)?: ([A-Za-z][A-Za-z0-9_-]{0,63})\b/,
-    );
     ensure(
-      cardOwner?.[1] === owner,
+      cardOwner(card) === owner,
       "Owner does not match the committed task card",
     );
     for (const entry of await taskEntries(ctx)) {
@@ -815,7 +1028,8 @@ async function execute(command, o, ctx) {
     await put(ctx, taskPath(ctx, id, "assignment.json"), assignment, true);
     return assignment;
   }
-  const assignment = await read(taskPath(ctx, id, "assignment.json"));
+  const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
+  ensure(assignment, `Task ${id} is not assigned`);
   if (command === "claim") {
     ensure(agent === assignment.owner, "Assigned to another lane");
     ensure(
@@ -836,8 +1050,9 @@ async function execute(command, o, ctx) {
       branch,
       at: new Date().toISOString(),
     };
+    const warnings = await dependencyWarnings(ctx, id);
     await put(ctx, taskPath(ctx, id, "claim.json"), claim, true);
-    return claim;
+    return withWarnings(claim, warnings);
   }
   if (command === "release") {
     ensure(
@@ -861,31 +1076,15 @@ async function execute(command, o, ctx) {
       "Cannot release task with a running native record or retained native ownership",
     );
     const note = await text(o, ctx.root);
-    const all = await messages(ctx);
-    const answered = new Set(
-      all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
+    await closeRequests(
+      ctx,
+      await messages(ctx),
+      id,
+      assignment,
+      () => true,
+      (request) =>
+        `Closed by coordinator release of assignment ${request.assignmentId}. No task completion or review is inferred. ${note}`,
     );
-    for (const request of all) {
-      if (
-        request.from === coordinatorOf(ctx.policy) &&
-        request.kind === "request" &&
-        request.task === id &&
-        request.assignmentId === (assignment.id ?? assignment.at) &&
-        (request.to === assignment.owner ||
-          reviewersOf(ctx.policy).includes(request.to)) &&
-        !answered.has(request.id)
-      ) {
-        await send(ctx, {
-          from: request.to,
-          to: request.from,
-          kind: "answer",
-          task: id,
-          assignmentId: request.assignmentId,
-          replyTo: request.id,
-          text: `Closed by coordinator release of assignment ${assignment.id ?? assignment.at}. No task completion or review is inferred. ${note}`,
-        });
-      }
-    }
     const archive = join(ctx.store, "archive", `${id}-${randomUUID()}`);
     await durableMkdir(dirname(archive), { root: ctx.store });
     await rename(dirname(taskPath(ctx, id, "assignment.json")), archive);
@@ -911,9 +1110,9 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator accepts integration",
     );
-    const status = await read(taskPath(ctx, id, "status.json"));
+    const status = await read(taskPath(ctx, id, "status.json"), null);
     ensure(
-      status.state === "ready" && status.commit,
+      status?.state === "ready" && status.commit,
       "Task must be ready with a handoff commit",
     );
     ensure(o.commit, "Acceptance requires --commit integration-SHA");
@@ -955,25 +1154,27 @@ async function execute(command, o, ctx) {
       "Integration must not introduce merge commits",
     );
     if (strategy === "ff") {
-      git(["merge-base", "--is-ancestor", status.commit, commit], ctx.root);
+      ensure(
+        isAncestor(status.commit, commit, ctx.root),
+        "Integration HEAD does not contain the ready handoff",
+      );
+      // A base that already holds the submission would leave the merge check
+      // above nothing to look at. Only an empty submission may look like that.
+      ensure(
+        !isAncestor(status.commit, integrationBase, ctx.root) ||
+          isAncestor(status.commit, assignment.baseCommit, ctx.root),
+        "Integration base already contains the ready handoff; use the base before integration",
+      );
     } else {
       const sourceBase = git(
         ["merge-base", status.commit, integrationBase],
         ctx.root,
       );
+      // Modes, full blob ids and paths identify a change as exactly as a
+      // binary patch does, without holding its content in memory.
       const diff = (base, tip) =>
         git(
-          [
-            "diff",
-            "--binary",
-            "--full-index",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            base,
-            tip,
-            "--",
-          ],
+          ["diff-tree", "-r", "--raw", "-z", "--no-renames", base, tip, "--"],
           ctx.root,
         );
       const sourceDiff = diff(sourceBase, status.commit);
@@ -1004,8 +1205,25 @@ async function execute(command, o, ctx) {
       at: new Date().toISOString(),
       text: await text(o, ctx.root),
     };
+    const warnings = await scopeWarnings(
+      ctx,
+      id,
+      mergeBase(status.commit, integrationBase, ctx.root) ??
+        assignment.baseCommit,
+      status.commit,
+    );
+    const all = await messages(ctx);
     await put(ctx, taskPath(ctx, id, "accepted.json"), accepted, true);
-    return accepted;
+    await closeRequests(
+      ctx,
+      all,
+      id,
+      assignment,
+      () => true,
+      () =>
+        `Closed by coordinator acceptance of ${status.commit}. No review is inferred.`,
+    );
+    return withWarnings(accepted, warnings);
   }
   ensure(["status", "checkpoint"].includes(command), "Unknown task action");
   const checkpointing = command === "checkpoint";
@@ -1091,6 +1309,23 @@ async function execute(command, o, ctx) {
     at: new Date().toISOString(),
     text: await text(o, ctx.root),
   };
+  // Read everything that can fail before the first write.
+  let warnings = [];
+  let all = [];
+  if (commit) {
+    const fork = mergeBase(
+      commit,
+      git(["rev-parse", "HEAD"], ctx.primary),
+      ctx.root,
+    );
+    warnings = await scopeWarnings(
+      ctx,
+      id,
+      fork && fork !== commit ? fork : assignment.baseCommit,
+      commit,
+    );
+    all = await messages(ctx);
+  }
   const event = await send(ctx, {
     from: agent,
     to: coordinatorOf(ctx.policy),
@@ -1106,31 +1341,26 @@ async function execute(command, o, ctx) {
     ...status,
     messageId: event.id,
   });
-  if (o.state === "ready") {
-    const all = await messages(ctx);
-    for (const request of all) {
-      if (
-        request.from === coordinatorOf(ctx.policy) &&
-        request.to === agent &&
-        request.task === id &&
-        request.kind === "request" &&
-        request.assignmentId === (assignment.id ?? assignment.at) &&
-        (previous?.state !== "ready" ||
-          request.id === previous.revisionRequestId)
-      ) {
-        if (!all.some((m) => m.kind === "answer" && m.replyTo === request.id))
-          await send(ctx, {
-            from: agent,
-            to: request.from,
-            kind: "answer",
-            task: id,
-            replyTo: request.id,
-            text: `Superseded by frozen submission ${commit}`,
-          });
-      }
-    }
-  }
-  return status;
+  // A new submission serves the author's corrections and leaves reviews of
+  // any other commit without a subject. Repeating the same submission closes
+  // only the correction it served.
+  if (commit)
+    await closeRequests(
+      ctx,
+      all,
+      id,
+      assignment,
+      (request) =>
+        request.to === agent
+          ? previous?.state !== "ready" ||
+            request.id === previous.revisionRequestId
+          : previous?.state !== "ready" && request.reviewCommit !== commit,
+      (request) =>
+        request.to === agent
+          ? `Superseded by frozen submission ${commit}`
+          : `Closed: the author submitted ${commit}, which replaces ${request.reviewCommit}. No review is inferred.`,
+    );
+  return withWarnings(status, warnings);
 }
 
 if (import.meta.main) {
@@ -1140,9 +1370,7 @@ if (import.meta.main) {
       typeof result === "string" ? result : JSON.stringify(result, null, 2),
     );
   } catch (error) {
-    console.error(
-      `agents: ${error.code === "EEXIST" ? "Record already exists; inspect board/claim before retrying" : error.message}`,
-    );
+    console.error(`agents: ${error.message}`);
     process.exitCode = 1;
   }
 }
