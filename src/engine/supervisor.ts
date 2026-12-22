@@ -530,9 +530,6 @@ async function codeState(
   const env = {
     ...location,
     GIT_INDEX_FILE: index,
-    // A partial clone could otherwise fetch a missing object through a
-    // transport command named by that same configuration.
-    GIT_ALLOW_PROTOCOL: "none",
   };
   const list = (...args: string[]) => {
     try {

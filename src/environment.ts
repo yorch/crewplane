@@ -218,6 +218,9 @@ export const supervisorGitEnvironment = (
   ...harnessEnvironment("git", { input }),
   GIT_OPTIONAL_LOCKS: "0",
   GIT_TERMINAL_PROMPT: "0",
+  // A missing object must fail, not start a transport named by the repository.
+  GIT_ALLOW_PROTOCOL: "none",
+  GIT_NO_LAZY_FETCH: "1",
 });
 
 /** True inside a `bun build --compile` executable. */
