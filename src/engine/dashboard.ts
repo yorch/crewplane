@@ -44,7 +44,6 @@ import {
   pendingDuplicate,
   pendingWidening,
   sameRecordedSubject,
-  wideningVerbs,
 } from "./dashboard/controls.ts";
 import {
   createEvidenceCounter,

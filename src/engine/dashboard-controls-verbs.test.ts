@@ -14,11 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import type { Control } from "./control-policy.ts";
-import {
-  controlsView,
-  parseControlRequest,
-  pendingWidening,
-} from "./dashboard/controls.ts";
+import { controlsView, parseControlRequest } from "./dashboard/controls.ts";
 import { createDashboard, newSessionToken } from "./dashboard.ts";
 import { serve } from "./supervisor.ts";
 
