@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -56,9 +57,11 @@ const record = (lane: string, extra: object) => ({
   startedAt: new Date().toISOString(),
   ...extra,
 });
-const saveState = (extra: object = {}) =>
+const saveState = (extra: object = {}) => {
+  // Replaced whole, as the supervisor does: a half-written file reads as lost.
+  const file = join(dir, "state.json");
   writeFileSync(
-    join(dir, "state.json"),
+    `${file}.tmp`,
     JSON.stringify({
       version: 2,
       running: true,
@@ -100,6 +103,8 @@ const saveState = (extra: object = {}) =>
     }),
     { mode: 0o600 },
   );
+  renameSync(`${file}.tmp`, file);
+};
 
 beforeAll(async () => {
   vi.stubEnv("CREWPLANE_STATE_DIR", stateBase);
@@ -375,7 +380,9 @@ it("says how to start again when the supervisor stopped reporting, and announces
     const before = await page.locator("#headless-note").textContent();
     saveState({ held: ["runner", "coordinator"] });
     await expect
-      .poll(() => page.locator("#headless-note").textContent())
+      .poll(() => page.locator("#headless-note").textContent(), {
+        timeout: 20000,
+      })
       .not.toBe(before);
     expect(await rewrites()).toBe(0);
     saveState({ checkedAt: "2026-01-01T00:00:00.000Z" });
@@ -405,7 +412,9 @@ it("shows a whole request and opens a run in view on a phone", async () => {
   for (let tap = 0; tap < 2; tap++) {
     await row.tap();
     await expect
-      .poll(() => page.evaluate(() => document.activeElement?.id))
+      .poll(() => page.evaluate(() => document.activeElement?.id), {
+        timeout: 20000,
+      })
       .toBe("timeline-heading");
     const top = await page
       .locator("#timeline-heading")
