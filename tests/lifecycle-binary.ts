@@ -1,4 +1,5 @@
 /** Native lifecycle acceptance: real signals/groups, compiled controlled adapters only. */
+
 import assert from "node:assert/strict";
 import {
   type ChildProcess,
@@ -21,6 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { probeProcess } from "../src/liveness.ts";
 
 if (process.platform !== "darwin" && process.platform !== "linux")
   throw Error("Lifecycle acceptance requires macOS/Linux");
@@ -45,6 +47,8 @@ assert(
 const controllers: ChildProcess[] = [],
   groups = new Set<number>(),
   escaped = new Set<number>();
+// Signal 0 also sees a killed process that its new parent has not reaped yet;
+// where that can last, ask probeProcess.
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -324,7 +328,10 @@ try {
     // The run id in the group's environment proves it is ours without a leader.
     const ended = orphan.cli("cancel", "--all", "true");
     assert.equal(ended.code, "UNSUPERVISED_ENDED");
-    assert(!alive(-old.leader), "cancel must end the abandoned group");
+    await until(
+      () => probeProcess(-old.leader) === "dead",
+      "cancel must end the abandoned group",
+    );
     assert(
       orphan
         .records()
@@ -354,7 +361,10 @@ try {
     abandoned.cli("cancel", "--all", "true").code,
     "UNSUPERVISED_ENDED",
   );
-  assert(!alive(-left.leader), "cancel must end the abandoned run");
+  await until(
+    () => probeProcess(-left.leader) === "dead",
+    "cancel must end the abandoned run",
+  );
   // An escaped stdio holder is unverified, never silently accepted as clean completion.
   const stdio = setup("stdio", "escaped-stdio"),
     stdioController = stdio.start();

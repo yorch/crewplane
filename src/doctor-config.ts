@@ -108,7 +108,8 @@ async function optionalJson(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error(invalidPrivateState(path));
+    // The fixed wording of the dashboard's reader, which never sends a path.
+    throw new Error("Invalid private state; inspect before recovery");
   }
 }
 
