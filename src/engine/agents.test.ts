@@ -134,6 +134,24 @@ const accept = [
   "Synthetic integration checks",
 ];
 
+it("says why a task card's owner was not accepted", async () => {
+  await fixture(async ({ root }) => {
+    writeFileSync(join(root, "tasks/P1-09.md"), "See **Owner: B** above.\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "card without an owner field");
+    const attempt = (task: string) =>
+      JSON.stringify(
+        cli(
+          root,
+          ...["assign", "--agent", "coordinator", "--task", task],
+          ...["--owner", "B", "--ref", "HEAD", "--text", "Synthetic"],
+        ),
+      );
+    expect(attempt("P1-09")).toContain("has no owner field");
+    expect(attempt("P1-03")).toContain("which names C");
+  });
+});
+
 it("shares a board across linked worktrees and allows exactly one concurrent claim", async () => {
   await fixture(async ({ root, b, b2 }) => {
     expect(ok(root, "init").store).toBe(ok(b, "init").store);

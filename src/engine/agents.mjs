@@ -992,9 +992,12 @@ async function execute(command, o, ctx) {
       ["show", `${baseCommit}:${ctx.policy.tasksPath}/${id}.md`],
       ctx.root,
     );
+    const named = cardOwner(card);
     ensure(
-      cardOwner(card) === owner,
-      "Owner does not match the committed task card",
+      named === owner,
+      named
+        ? `Owner does not match the committed task card, which names ${named}`
+        : `The committed task card has no owner field; start a line with "Owner: ${owner}" and commit it`,
     );
     for (const entry of await taskEntries(ctx)) {
       if (entry.id === id || entry.accepted) continue;
