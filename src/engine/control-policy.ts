@@ -1,4 +1,9 @@
-import type { Lane, State } from "../contracts.ts";
+import type {
+  ControlLogEntry,
+  Lane,
+  RecordState,
+  State,
+} from "../contracts.ts";
 import { validId, validTaskId } from "../project.ts";
 
 export type ControlAction =
@@ -367,4 +372,60 @@ export function controlSubject(c: Control): {
     scope: c.all ? "instance" : c.run ? "run" : c.task ? "task" : "lane",
     target: c.all ? "all" : (c.run ?? c.task ?? c.lane ?? null),
   };
+}
+
+/**
+ * Pause the record of a run that ended without its supervisor. For the holder
+ * of the supervisor lease only, and once the process is known to be gone.
+ */
+export function abandonRun(state: State, record: RecordState, reason: string) {
+  delete record.pid;
+  delete record.processGroupId;
+  delete record.cancelRequested;
+  record.status = "paused";
+  record.pauseKind = "failure";
+  record.reason = reason;
+  record.finishedAt = new Date().toISOString();
+  // The revision pins every widening command (see the supervisor's transition).
+  state.laneRev ??= {};
+  state.laneRev[record.lane] = (state.laneRev[record.lane] ?? 0) + 1;
+}
+
+/** Record a command's one outcome in the state. The caller persists it. */
+export function recordOutcome(
+  state: State,
+  file: string,
+  c: Control,
+  outcome: ControlLogEntry["outcome"],
+  code: string,
+  at: string,
+) {
+  const { scope, target } = controlSubject(c);
+  state.controlSeq = (state.controlSeq ?? 0) + 1;
+  state.controlLog = [
+    ...(state.controlLog ?? []),
+    {
+      id: file.replace(/\.json$/, ""),
+      seq: state.controlSeq,
+      action: c.action,
+      scope,
+      target,
+      outcome,
+      code,
+      at,
+      issuer: c.issuer ?? null,
+    },
+  ].slice(-200);
+  if (c.lane) {
+    state.controlOutcome ??= {};
+    state.controlOutcome[c.lane] = {
+      action: c.action,
+      outcome:
+        outcome === "applied" || outcome === "noop" ? "applied" : "refused",
+      reason: code,
+      at,
+    };
+  }
+  state.commands.push(file);
+  state.commands = state.commands.slice(-2000);
 }

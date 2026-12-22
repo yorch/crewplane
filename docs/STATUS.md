@@ -259,3 +259,15 @@ Each behavioural finding was reproduced with a failing test first (the reviewer'
 - Nits. The stale touch-target sentence above is corrected and the test names the app-wide rule. `dashboardView` no longer runs project discovery and store preparation a second time on every live compute: the store comes from the board read (`SnapshotContext.store`), and a call-count test asserts one coordination call per compute (it was two).
 
 Residual limits: a message that is a link, oversized or misnamed is counted, never shown (the file is not read for display); duplicate record ids across files are not deduplicated; the answer probe reads a linked or oversized answer up to 16 MiB; the pager's answered memory forgets the oldest of 20,000 (the exact-count check then restarts the list).
+
+## Halting without a board, a supervisor or a readable state
+
+Three faults left an operator without control: an unreadable board stopped every command and emptied a newly opened dashboard; agents of a killed supervisor ran on, unreported and without a way to end them; and a damaged `state.json` was a dead end. Behaviour and limits are in docs/USAGE.md ("When the supervisor, its state or the board is lost").
+
+- `src/run-ownership.test.ts`: proof of ownership with real process groups (same process, reused PID, another PID namespace, leader gone with and without the run id, supervisor killed before the PID was recorded), ending groups that honour and ignore SIGTERM, no signal without proof, a live supervisor's runs left alone, and `recover`.
+- `src/engine/supervisor-loop.test.ts`: the ownership record exists while a run is live and goes after its outcome is saved; no second writer when `state.json` was moved aside; every agent held when the state is missing.
+- `tests/control-cli.test.ts`, from source and as the compiled executable: halting with a broken board and with a damaged state, `doctor` codes and `recover`.
+- `tests/lifecycle-binary.ts`: the compiled supervisor killed with SIGKILL, then `cancel` ending its agent with the leader alive and, on Linux, with the leader dead.
+- `tests/dashboard-halt-browser.test.ts`: in Chromium, controls on a page opened while the board is unreadable, its recovery without a reload, and ending an abandoned agent from the page.
+
+Not verified: real harnesses, and a container restarted into another PID namespace (its rule is unit tested only).

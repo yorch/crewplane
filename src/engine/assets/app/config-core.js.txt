@@ -17,6 +17,21 @@ export const COMMANDS = {
     label: "Install a configuration file",
     why: "Validates and installs a configuration you wrote. Replace PATH with your file.",
   },
+  endRuns: {
+    command: "crewplane cancel --all true",
+    label: "End the agents that are still running",
+    why: "Asks each agent to stop and then ends it. Their tasks stay paused until you retry them.",
+  },
+  status: {
+    command: "crewplane status",
+    label: "See what is still running",
+    why: "Names each process and says what to do about one that cannot be verified.",
+  },
+  recover: {
+    command: "crewplane recover",
+    label: "Go on without a damaged state file",
+    why: "Explains what is wrong and what would be lost. It changes nothing without --confirm true.",
+  },
   start: {
     command: "crewplane start",
     label: "Start the supervisor",
@@ -28,6 +43,27 @@ export const COMMANDS = {
     why: "Runs the same checks as this page from the terminal, without starting any agent.",
   },
 };
+
+/** Agents whose supervisor ended without stopping them, in words, or null. */
+export function unsupervisedText(headless) {
+  const runs = Array.isArray(headless?.unsupervisedRuns)
+    ? headless.unsupervisedRuns
+    : [];
+  if (!runs.length) return null;
+  const one = runs.length === 1;
+  return {
+    count: runs.length,
+    verified: runs.every((run) => run.verified),
+    title: `${runs.length} ${one ? "agent is" : "agents are"} still running without a supervisor`,
+    who: runs
+      .map(
+        (run) =>
+          `${run.lane}${run.task ? ` on ${run.task}` : ""} (PID ${run.pid})`,
+      )
+      .join(", "),
+    note: `Nothing enforces ${one ? "its" : "their"} time limit, and the supervisor will not start until ${one ? "it has" : "they have"} ended.`,
+  };
+}
 
 const STATES = {
   "not-configured": {

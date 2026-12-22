@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Config, RecordState, State } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
+import { processIdentity, recordOwnedRun } from "../run-ownership.ts";
 import { snapshot } from "./dashboard.ts";
 import { boundedNotes, serve } from "./supervisor.ts";
 
@@ -568,6 +570,86 @@ it("notices a quiet board change after the interval", async () => {
     // Skip the start-up read that precedes the first pass.
     for (const gap of reads.slice(2).map((at, i) => at - (reads[i + 1] ?? 0)))
       expect(gap).toBeGreaterThan(2000);
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("records each launched run outside state.json until its outcome is saved", async () => {
+  const f = await fixture(`process.on('SIGTERM',()=>process.exit(0));
+setTimeout(()=>finish('waiting'),2000);`);
+  const owned = join(f.directory, "owned-runs");
+  f.run();
+  try {
+    await eventually(async () => {
+      const [name] = await readdir(owned);
+      const run = JSON.parse(await readFile(join(owned, name ?? ""), "utf8"));
+      const record = await f.record();
+      expect(run).toMatchObject({
+        runId: record.runId,
+        lane: "coordinator",
+        pid: record.pid,
+        identity: expect.any(String),
+      });
+    });
+    await eventually(async () => {
+      expect((await f.record()).status).toBe("idle");
+      expect(await readdir(owned)).toEqual([]);
+    });
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("starts no second writer when state.json was moved aside while an earlier agent runs", async () => {
+  const f = await fixture();
+  const agent = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+    detached: true,
+    stdio: "ignore",
+  });
+  try {
+    recordOwnedRun(f.directory, {
+      version: 1,
+      runId: "1794100000001-00000000-0000-4000-8000-000000000001",
+      lane: "coordinator",
+      task: null,
+      pid: agent.pid as number,
+      identity: processIdentity(agent.pid as number),
+      launchedAt: new Date().toISOString(),
+    });
+    await expect(f.run()).rejects.toThrow(
+      new RegExp(`coordinator \\(PID ${agent.pid}\\).*cancel --all true`),
+    );
+    expect(await f.prompts()).toEqual([]);
+    // A refused start changes nothing and gives the lease back.
+    await expect(f.load()).rejects.toThrow("ENOENT");
+    expect(await readdir(f.directory)).not.toContain("watcher.lock");
+  } finally {
+    process.kill(-(agent.pid as number), "SIGKILL");
+    await f.stop();
+  }
+}, 25000);
+
+it("holds every agent when the state of an earlier start is missing", async () => {
+  const f = await fixture();
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await writeFile(
+    join(f.directory, "desired.json"),
+    JSON.stringify({ version: 1, desiredRunning: true }),
+  );
+  f.run();
+  try {
+    await eventually(async () =>
+      expect(await f.load()).toMatchObject({
+        running: true,
+        instanceHeld: true,
+      }),
+    );
+    expect(errors.mock.calls.flat().join()).toContain("resume --all true");
+    await settle(1500);
+    expect(await f.prompts()).toEqual([]);
+    await f.command({ action: "resume", all: true });
+    await eventually(async () => expect(await f.prompts()).toHaveLength(1));
   } finally {
     await f.stop();
   }

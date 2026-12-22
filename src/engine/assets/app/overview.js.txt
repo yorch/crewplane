@@ -2,13 +2,17 @@ import { agentRecords } from "./agents.js";
 import { needsAttention } from "./audit-core.js";
 import { configResource, logResource } from "./aux.js";
 import { badge, healthBadge, processBadge, taskBadge } from "./badges.js";
-import { describeProblem, supervisorIdle } from "./config-core.js";
+import {
+  describeProblem,
+  supervisorIdle,
+  unsupervisedText,
+} from "./config-core.js";
 import { decisionBlock } from "./controls.js";
 import { pendingDecisions } from "./decisions.js";
 import { el, emptyState, firstLine, link } from "./dom.js";
 import { instanceHoldNotice } from "./hold-notice.js";
 import { stateLabels, stateTones, watchdogMessage } from "./labels.js";
-import { agentLink, noTasksHint, taskLink, taskTitle } from "./links.js";
+import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   openCount,
   unlistedOpen,
@@ -45,6 +49,25 @@ function attentionItems() {
   };
   const system = hrefFor("system");
   const headless = store.data.headless;
+  if (store.data.boardUnavailable)
+    add(
+      0,
+      "danger",
+      "Board",
+      "The project board cannot be read",
+      "Agents may still be running. Restore access to it, or halt them from here or with crewplane cancel.",
+      system,
+    );
+  const left = unsupervisedText(headless);
+  if (left)
+    add(
+      0,
+      "danger",
+      "Agents",
+      left.title,
+      `${left.who}. System shows how to end ${left.count === 1 ? "it" : "them"}.`,
+      system,
+    ).count = left.count;
   if (headless?.state === "stale")
     add(
       0,
@@ -273,35 +296,44 @@ function renderAttention() {
   }
   host.replaceChildren(...nodes);
 }
+/** A count from the board, or a dash while the board has not been read. */
+const known = (count) => (store.partial ? "–" : count);
 function renderMetrics() {
   const states = (...names) =>
     store.data.tasks.filter((t) => names.includes(t.state)).length;
   const lanes = store.data.headless?.lanes ?? [];
-  const running = lanes.filter((lane) => lane.status === "running").length;
+  const supervised = lanes.filter((lane) => lane.status === "running").length;
+  const left = unsupervisedText(store.data.headless)?.count ?? 0;
+  const running = supervised + left;
+  // A zero read from a board that cannot be read would be a claim.
   $("metrics").replaceChildren(
     ...[
-      [store.data.tasks.length, "Tracked tasks", hrefFor("tasks")],
+      [known(store.data.tasks.length), "Tracked tasks", hrefFor("tasks")],
       [
-        states("working", "assigned"),
+        known(states("working", "assigned")),
         "Active assignments",
         hrefFor("tasks", { state: "active" }),
       ],
       [
-        states("blocked", "review"),
+        known(states("blocked", "review")),
         "Blocked or awaiting review",
         hrefFor("tasks", { state: "attention" }),
       ],
       [
-        states("completed"),
+        known(states("completed")),
         "Completed",
         hrefFor("tasks", { state: "completed" }),
       ],
       [
-        openCount(store.data),
+        known(openCount(store.data)),
         "Open questions / requests",
         hrefFor("messages", { filter: "open" }),
       ],
-      [running, "Running processes", hrefFor("agents", { status: "running" })],
+      [
+        running,
+        left ? `Running processes (${left} unsupervised)` : "Running processes",
+        left ? hrefFor("system") : hrefFor("agents", { status: "running" }),
+      ],
     ].map(([count, label, href]) => {
       const tile = link(href, undefined, "metric");
       tile.append(el("strong", String(count)), el("span", label));
@@ -335,9 +367,7 @@ function renderTaskSummary() {
   const total = store.data.tasks.length;
   const host = $("task-summary");
   if (!total) {
-    host.replaceChildren(
-      emptyState("No task cards found.", noTasksHint(store.data)),
-    );
+    host.replaceChildren(emptyState(...noTasksText(store.data, store.partial)));
     return;
   }
   const counts = Object.keys(stateLabels).map((state) => [
@@ -408,11 +438,19 @@ function renderShortcuts() {
   const links = [
     [
       "Open questions",
-      openCount(store.data),
+      known(openCount(store.data)),
       hrefFor("messages", { filter: "open" }),
     ],
-    ["Blocked tasks", count("blocked"), hrefFor("tasks", { state: "blocked" })],
-    ["Awaiting review", count("review"), hrefFor("tasks", { state: "review" })],
+    [
+      "Blocked tasks",
+      known(count("blocked")),
+      hrefFor("tasks", { state: "blocked" }),
+    ],
+    [
+      "Awaiting review",
+      known(count("review")),
+      hrefFor("tasks", { state: "review" }),
+    ],
     ["Run history", null, hrefFor("runs")],
     ["Relationships", null, hrefFor("relationships")],
     ["Project notes", null, hrefFor("system")],

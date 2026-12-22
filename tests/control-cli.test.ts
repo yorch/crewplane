@@ -736,3 +736,82 @@ describe.each(runners)("%s CLI", (_name, runner) => {
     );
   });
 });
+
+describe.each(runners)(
+  "halting without a usable board or state (%s)",
+  (_name, runner) => {
+    const boards: Array<[string, (p: ReturnType<typeof project>) => void]> = [
+      [
+        "messages is not a folder",
+        (p) => {
+          rmSync(join(p.store, "messages"), { recursive: true });
+          writeFileSync(join(p.store, "messages"), "x");
+        },
+      ],
+      [
+        "the board is not a folder",
+        (p) => {
+          rmSync(p.store, { recursive: true });
+          writeFileSync(p.store, "x");
+        },
+      ],
+    ];
+    it.each(boards)("queues every halt when %s", (_what, damage) => {
+      const p = project();
+      expect(p.run(runner, "init").status).toBe(0);
+      mkdirSync(p.control, { recursive: true, mode: 0o700 });
+      writeFileSync(
+        join(p.control, "state.json"),
+        JSON.stringify(validState({ generation: "g1" })),
+      );
+      // As after any start: the private directory is bound to this project.
+      expect(p.run(runner, "pause", "--all", "true").status).toBe(0);
+      damage(p);
+      const halts = [
+        ["pause", "--all", "true"],
+        ["cancel", "--all", "true"],
+        ["stop"],
+      ];
+      for (const args of halts) {
+        const result = p.run(runner, ...args);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain("cannot be used");
+        expect(JSON.parse(result.stdout).queued).toBe(args[0]);
+      }
+      expect(readdirSync(join(p.control, "commands"))).toHaveLength(4);
+      const status = p.run(runner, "status");
+      expect(status.status, status.stderr).toBe(0);
+      expect(JSON.parse(status.stdout).state.generation).toBe("g1");
+      const doctor = p.run(runner, "doctor");
+      expect(doctor.status).toBe(2);
+      expect(
+        JSON.parse(doctor.stdout).problems.map((x: { code: string }) => x.code),
+      ).toContain("STORE_UNREADABLE");
+      // Nothing that widens gets the same leave.
+      expect(p.run(runner, "resume", "--all", "true").status).toBe(1);
+    });
+
+    it("names a damaged state.json, still halts, and offers recover", () => {
+      const p = project();
+      expect(p.run(runner, "init").status).toBe(0);
+      mkdirSync(p.control, { recursive: true, mode: 0o700 });
+      const path = join(p.control, "state.json");
+      writeFileSync(path, '{"version":2,"rec');
+      const status = p.run(runner, "status");
+      expect(status.status).toBe(1);
+      expect(status.stderr).toContain(path);
+      expect(status.stderr).toContain("crewplane recover");
+      expect(JSON.parse(status.stdout).state).toBeNull();
+      const halt = p.run(runner, "pause", "--all", "true");
+      expect(halt.status, halt.stderr).toBe(0);
+      expect(p.run(runner, "resume", "--all", "true").status).toBe(1);
+      const explained = p.run(runner, "recover");
+      expect(explained.status).toBe(1);
+      expect(explained.stderr).toContain("--confirm true");
+      const recovered = p.run(runner, "recover", "--confirm", "true");
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).instanceHeld).toBe(true);
+      expect(p.run(runner, "recover", "--bogus").status).toBe(1);
+    });
+  },
+);

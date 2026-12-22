@@ -35,6 +35,7 @@ import { sha256Json } from "../hash.ts";
 import { durableMkdir, publishJson } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
 import type { HarnessAdapter } from "../ports.ts";
+import { invalidPrivateState, readPrivateJson } from "../private-json.ts";
 import {
   coordinatorOf,
   defaultCoordinatorRole,
@@ -43,15 +44,23 @@ import {
   validId,
   validTaskId,
 } from "../project.ts";
+import {
+  assertNoUnsupervisedRuns,
+  findUnsupervisedRuns,
+  forgetOwnedRun,
+  type OwnedRun,
+  processIdentity,
+  recordOwnedRun,
+} from "../run-ownership.ts";
 import { registerSupervisor } from "../update.ts";
 import { evaluateSchedulingReload } from "./config-reload.ts";
 import { createHistoryWriter } from "./control-history.ts";
 import {
   control,
-  controlSubject,
   noteAppliesTo,
   noteTask,
   operatorNote,
+  recordOutcome,
   validState,
 } from "./control-policy.ts";
 import {
@@ -628,6 +637,19 @@ const groupTarget = (record: { pid?: number; processGroupId?: number }) => {
   return process.platform === "win32" ? (record.pid ?? pid) : -pid;
 };
 
+/** The state of a supervisor that has never run. */
+export const emptyState = (): State => ({
+  version: 1,
+  running: false,
+  checkedAt: "",
+  pid: process.pid,
+  draining: false,
+  held: [],
+  commands: [],
+  records: {},
+  notices: {},
+});
+
 /**
  * `directory` is the private control directory (see src/control.ts); the board
  * and operational traces live in `options.store` (default: the project store),
@@ -675,20 +697,38 @@ export async function serve(
   });
   const statePath = join(directory, "state.json");
   let state: State;
+  /** Runs of earlier supervisors that are proven to be over. */
+  let endedRuns: OwnedRun[] = [];
+  let lost = false;
   try {
-    state = await read<State>(statePath, {
-      version: 1,
-      running: false,
-      checkedAt: "",
-      pid: process.pid,
-      draining: false,
-      held: [],
-      commands: [],
-      records: {},
-      notices: {},
-    });
-    if (!validState(state))
-      throw new Error("Invalid supervisor state; inspect before starting");
+    const stored = readPrivateJson(statePath);
+    if (stored.kind === "value" && validState(stored.value))
+      state = stored.value;
+    else if (stored.kind === "absent") {
+      state = emptyState();
+      // `desired.json` is written by every start, so without a state the holds,
+      // pauses and budgets it kept are lost: start nothing until a person says so.
+      if (existsSync(join(directory, "desired.json"))) {
+        state.instanceHeld = true;
+        lost = true;
+      }
+    } else if (stored.kind === "value")
+      throw new Error(
+        `Invalid supervisor state: ${statePath} is JSON but not a usable state; inspect before starting. \`crewplane recover\` explains how to go on without it`,
+      );
+    else throw new Error(invalidPrivateState(statePath));
+    // Before anything is written: a refused start changes nothing.
+    const earlier = findUnsupervisedRuns(
+      directory,
+      Object.values(state.records),
+      probe,
+    );
+    assertNoUnsupervisedRuns(earlier);
+    endedRuns = earlier.gone;
+    if (lost)
+      console.error(
+        "crewplane: the supervisor state of an earlier start is missing, so its holds, pauses and run counts are lost. Every agent is held; inspect the worktrees, then run `crewplane resume --all true`",
+      );
     state.version = 2;
     for (const record of Object.values(state.records))
       if (record.pauseKind === "decision" && !record.pauseId)
@@ -870,34 +910,7 @@ export async function serve(
     code: string,
     at: string,
   ) => {
-    const { scope, target } = controlSubject(c);
-    state.controlSeq = (state.controlSeq ?? 0) + 1;
-    state.controlLog = [
-      ...(state.controlLog ?? []),
-      {
-        id: file.replace(/\.json$/, ""),
-        seq: state.controlSeq,
-        action: c.action,
-        scope,
-        target,
-        outcome,
-        code,
-        at,
-        issuer: c.issuer ?? null,
-      },
-    ].slice(-200);
-    if (c.lane) {
-      state.controlOutcome ??= {};
-      state.controlOutcome[c.lane] = {
-        action: c.action,
-        outcome:
-          outcome === "applied" || outcome === "noop" ? "applied" : "refused",
-        reason: code,
-        at,
-      };
-    }
-    state.commands.push(file);
-    state.commands = state.commands.slice(-2000);
+    recordOutcome(state, file, c, outcome, code, at);
     await save();
     // The outcome is persisted; copy it to the history file (best effort,
     // never throws) and only then consume the command.
@@ -969,10 +982,7 @@ export async function serve(
           "Prior run has no child identity; inspect and retry explicitly";
         continue;
       }
-      if (probe(groupTarget(record) ?? record.pid) !== "dead")
-        throw new Error(
-          `Prior lane PID ${record.pid} may still be running; do not start overlapping writers`,
-        );
+      // Proven gone before the state was adopted (assertNoUnsupervisedRuns).
       delete record.pid;
       delete record.processGroupId;
       transition(record, "paused", "failure");
@@ -995,6 +1005,7 @@ export async function serve(
     state.supervisorVersion = pkg.version;
     state.draining = false;
     await save(); // Publish the active generation before slow startup projections.
+    for (const run of endedRuns) await forgetOwnedRun(directory, run.runId);
     await durableMkdir(commandsDir, { root: directory });
     const schema = join(directory, "result-schema.json");
     await atomic(schema, {
@@ -1041,6 +1052,8 @@ export async function serve(
         ) {
           delete record.pid;
           delete record.processGroupId;
+          if (record.runId)
+            await forgetOwnedRun(directory, record.runId).catch(() => {});
         }
       }
       // Retry any history append that failed earlier (no I/O when current).
@@ -1670,6 +1683,15 @@ export async function serve(
             });
           };
           let child: ChildProcess;
+          const owned: OwnedRun = {
+            version: 1,
+            runId,
+            lane: work.lane,
+            task: work.task,
+            pid: null,
+            identity: null,
+            launchedAt: record.startedAt,
+          };
           try {
             await trace.emit({ kind: "started" });
             if (adapter.sessionDirectory)
@@ -1677,6 +1699,7 @@ export async function serve(
                 root: directory,
               });
             await save(); // Write-ahead ownership before a detached process exists.
+            recordOwnedRun(directory, owned);
             // Native session files inherit a private mask; restore before yielding.
             const previousMask = process.umask(0o077);
             try {
@@ -1693,6 +1716,7 @@ export async function serve(
                   // Board only: the control directory is never given to a child.
                   CREWPLANE_COORD_DIR: store,
                   CREWPLANE_HEADLESS_LANE: work.lane,
+                  CREWPLANE_RUN_ID: runId,
                 },
                 stdio: ["pipe", "pipe", "pipe"],
                 detached: process.platform !== "win32",
@@ -1711,6 +1735,16 @@ export async function serve(
           if (child.pid !== undefined) {
             record.pid = child.pid;
             record.processGroupId = child.pid;
+            try {
+              recordOwnedRun(directory, {
+                ...owned,
+                pid: child.pid,
+                identity: processIdentity(child.pid),
+              });
+            } catch {
+              // The write-ahead record stands, and the state saved below names
+              // the PID; if that fails too, the run is ended.
+            }
           }
           children.set(work.key, child);
           // A child that never started (no pid) has not received anything.
@@ -2079,6 +2113,13 @@ export async function serve(
                   .finish("paused", null, { failure: true })
                   .catch(() => {});
                 await save();
+              })
+              .then(async () => {
+                // The outcome is persisted; a retained group keeps its record.
+                if (!record.pid && !record.processGroupId)
+                  await forgetOwnedRun(directory, runId).catch(() => {
+                    // Proven gone, so the next start removes it.
+                  });
               })
               .finally(() => {
                 children.delete(work.key);

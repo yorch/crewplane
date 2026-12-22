@@ -7,6 +7,7 @@ import { validateConfig } from "../engine/supervisor.ts";
 import { acquire } from "../engine/watch.ts";
 import { publishJson } from "../io.ts";
 import { isLive, supervisorLiveness } from "../migrate.ts";
+import { invalidPrivateState } from "../private-json.ts";
 import type { ProjectPolicy } from "../project.ts";
 
 export interface InstallTarget {
@@ -104,6 +105,6 @@ async function readState(path: string): Promise<{ running?: boolean } | null> {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("Invalid private state; inspect before recovery");
+    throw new Error(invalidPrivateState(path));
   }
 }

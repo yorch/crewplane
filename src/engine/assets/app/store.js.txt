@@ -7,6 +7,8 @@ export const $ = (id) => document.getElementById(id);
 
 export const store = {
   data: undefined,
+  /** `data` holds only the agents: the board has not been readable so far. */
+  partial: false,
   route: { view: "overview", params: {}, valid: true },
   fingerprint: undefined,
   busy: false,

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Harness, validHarness } from "../engine/harness.ts";
+import { invalidPrivateState } from "../private-json.ts";
 
 /** What an already installed configuration and its supervisor records say per lane. */
 export interface PriorLane {
@@ -33,7 +34,7 @@ async function readOptional(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("Invalid private state; inspect before recovery");
+    throw new Error(invalidPrivateState(path));
   }
 }
 

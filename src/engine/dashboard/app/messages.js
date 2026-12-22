@@ -316,10 +316,11 @@ function renderMessageList(index, list) {
   const messages = list.filter((m) => visibleMessage(m, params)).toReversed();
   // Exact board totals unless a filter narrows them to what is loaded.
   const filtered = hasClearable("messages");
-  $("question-count").textContent = String(
+  const known = (count) => (store.partial ? "–" : String(count));
+  $("question-count").textContent = known(
     filtered ? questions.length : openCount(store.data),
   );
-  $("message-count").textContent = String(
+  $("message-count").textContent = known(
     filtered ? messages.length : totalCount(store.data),
   );
   renderNote(list.length, filtered);
@@ -328,6 +329,11 @@ function renderMessageList(index, list) {
   $("questions").hidden = !showOpen;
   $("messages").hidden = showOpen;
   const emptyNode = (title, hint) => {
+    if (store.partial)
+      return emptyState(
+        "Messages are not shown.",
+        "The project board cannot be read.",
+      );
     const node = emptyState(title, hint);
     if (hasClearable("messages")) node.append(clearButton("messages"));
     return node;

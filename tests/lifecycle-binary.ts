@@ -164,6 +164,7 @@ function setup(name: string, mode: string, interval = 1) {
       status: string;
       sessionId?: string;
       cleanupUnverified?: boolean;
+      pauseKind?: string;
       reason?: string;
     }>;
   const start = () => {
@@ -319,7 +320,41 @@ try {
   await exit(refused, 5000);
   assert.notEqual(refused.exitCode, 0, "restart must refuse a live old group");
   assert.equal(orphan.pids()?.leader, old.leader);
-  process.kill(-old.leader, "SIGKILL");
+  if (process.platform === "linux") {
+    // The run id in the group's environment proves it is ours without a leader.
+    const ended = orphan.cli("cancel", "--all", "true");
+    assert.equal(ended.code, "UNSUPERVISED_ENDED");
+    assert(!alive(-old.leader), "cancel must end the abandoned group");
+    assert(
+      orphan
+        .records()
+        .every((r) => r.status === "paused" && r.pauseKind === "failure"),
+      "an abandoned run waits for an explicit retry",
+    );
+  } else process.kill(-old.leader, "SIGKILL");
+  // With its leader alive the run is proven on every platform.
+  const abandoned = setup("abandoned", "hold"),
+    abandonedController = abandoned.start();
+  await until(
+    () => !!abandoned.pids() && abandoned.records().some((r) => !!r.sessionId),
+    "abandoned run",
+  );
+  abandoned.collect();
+  const left = abandoned.pids();
+  assert(left);
+  abandonedController.kill("SIGKILL");
+  await exit(abandonedController);
+  assert(alive(left.leader), "fixture must outlive its supervisor");
+  assert.equal(
+    abandoned.cli("status").unsupervisedRuns?.[0]?.verified,
+    true,
+    "status reports the abandoned run",
+  );
+  assert.equal(
+    abandoned.cli("cancel", "--all", "true").code,
+    "UNSUPERVISED_ENDED",
+  );
+  assert(!alive(-left.leader), "cancel must end the abandoned run");
   // An escaped stdio holder is unverified, never silently accepted as clean completion.
   const stdio = setup("stdio", "escaped-stdio"),
     stdioController = stdio.start();
