@@ -100,7 +100,9 @@ beforeAll(async () => {
   const config = {
     version: 1,
     root,
-    binary: process.execPath,
+    // Not the running Node: where that lives in a directory others can write
+    // (CI), its safety is itself a problem the overview lists.
+    binary: "/bin/sh",
     allowedTasks: [],
     maxParallel: 2,
     intervalSeconds: 60,
