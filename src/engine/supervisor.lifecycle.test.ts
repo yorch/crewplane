@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import {
   access,
   mkdir,
@@ -803,7 +803,7 @@ it("classifies an empty nonzero native result as CLI failure", () =>
       });
       const record = (await f.load()).records["coordinator:control"];
       expect(record?.reason).toBe(
-        "CLI run failed; inspect private log and retry",
+        "CLI run failed (exit code 7); it wrote no error output",
       );
       expect(record?.noProgress).toBe(0);
       expect(record?.finalState).toBeUndefined();
@@ -1491,6 +1491,164 @@ it("accepts the first proof that a group is gone, even if a later probe is incon
       });
       expect((await record())?.reason).not.toContain("Result handling failed");
       expect((await record())?.processGroupId).toBeUndefined();
+    } finally {
+      controller.abort();
+      await running;
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));
+
+/** Runs one harness script until the coordinator pauses, then stops. */
+const failedRun = async (
+  script: string,
+  options: Parameters<typeof serve>[3] = {},
+  prepare: (f: Awaited<ReturnType<typeof fixture>>) => unknown = () => {},
+) => {
+  const f = await fixture();
+  await writeFile(f.config.binary, `#!/usr/bin/env node\n${script}`, {
+    mode: 0o700,
+  });
+  await prepare(f);
+  const controller = new AbortController();
+  const running = serve(f.config, f.directory, controller.signal, options);
+  try {
+    await until(async () => {
+      try {
+        return (
+          (await f.load()).records["coordinator:control"]?.status === "paused"
+        );
+      } catch {
+        return false;
+      }
+    });
+  } finally {
+    controller.abort();
+    await running;
+  }
+  return {
+    ...f,
+    record: (await f.load()).records["coordinator:control"],
+    logs:
+      existsSync(join(f.directory, "failure-logs")) &&
+      statSync(join(f.directory, "failure-logs")).isDirectory()
+        ? readdirSync(join(f.directory, "failure-logs"))
+        : [],
+  };
+};
+const drain = "for await (const chunk of process.stdin) {}\n";
+
+it("keeps a failed run's error output in a private log, without the credentials it was given", () =>
+  withEnv(async () => {
+    vi.stubEnv("SYNTHETIC_TOKEN", "synthetic-credential-value");
+    const f = await failedRun(
+      `${drain}process.stderr.write("SENTINEL cause " + process.env.SYNTHETIC_TOKEN + "\\n", () => process.exit(7));\n`,
+      {},
+      ({ config }) => {
+        const lane = config.lanes.coordinator;
+        if (lane) lane.passEnv = ["SYNTHETIC_TOKEN"];
+      },
+    );
+    try {
+      expect(f.logs).toEqual([`${f.record?.runId}.log`]);
+      const name = `failure-logs/${f.logs[0]}`;
+      expect(f.record?.failureLog).toBe(name);
+      expect(f.record?.reason).toBe(
+        `CLI run failed (exit code 7); see ${name} in the control directory`,
+      );
+      const path = join(f.directory, name);
+      const text = await readFile(path, "utf8");
+      expect(text).toContain("SENTINEL cause [credential removed]\n");
+      expect(text).not.toContain("synthetic-credential-value");
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(statSync(join(f.directory, "failure-logs")).mode & 0o777).toBe(
+        0o700,
+      );
+      // Nowhere else: not the state, and nothing in the project.
+      expect(
+        await readFile(join(f.directory, "state.json"), "utf8"),
+      ).not.toContain("SENTINEL");
+      expect(() =>
+        execFileSync("grep", ["-rl", "SENTINEL cause", ".crewplane-state"], {
+          cwd: f.root,
+          stdio: "pipe",
+        }),
+      ).toThrow();
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));
+
+it("names the signal that ended a run", () =>
+  withEnv(async () => {
+    const f = await failedRun(
+      `${drain}process.kill(process.pid, "SIGKILL");\n`,
+    );
+    try {
+      expect(f.record?.reason).toBe(
+        "CLI run failed (signal SIGKILL); it wrote no error output",
+      );
+      expect(f.record?.exitSignal).toBe("SIGKILL");
+      expect(f.logs).toEqual([]);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));
+
+it("keeps the error output of a run that reached its time limit", () =>
+  withEnv(async () => {
+    const f = await failedRun(
+      `process.stderr.write("waiting for the network\\n");setInterval(()=>{},1000);\n`,
+      { runTimeoutMs: 1500, cleanupGraceMs: 500 },
+    );
+    try {
+      expect(f.record?.reason).toMatch(
+        /^Time budget reached; see failure-logs\/.*\.log in the control directory$/,
+      );
+      expect(f.logs).toHaveLength(1);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));
+
+it("records the failure even when its log cannot be written", () =>
+  withEnv(async () => {
+    const f = await failedRun(
+      `${drain}process.stderr.write("cause\\n", () => process.exit(7));\n`,
+      {},
+      ({ directory }) => writeFile(join(directory, "failure-logs"), ""),
+    ).catch((error) => error);
+    expect(f).not.toBeInstanceOf(Error);
+    try {
+      expect(f.record.reason).toBe(
+        "CLI run failed (exit code 7); its error output could not be kept",
+      );
+      expect(f.record.failureLog).toBeUndefined();
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }));
+
+it("keeps nothing from a run that succeeds", () =>
+  withEnv(async () => {
+    const f = await fixture();
+    const script = await readFile(f.config.binary, "utf8");
+    await writeFile(
+      f.config.binary,
+      script.replace("const args", "console.error('chatter');\nconst args"),
+    );
+    const controller = new AbortController();
+    const running = serve(f.config, f.directory, controller.signal);
+    try {
+      await until(async () => {
+        try {
+          const record = (await f.load()).records["coordinator:control"];
+          return !!record?.finishedAt && record.status !== "running";
+        } catch {
+          return false;
+        }
+      });
+      expect((await f.load()).records["coordinator:control"]?.exitCode).toBe(0);
+      expect(existsSync(join(f.directory, "failure-logs"))).toBe(false);
     } finally {
       controller.abort();
       await running;

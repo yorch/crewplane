@@ -264,6 +264,16 @@ export function projectHeadless(
         pid: r?.pid ?? null,
         startedAt: r?.startedAt ?? null,
         finishedAt: r?.finishedAt ?? null,
+        // How the last run ended; its error output stays private.
+        lastExit:
+          r && status !== "running" && Number.isInteger(r.exitCode)
+            ? {
+                code: r.exitCode as number,
+                signal: /^SIG[A-Z0-9]{1,12}$/.test(r.exitSignal ?? "")
+                  ? (r.exitSignal as string)
+                  : null,
+              }
+            : null,
         heartbeatAt: value?.checkedAt ?? null,
         reason: held
           ? `Operator hold${r?.reason ? ` · ${r.reason.slice(0, 500)}` : ""}`

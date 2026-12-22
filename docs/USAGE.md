@@ -501,7 +501,7 @@ Capture metadata: `{ "route":"dashboard", "scenario":"initial", "step":0, "brows
 
 Route values are logical lowercase aliases, never raw URLs, query strings or tokens. PNG/JPEG/WebP/WebM are bounded by store policy (16 MiB per artifact by default); manifests retain task/commit/viewport/recheck provenance. Read-only APIs are `/api/evidence`, `/api/evidence/runs/:opaqueRunId` and `/api/evidence/artifacts/:opaqueArtifactId`. No arbitrary filesystem routes or automatic recording exist.
 
-Normalized traces omit raw stdout/stderr, private reasoning and unclassified model/tool payloads. Token counters cover reported fields only; missing provider dimensions are not certified zero or billing totals. The extracted detailed usage ledger remains a separately tested module, not automatic cache/provider accounting in the runtime or UI.
+Normalized traces omit raw stdout/stderr (a failed run's error output is kept apart, see "Why an agent's run failed"), private reasoning and unclassified model/tool payloads. Token counters cover reported fields only; missing provider dimensions are not certified zero or billing totals. The extracted detailed usage ledger remains a separately tested module, not automatic cache/provider accounting in the runtime or UI.
 
 Peer questions from task owners require `--task ID`. Unanswered questions addressed to another worker notify the coordinator for triage; they do not authorize that peer to claim the sender's task. A reply inherits its original thread task. Board locks recover only verifiably dead PID/token holders; legacy directory locks and invalid ownership require manual inspection.
 
@@ -638,6 +638,21 @@ Order matters. Repinning before installing the target release locks every comman
 crewplane agents prompt builder always supplies built-in role guidance and appends the ordered configured files. Paths and policy come from the canonical primary even when invoked in a linked worker checkout. Each file must be regular valid UTF-8 without NUL, at most 32 KiB; total rendered context is bounded to 64 KiB. Paths must stay inside the project, including resolved symlinks, and cannot read .git or Crewplane private state. Missing, malformed, escaping or oversized files fail explicitly. Empty/absent lists preserve built-in prompts. The files are instructions/data, never automatic command execution or task authority.
 
 Keep engineering instructions, lane guidance and task cards in the project. A supervised tool-capable agent reads the configured AGENTS instructions, which can direct it to run this same native prompt command; this change does not alter supervisor prompts, harness isolation or no-tools capabilities. Runtime per-lane guidance is a separate configured capability. Legacy cutover warnings and rollback steps belong in project documentation, not in an adapter every project must copy. Normal shell/package/just aliases may call the installed crewplane executable directly. No Node/Bun wrapper is required to run it.
+
+### Why an agent's run failed
+
+The agent's reason says how the run ended (`exit code 7`, `signal SIGKILL`, `could not start: ENOENT`) and, when the harness wrote error output, where its end was kept:
+
+```text
+CLI run failed (exit code 7); see failure-logs/RUN_ID.log in the control directory
+```
+
+`crewplane doctor` prints the control directory (`controlDirectory`), and the supervisor's own terminal prints the full path when the run fails.
+
+- **The log may contain secrets.** It is the harness's raw error output. The values of credential-like variables Crewplane passed to that agent (names with `KEY`, `TOKEN`, `SECRET`, `AUTH` and similar) and proxy passwords are removed; anything else, such as a secret the harness read from its own files, is not. Read it before you share it.
+- **It is private.** Only your user account can read it (mode 0600), it is never in the project, and the dashboard shows its name and the exit code or signal, not its content.
+- **It is short-lived.** Only failed runs leave one: the last 65,536 characters, at most 50 logs, for 7 days. The supervisor deletes older ones when it starts, hourly and after each failure, so logs stay while it is stopped; delete `failure-logs/` yourself to remove them sooner.
+- **It is error output only.** Some harnesses report an error on standard output instead; Crewplane does not keep that, because it carries the agent's work. The reason then says that no error output was written. Nothing is kept for a cancelled run, or if the supervisor itself was killed.
 
 ### What "Needs attention" lists
 

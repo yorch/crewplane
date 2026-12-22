@@ -277,3 +277,7 @@ Not verified: real harnesses, and a container restarted into another PID namespa
 Five findings of the persona validation: a long note was cut by the browser and still reported as applied; a cancelled card counted as completed and accepted; old `monitor` snapshots were listed as current and above real failures; a task outside `allowedTasks` was assigned, scheduled and never run without a word; and an agent at its hourly limit looked idle. Behaviour is in docs/USAGE.md ("What "Needs attention" lists").
 
 Covered by `src/engine/dashboard/app/attention-core.test.ts`, `src/engine/scheduling.test.ts`, `src/engine/dashboard/headless.test.ts`, `tests/control-cli.test.ts` (the warnings, from source and compiled), `tests/dashboard-attention-browser.test.ts` and the note test in `tests/dashboard-controls-browser.test.ts` (Chromium). Not verified: other browsers.
+
+## Private failure logs
+
+A failed run's reason said "inspect private log", but no log, exit code or signal was kept. The reason now says how the run ended and names a private log with the end of the harness's error output (docs/USAGE.md, "Why an agent's run failed"). Verified with fake harnesses by `src/engine/failure-log.test.ts`, `src/engine/supervisor.lifecycle.test.ts` and `src/engine/dashboard/headless.test.ts`. Limits: harnesses that report errors only on standard output leave no log, removal of credentials covers only values Crewplane passed itself, and real harnesses were not run.
