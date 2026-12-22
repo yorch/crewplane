@@ -1,5 +1,6 @@
 import { CLEARABLE, FILTER_CONTROLS } from "./config.js";
 import { el } from "./dom.js";
+import { phaseLabel } from "./labels.js";
 import { setRouteParams } from "./router.js";
 import { $, store } from "./store.js";
 
@@ -80,7 +81,7 @@ export function fillFilterOptions() {
     ...new Set(store.data.tasks.map((task) => task.phase)),
   ].sort();
   for (const id of ["phase", "message-phase"])
-    fillSelect($(id), "All phases", phases, (phase) => `Phase ${phase}`);
+    fillSelect($(id), "All phases", phases, phaseLabel);
 }
 
 // Filter inputs write through to the route; clear buttons reset a view.

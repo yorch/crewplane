@@ -266,6 +266,13 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
       }
     }
     expect(p.run("help", "nope").status).toBe(1);
+    for (const [args, message] of [
+      [["strat"], "Unknown command strat. Did you mean start?"],
+      [["evid", "list"], "Unknown command evid. Did you mean evidence?"],
+      [["frobnicate"], "Unknown command frobnicate. Run crewplane --help."],
+      [["--projct", "x", "status"], "Unknown option --projct."],
+    ] as const)
+      expect(p.run(...args).stderr).toContain(message);
     expect(p.run("agents", "send", "--help").stdout).toContain("agents send");
   });
 
@@ -277,6 +284,15 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
       [["task"], "crewplane task list"],
       [["agent"], "crewplane agent list"],
       [["--project", p.root, "status"], "--project given twice"],
+      [["resume", "--lane", "coordinator"], "run crewplane setup"],
+      [["dashboard", "--controls", "--port", "1"], "Invalid port"],
+      [
+        [
+          ...["agents", "send", "--agent", "coordinator", "--to", "all"],
+          ...["--kind", "note", "--text", "x"],
+        ],
+        "use question, answer, update, handoff, request",
+      ],
     ] as const) {
       const result = p.run(...args);
       expect(result.status, args.join(" ")).toBe(1);
@@ -288,6 +304,17 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
       { env: p.env, encoding: "utf8" },
     );
     expect(equals.stderr).toContain("--project PATH");
+    for (const [path, message] of [
+      [join(p.base, "absent"), `does not exist: ${join(p.base, "absent")}`],
+      [p.base, "run git init first"],
+    ] as const)
+      expect(
+        spawnSync(
+          runner[0] as string,
+          [...runner.slice(1), "--project", path, "status"],
+          { env: p.env, encoding: "utf8" },
+        ).stderr,
+      ).toContain(message);
     writeFileSync(join(p.base, "empty.json"), "{}");
     expect(
       p.run("configure", "--file", join(p.base, "empty.json")).stderr,
@@ -309,6 +336,18 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
     );
     expect(queued.status, queued.stderr).toBe(0);
     expect(JSON.parse(queued.stdout).queued).toBe("nudge");
+    // The control log can then say where the command came from.
+    const { id } = JSON.parse(queued.stdout);
+    expect(
+      JSON.parse(
+        readFileSync(join(p.control, "commands", `${id}.json`), "utf8"),
+      ).issuer,
+    ).toBe("cli");
+    const unknown = p.run("nudge", "--lane", "nobody", "--text", "x");
+    expect(unknown.stderr).toContain(
+      "Unknown configured agent nobody; configured: ",
+    );
+    expect(unknown.stderr).toContain("coordinator");
   });
 
   it("tells a new operator what to run next", () => {

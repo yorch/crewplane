@@ -259,7 +259,9 @@ export function capsNotice(caps) {
       `Default: ${formatCount(perHour)} runs per hour for each agent without its own cap. This is a per-agent default, not a total across agents.`,
     );
   if (known(minutes))
-    lines.push(`Default run limit: ${formatCount(minutes)} minutes per run.`);
+    lines.push(
+      `Default run limit: ${formatCount(minutes)} ${minutes === 1 ? "minute" : "minutes"} per run.`,
+    );
   if (caps.source === "configured") {
     const loaded = caps.loaded;
     if (caps.loadedDiffers === true)

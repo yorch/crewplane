@@ -1054,8 +1054,10 @@ it("retries failed claimed checkout setup without binding the session to the pri
       );
       expect(failed?.cwd).toBe("");
       // The cause is recorded, not just that something failed.
-      expect(failed?.reason).toContain("inspect ownership before retry: ");
-      expect(failed?.reason).toContain("ENOENT");
+      expect(failed?.reason).toMatch(
+        /^Task checkout failed: the claimed worktree is gone: /,
+      );
+      expect(failed?.reason).toContain("git worktree prune");
       await mkdir(join(f.root, ".crewplane-local"), { recursive: true });
       execFileSync(
         "git",

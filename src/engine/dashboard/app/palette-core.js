@@ -3,7 +3,8 @@
 // loaded). No request is made here and nothing is read from the DOM. Titles are
 // untrusted text and stay text: the palette renders them with textContent.
 import { VIEW_META } from "./config.js";
-import { stateLabels } from "./labels.js";
+import { phaseLabel, stateLabels } from "./labels.js";
+import { taskTitle } from "./links.js";
 import { hrefFor } from "./route.js";
 
 const firstLine = (text, limit = 120) =>
@@ -112,10 +113,10 @@ export function entriesFromData({
     out.push({
       kind: "task",
       id: task.id,
-      title: `${task.id} · ${firstLine(task.title ?? task.id)}`,
+      title: [...new Set([task.id, firstLine(taskTitle(task))])].join(" · "),
       subtitle: [
         stateLabels[task.state] ?? task.state,
-        task.phase ? `Phase ${task.phase}` : null,
+        task.phase ? phaseLabel(task.phase) : null,
         task.owner && task.owner !== "—" ? task.owner : null,
       ]
         .filter(Boolean)

@@ -266,7 +266,7 @@ function budgetsPanel(config) {
       })),
     }),
   ];
-  const note = reloadNote(budgets);
+  const note = reloadNote(budgets, store.data?.headless?.state);
   if (note)
     nodes.push(
       el("p", note, budgets.reloadPending === true ? "text-warning" : "note"),

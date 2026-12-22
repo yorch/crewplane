@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { binarySafetyProblem, type SafetyCheck } from "./binary-safety.ts";
+import { printablePath } from "./project.ts";
 
 /**
  * Closed set of `doctor` problem codes. Scripts may gate on these; adding a
@@ -26,6 +27,7 @@ export type DoctorProblemCode =
   | "LEGACY_LAYOUT"
   | "INSTRUCTIONS_GLOBAL_UNAVAILABLE"
   | "POLICY_UNKNOWN_KEYS"
+  | "POLICY_MISSING"
   | "TASK_CARDS_MISSING"
   | "TASKS_NOT_ALLOWED";
 
@@ -78,7 +80,10 @@ export async function probeBinary(
   try {
     info = await stat(path);
   } catch {
-    return fail("BINARY_MISSING", `${harness} binary does not exist`);
+    return fail(
+      "BINARY_MISSING",
+      `${harness} binary does not exist: ${printablePath(path)}. Install it there, or run crewplane setup to choose another`,
+    );
   }
   if (!info.isFile())
     return fail("BINARY_INVALID", `${harness} binary is not a regular file`);

@@ -774,7 +774,10 @@ async function execute(command, o, ctx) {
   }
   if (command === "send") {
     const to = o.to === "all" ? "all" : lane(o.to);
-    ensure(kinds.includes(o.kind), "Unknown message kind");
+    ensure(
+      kinds.includes(o.kind),
+      `Unknown message kind; use ${kinds.join(", ")}`,
+    );
     if (o.task) task(o.task);
     let messageTask = o.task ?? null;
     if (o.kind === "question" && !messageTask)

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -187,7 +188,9 @@ export function projectPolicy(
       });
   }
   if (![1, 2].includes(p.version))
-    throw new Error("Unsupported project policy version");
+    throw new Error(
+      "Unsupported project policy version in crewplane.json; use 1 or 2",
+    );
   if (
     !roadmapFormatShape.test(p.roadmapFormat ?? "none") ||
     !validId(p.coordinator) ||
@@ -195,7 +198,9 @@ export function projectPolicy(
     !p.reviewers.every(validId) ||
     new Set([p.coordinator, ...p.reviewers]).size !== p.reviewers.length + 1
   )
-    throw new Error("Invalid project roles");
+    throw new Error(
+      "Invalid project roles in crewplane.json: check roadmapFormat, coordinator and reviewers (each a different agent ID)",
+    );
   if (
     !p.reviewerRoles ||
     typeof p.reviewerRoles !== "object" ||
@@ -356,11 +361,15 @@ export function discoverProject(
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
+  if (!existsSync(cwd))
+    throw new Error(`Project path does not exist: ${printablePath(cwd)}`);
   let bare: string;
   try {
     bare = git("rev-parse", "--is-bare-repository");
   } catch {
-    throw new Error("Not a git repository (use --project PATH)");
+    throw new Error(
+      "Not a git repository (use --project PATH, or run git init first)",
+    );
   }
   if (bare === "true")
     throw new Error("Crewplane requires a non-bare Git project");

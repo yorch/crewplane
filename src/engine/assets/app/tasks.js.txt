@@ -14,7 +14,7 @@ import {
 } from "./dom.js";
 import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
-import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
+import { BOARD_COLUMNS, phaseLabel, STATE_GROUPS } from "./labels.js";
 import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   answeredNow,
@@ -210,7 +210,7 @@ function renderTaskDetail() {
   titleLine.append(
     el("span", task.id, "mono"),
     taskBadge(task.state, task),
-    el("span", `Phase ${task.phase}`, "badge tone-neutral"),
+    el("span", phaseLabel(task.phase), "badge tone-neutral"),
   );
   header.append(
     titleLine,
@@ -224,7 +224,10 @@ function renderTaskDetail() {
   if (live?.status) {
     progress.append(
       fields([
-        ["Reported", progressBadge(live.status.state, true, task)],
+        [
+          live.accepted ? "Last report before acceptance" : "Reported",
+          progressBadge(live.status.state, true, task),
+        ],
         ["Updated", timeEl(live.status.at)],
         ["Commit", live.status.commit],
       ]),
@@ -267,7 +270,7 @@ function renderTaskDetail() {
         el("p", live.accepted.text, "prose"),
         el(
           "p",
-          "Acceptance can cover a bounded slice; task notes retain the remaining scope.",
+          "Acceptance can cover a bounded slice; task notes retain the remaining scope. What reviewers found is in the task's messages.",
           "note",
         ),
       ),
@@ -360,8 +363,11 @@ function renderTaskDetail() {
   nodes.push(section("Conversations & runs", conversations));
 
   const dependencies = el("div");
-  dependencies.append(el("p", task.dependencies, "prose"));
-  if (live?.scheduling?.dependsOn?.length) {
+  const scheduled = Boolean(live?.scheduling?.dependsOn?.length);
+  // "None listed" above a list of them would contradict it.
+  if (!scheduled || !task.dependencies.startsWith("None listed"))
+    dependencies.append(el("p", task.dependencies, "prose"));
+  if (scheduled) {
     const list = el("ul", undefined, "link-list");
     for (const dep of live.scheduling.dependsOn) {
       const row = el("li");

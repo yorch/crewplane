@@ -101,6 +101,19 @@ function attentionItems() {
       "Work is waiting. System shows how to start it.",
       system,
     );
+  // Nothing waits yet, but a new project should not look finished either.
+  else if (
+    headless?.state === "not-started" &&
+    configResource.state.data?.state === "valid"
+  )
+    add(
+      2,
+      "info",
+      "Supervisor",
+      "The supervisor has not been started yet",
+      "Agents work only while it runs. System shows how to start it.",
+      system,
+    );
   if (headless?.state === "unavailable")
     add(
       1,
@@ -360,7 +373,7 @@ function renderMetrics() {
       [known(store.data.tasks.length), "Tracked tasks", hrefFor("tasks")],
       [
         known(states("working", "assigned")),
-        "Active assignments",
+        "Assigned or in progress",
         hrefFor("tasks", { state: "active" }),
       ],
       [

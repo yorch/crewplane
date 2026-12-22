@@ -267,6 +267,10 @@ it("compares configured and loaded budgets and says when a reload is pending", (
     reloadNote({ configured: {}, reloadPending: null, loaded: {} }),
   ).toMatch(/unknown/);
   expect(reloadNote({ configured: null })).toBeNull();
+  // The state file of a stopped supervisor still says what it had loaded.
+  expect(
+    reloadNote({ configured: {}, reloadPending: false }, "stopped"),
+  ).toMatch(/is not running/);
 });
 
 it("shortens the digest for reading while keeping the full one for copying", () => {

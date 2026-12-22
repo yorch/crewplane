@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   appendFile,
   mkdir,
@@ -103,11 +104,15 @@ const optional = async (path: string) => {
     throw new Error(invalidPrivateState(path));
   }
 };
+const unknownAgent = (lane: string, known: string[]) =>
+  new Error(
+    `Unknown configured agent ${printablePath(lane)}; configured: ${known.map(printablePath).join(", ")}`,
+  );
 const readConfig = async (directory: string) => {
   const config = await optional(join(directory, "config.json"));
   if (config === null)
     throw new Error(
-      "Project is not configured; run crewplane configure --file PATH",
+      "Project is not configured; run crewplane setup (or crewplane configure --file PATH with your own file)",
     );
   return validateConfig(config as Config);
 };
@@ -319,6 +324,29 @@ async function excludeRuntimeState(common: string) {
       exclude,
       `${prior === "" || prior.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`,
     );
+}
+/** Names what was typed and, when one is close, the command that was meant. */
+function unknownCommand(typed: string): Error {
+  const near = [...projectCommands, "update"].find(
+    (name) =>
+      typed.length > 2 && (name.startsWith(typed) || oneEditApart(typed, name)),
+  );
+  const what = typed.startsWith("-") ? "Unknown option" : "Unknown command";
+  return new Error(
+    `${what} ${printablePath(typed.slice(0, 60))}.${near ? ` Did you mean ${near}?` : ""} Run crewplane --help.`,
+  );
+}
+/** One letter added, missing, changed or swapped with its neighbour. */
+function oneEditApart(a: string, b: string): boolean {
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  const [x, y] = [a.slice(start), b.slice(start)];
+  return (
+    x.slice(1) === y ||
+    x === y.slice(1) ||
+    x.slice(1) === y.slice(1) ||
+    (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2))
+  );
 }
 /** These only observe or halt, so an unusable policy must not block them. */
 const policyFreeCommands = new Set([
@@ -544,12 +572,11 @@ async function main() {
     if (topic === "") return output(help);
     if (topic === "agents") return output(await agents(["help"]));
     const usage = commandHelp(topic);
-    if (usage === null)
-      throw new Error("Unknown command. Run crewplane --help.");
+    if (usage === null) throw unknownCommand(topic);
     return output(usage);
   }
   if (command !== "update" && !projectCommands.has(command))
-    throw new Error("Unknown command. Run crewplane --help.");
+    throw unknownCommand(command);
   // A supervised child may only observe and use the board; every verb that
   // configures, starts, controls, migrates, pins or updates is refused.
   if (process.env.CREWPLANE_HEADLESS_LANE) {
@@ -977,6 +1004,8 @@ async function main() {
             process.env.CREWPLANE_SETUP_PLAIN === "1" || !process.stderr.isTTY,
         }),
       style: setupStyle,
+      // Before the closing text, so the next steps end the transcript.
+      print: output,
       installDirectory: directory,
       standalone: standaloneBinary(),
     });
@@ -989,7 +1018,7 @@ async function main() {
       for (const note of report.notes)
         console.error(`crewplane: note: ${note}`);
     if (report.problems.length) process.exitCode = 2;
-    return output(report);
+    return report.mode === "interactive" ? undefined : output(report);
   }
   if (command === "doctor") {
     if (rest.length) throw new Error("doctor takes no options");
@@ -1106,6 +1135,15 @@ async function main() {
             },
           ]
         : []),
+      ...(existsSync(join(root, "crewplane.json"))
+        ? []
+        : [
+            {
+              code: "POLICY_MISSING" as const,
+              message:
+                "crewplane.json does not exist, so the default roles and paths apply. If the project had one, restore it; otherwise run crewplane init",
+            },
+          ]),
     ];
     process.exitCode = problems.length ? 2 : 0;
     return output({
@@ -1374,6 +1412,7 @@ async function main() {
             targetRecord?.sessionId
           ? { expectSession: targetRecord.sessionId }
           : {}),
+      issuer: "cli",
       at: new Date().toISOString(),
     });
     if (
@@ -1401,13 +1440,16 @@ async function main() {
         )?.lanes;
         if (known && !(value.lane in known)) {
           if (directory === controlDir)
-            throw new Error("Unknown configured agent");
+            throw unknownAgent(value.lane, Object.keys(known));
           console.error(
             "crewplane: that agent is not in the (unverified) legacy configuration; queueing anyway",
           );
         }
-      } else if (!(value.lane in (await readConfig(directory)).lanes))
-        throw new Error("Unknown configured agent");
+      } else {
+        const { lanes } = await readConfig(directory);
+        if (!(value.lane in lanes))
+          throw unknownAgent(value.lane, Object.keys(lanes));
+      }
     }
     if (directory === controlDir) {
       await ensureControlDirectory(directory);
@@ -1584,6 +1626,12 @@ async function main() {
     return watchdogMain(rest, { control: controlDir });
   }
   if (command === "dashboard") {
+    // Bare `--controls` is unambiguous, so it means true.
+    const bare = rest.findIndex(
+      (arg, i) =>
+        arg === "--controls" && (rest[i + 1] ?? "--").startsWith("--"),
+    );
+    if (bare >= 0) rest.splice(bare + 1, 0, "true");
     const opts = options(rest, ["--port", "--controls"]);
     if (!["true", "false"].includes(opts["--controls"] ?? "false"))
       throw new Error(
@@ -1667,7 +1715,7 @@ async function main() {
       },
     });
   }
-  throw new Error("Unknown command. Run crewplane --help.");
+  throw unknownCommand(command);
 }
 await main().catch((error: unknown) => {
   console.error(

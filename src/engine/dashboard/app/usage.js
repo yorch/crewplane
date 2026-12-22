@@ -214,6 +214,14 @@ function chartPanel(data, laneId) {
           ? "Dashed: not recorded. No retained run history covers these hours yet, so nothing is known, not even zero."
           : "Dashed: not recorded. Retained run history does not cover these hours; they are not zero.",
       ),
+      ...(data.coverage?.series?.retainedRuns
+        ? [
+            el(
+              "span",
+              "An hour is counted only when the history covers all of it, so the first runs of a new project appear from the next full hour.",
+            ),
+          ]
+        : []),
     );
     nodes.push(legend);
   }
@@ -299,7 +307,13 @@ function durationsBlock(lane) {
     }),
   );
   if (limit)
-    block.append(el("p", `Run limit: ${formatCount(limit)} minutes.`, "note"));
+    block.append(
+      el(
+        "p",
+        `Run limit: ${formatCount(limit)} ${limit === 1 ? "minute" : "minutes"}.`,
+        "note",
+      ),
+    );
   return block;
 }
 

@@ -109,7 +109,7 @@ export function parseTask(id: string, markdown: string, live?: LiveTask) {
     goal: markdown.match(/^Goal:\s*(.+)/m)?.[1] ?? "See task card",
     dependencies:
       markdown.match(/^(?:Prerequisites|Dependencies):\s*(.+)/m)?.[1] ??
-      "See task card",
+      "None listed on the task card",
     scheduling: {
       code: "unknown",
       label: "Scheduling observation unavailable",
