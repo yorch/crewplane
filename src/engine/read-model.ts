@@ -7,6 +7,7 @@ import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import type { PlanParser } from "../ports.ts";
 import { coordinatorOf, projectPolicy } from "../project.ts";
+import { cardFinished, cardOwner, cardStatus } from "../task-card.ts";
 import { main as coordination } from "./agents.mjs";
 import {
   normalizeConfig,
@@ -63,10 +64,7 @@ async function readProjectDocument(
 }
 
 export function parseTask(id: string, markdown: string, live?: LiveTask) {
-  const documentedStatus =
-    markdown.match(/Status:\s*([^\n]+)/)?.[1] ?? "Not started";
-  const documentedComplete =
-    /^(complete\b|accepted\b|reviewed\/integrated\b)/i.test(documentedStatus);
+  const documentedStatus = cardStatus(markdown) ?? "Not started";
   const state = live?.accepted
     ? "completed"
     : live?.status?.state === "ready"
@@ -77,7 +75,7 @@ export function parseTask(id: string, markdown: string, live?: LiveTask) {
           ? "working"
           : live?.assignment
             ? "assigned"
-            : documentedComplete
+            : cardFinished(markdown)
               ? "completed"
               : /^in progress\b/i.test(documentedStatus)
                 ? "working"
@@ -85,12 +83,7 @@ export function parseTask(id: string, markdown: string, live?: LiveTask) {
   return {
     id,
     title: markdown.split("\n")[0]?.replace(/^#\s*/, "").trim() || id,
-    owner:
-      live?.assignment.owner ??
-      markdown.match(
-        /Owner(?: lane)?:\s*([A-Za-z][A-Za-z0-9_-]{0,63})\b/,
-      )?.[1] ??
-      "—",
+    owner: live?.assignment.owner ?? cardOwner(markdown) ?? "—",
     phase:
       markdown.match(/^Phase:\s*([A-Za-z0-9_-]+)/m)?.[1] ??
       id.match(/^P(\d+)-/)?.[1] ??

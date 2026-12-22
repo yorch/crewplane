@@ -16,6 +16,7 @@ import {
   validId,
   validTaskId,
 } from "../project.ts";
+import { cardFinished, cardOwner } from "../task-card.ts";
 import {
   acceptBinary,
   type Detection,
@@ -169,9 +170,6 @@ const bool = (opts: Record<string, string>, flag: string) => {
 
 const maxCardBytes = 8192;
 const maxCards = 200;
-const ownerPattern = /^Owner(?: lane)?:\s*([A-Za-z][A-Za-z0-9_-]{0,63})\b/m;
-const finishedPattern =
-  /^Status:\s*(?:done|complete|completed|closed|cancelled|canceled|abandoned|accepted|merged)\b/im;
 /**
  * Cheap, bounded discovery of task IDs and card owners, only to seed wizard
  * defaults the operator must confirm. Cards that say they are finished are
@@ -201,9 +199,9 @@ export async function discoverTasks(
         const buffer = Buffer.alloc(maxCardBytes);
         const { bytesRead } = await handle.read(buffer, 0, maxCardBytes, 0);
         const text = buffer.toString("utf8", 0, bytesRead);
-        if (finishedPattern.test(text)) continue;
+        if (cardFinished(text)) continue;
         tasks.push(id);
-        const owner = text.match(ownerPattern)?.[1];
+        const owner = cardOwner(text);
         if (owner && validId(owner) && !reserved.has(owner)) owners.add(owner);
       } finally {
         await handle.close();
