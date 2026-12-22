@@ -95,7 +95,12 @@ it("a board update keeps keyboard focus on Close and on a link that appears more
   ).toContain("close-link");
   // Escape still closes the pane, which needs the focus to be inside it.
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !window.location.hash.includes("task="));
+  // The address changes before the page applies it and returns focus to the
+  // row that was open; focusing something else before that would be undone.
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("data-focus-key") === "task:CP-101",
+  );
 
   const owners = page.locator('#view-tasks a[data-agent-link="builder"]');
   await page.locator("#view-tasks").getByText("CP-103").first().waitFor();

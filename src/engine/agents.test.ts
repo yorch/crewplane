@@ -1974,8 +1974,12 @@ it("inherits threaded answer task and assignment scope while constraining recipi
     expect(stale.assignmentId).not.toBe(replacement.id);
   });
 });
-it("allows checkpoint and blocked resume with a third unclaimed or checkpointed sibling", async () => {
-  for (const checkpointThird of [false, true])
+it.each([
+  ["unclaimed", false],
+  ["checkpointed", true],
+] as const)(
+  "allows checkpoint and blocked resume with a third %s sibling",
+  async (_name, checkpointThird) => {
     await fixture(({ root, b, b2, dir }) => {
       writeFileSync(
         join(root, "tasks/P1-03.md"),
@@ -2052,7 +2056,8 @@ it("allows checkpoint and blocked resume with a third unclaimed or checkpointed 
       ok(b, ...ready);
       ok(b2, ...working.map((v) => (v === "P1-01" ? "P1-02" : v)));
     });
-});
+  },
+);
 it("requires task owners to scope questions and refuses release for retained identities", async () => {
   await fixture(({ root, b }) => {
     assign(root);
