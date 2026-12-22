@@ -6,7 +6,12 @@ import type { Board, LiveTask } from "../contracts.ts";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import type { PlanParser } from "../ports.ts";
-import { coordinatorOf, projectPolicy } from "../project.ts";
+import {
+  coordinatorOf,
+  defaultPolicy,
+  discoverProject,
+  projectPolicy,
+} from "../project.ts";
 import { cardFinished, cardOwner, cardStatus } from "../task-card.ts";
 import { main as coordination } from "./agents.mjs";
 import {
@@ -168,6 +173,11 @@ export const headlessStatus = readHeadless;
 export interface SnapshotOptions {
   /** Roadmap-format parsers keyed by policy `roadmapFormat`; none are built in. */
   planParsers?: Readonly<Record<string, PlanParser>>;
+  /**
+   * The board cannot be read: report only the agents and the supervisor, with
+   * no tasks or messages. For a display that must still offer to halt them.
+   */
+  withoutBoard?: boolean;
 }
 
 /**
@@ -195,18 +205,37 @@ export async function snapshot(root: string, options: SnapshotOptions = {}) {
   return (await snapshotWithContext(root, options)).view;
 }
 
+/** The project's policy, or the defaults when it cannot be loaded. */
+function usablePolicy(root: string) {
+  try {
+    return projectPolicy(root);
+  } catch {
+    return defaultPolicy;
+  }
+}
+
 export async function snapshotWithContext(
   root: string,
   options: SnapshotOptions = {},
 ) {
-  const board = (await coordination(["board"], root)) as Board;
+  const withoutBoard = options.withoutBoard === true;
+  const board: Board = withoutBoard
+    ? {
+        store: discoverProject(root, { lenientStore: true }).store,
+        tasks: [],
+        messages: [],
+        unanswered: [],
+      }
+    : ((await coordination(["board"], root)) as Board);
   const documentProblems: DocumentProblem[] = [];
-  const policy = projectPolicy(root);
+  const policy = withoutBoard ? usablePolicy(root) : projectPolicy(root);
   const cards = (
-    await readdir(join(root, policy.tasksPath)).catch((error) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    })
+    withoutBoard
+      ? []
+      : await readdir(join(root, policy.tasksPath)).catch((error) => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        })
   )
     .filter((f) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}\.md$/.test(f))
     .sort();

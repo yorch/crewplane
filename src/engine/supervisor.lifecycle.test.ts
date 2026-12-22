@@ -298,12 +298,14 @@ it(
             "OPENAI_API_KEY",
             "CREWPLANE_COORD_DIR",
             "CREWPLANE_HEADLESS_LANE",
+            "CREWPLANE_RUN_ID",
           ]),
         );
         const allowed = new Set([
           "SYNTHETIC_PASS",
           "CREWPLANE_COORD_DIR",
           "CREWPLANE_HEADLESS_LANE",
+          "CREWPLANE_RUN_ID",
         ]);
         // Nothing outside the base, codex provider names and explicit opt-ins.
         // The OS and the node shebang may add their own bookkeeping names.

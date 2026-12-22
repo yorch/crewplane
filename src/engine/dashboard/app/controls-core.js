@@ -200,6 +200,10 @@ const CODES = {
   DRAINING: "The supervisor is draining and will stop.",
   STOP_CANCEL: "The supervisor is stopping.",
   NOTHING_TO_RECOVER: "There was nothing to recover; nothing changed.",
+  UNSUPERVISED_ENDED:
+    "The agent was still running without a supervisor and has been ended. Its task is paused until you retry it.",
+  OWNERSHIP_UNPROVEN:
+    "That process could not be proven to be the agent Crewplane launched, so it was not touched. Check it in a terminal: crewplane status names it.",
   RUN_NOT_ACTIVE:
     "That run is no longer active, so there was nothing to cancel.",
   UNKNOWN_TARGET: "The supervisor does not know that agent or task any more.",

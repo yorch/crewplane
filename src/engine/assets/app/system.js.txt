@@ -1,5 +1,5 @@
 import { healthBadge } from "./badges.js";
-import { COMMANDS, supervisorIdle } from "./config-core.js";
+import { COMMANDS, supervisorIdle, unsupervisedText } from "./config-core.js";
 import { supervisorControls } from "./controls.js";
 import { el, fields, link, section } from "./dom.js";
 import { formatCount } from "./format.js";
@@ -13,6 +13,7 @@ import { commandList } from "./view-parts.js";
 
 export function renderSystem() {
   const headless = store.data.headless;
+  const left = unsupervisedText(headless);
   $("headless-status").replaceChildren(
     healthBadge(headless?.state ?? "not-started"),
   );
@@ -64,11 +65,25 @@ export function renderSystem() {
       : el(
           "p",
           headless?.state === "unavailable"
-            ? "The supervisor state cannot be read."
+            ? "The supervisor state cannot be read, so holds, pauses and past runs are unknown."
             : "The supervisor has not run in this project yet.",
           "note",
         ),
-    ...(supervisorIdle(headless?.state)
+    ...(left
+      ? [
+          el("p", `${left.title}: ${left.who}. ${left.note}`, "watch-alert"),
+          commandList(
+            left.verified
+              ? [COMMANDS.endRuns, COMMANDS.start]
+              : [COMMANDS.status, COMMANDS.endRuns],
+            "system",
+          ),
+        ]
+      : []),
+    ...(!left && headless?.state === "unavailable"
+      ? [commandList([COMMANDS.recover], "system")]
+      : []),
+    ...(!left && supervisorIdle(headless?.state)
       ? [
           el("p", "No agent starts work until the supervisor runs.", "note"),
           commandList([COMMANDS.start], "system"),

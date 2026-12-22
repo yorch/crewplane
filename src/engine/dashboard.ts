@@ -73,9 +73,11 @@ import { readRuntime } from "./dashboard/runtime-files.ts";
 import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
+import { endUnsupervisedRuns } from "./end-runs.ts";
 import { createEvidenceStore, evidenceRejected } from "./evidence/store.ts";
 import { validHarness } from "./harness.ts";
 import { createTraceStore, traceIdPattern } from "./operational-traces.ts";
+import { snapshotWithContext } from "./read-model.ts";
 
 export { headlessStatus, monitorStatus, parseTask } from "./read-model.ts";
 export { plannedTasks, snapshot };
@@ -96,6 +98,25 @@ export async function dashboardView(
     context,
     await listMessageFiles(context.store),
   );
+}
+
+/**
+ * What can still be shown when the board cannot be read: the agents, what the
+ * supervisor recorded and nothing from the board, so an operator can always
+ * see and halt live work. Null when even that fails.
+ */
+async function supervisionView(root: string) {
+  try {
+    const { view, context } = await snapshotWithContext(root, {
+      withoutBoard: true,
+    });
+    return {
+      ...dashboardSnapshot(view, context, null),
+      boardUnavailable: true,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const tokenMatches = (given: unknown, expected: string) => {
@@ -366,6 +387,26 @@ export function createDashboard(
             },
             { narrowing: halting },
           );
+        // No supervisor is left to consume a cancel for a run it abandoned.
+        if (value.action === "cancel" && viaControl) {
+          const ended = await endUnsupervisedRuns({
+            control: controlDir,
+            matches: (run) =>
+              value.all === true ||
+              (run.lane === value.lane && run.runId === value.run),
+            id,
+            value,
+          });
+          if (ended) {
+            const { warning: _warning, ...result } = answer(
+              false,
+              afterSeq,
+              false,
+            );
+            guard.remember(id, print, result);
+            return reply(200, result);
+          }
+        }
         const directory = join(controlDir, "commands");
         await mkdir(directory, { recursive: true, mode: 0o700 });
         let reserved = false;
@@ -630,7 +671,21 @@ export function createDashboard(
       }
       if (request.url === "/api/snapshot") {
         response.setHeader("Content-Type", "application/json; charset=utf-8");
-        response.end(JSON.stringify(await dashboardView(root)));
+        let full: Awaited<ReturnType<typeof dashboardView>>;
+        try {
+          full = await dashboardView(root);
+        } catch {
+          // Still a failure to every client; the page also gets the agents.
+          const supervision = await supervisionView(root);
+          response.writeHead(503).end(
+            JSON.stringify({
+              error: unreadable,
+              ...(supervision ? { supervision } : {}),
+            }),
+          );
+          return;
+        }
+        response.end(JSON.stringify(full));
         return;
       }
       if (request.url?.startsWith("/api/evidence")) {

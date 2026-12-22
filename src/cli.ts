@@ -29,6 +29,7 @@ import { main as agents } from "./engine/agents.mjs";
 import { control } from "./engine/control-policy.ts";
 import { isNarrowingAction, queueControl } from "./engine/control-queue.ts";
 import { createDashboard, newSessionToken } from "./engine/dashboard.ts";
+import { endedOutcome, endUnsupervisedRuns } from "./engine/end-runs.ts";
 import type {
   EvidenceCaptureInput,
   EvidenceRunInput,
@@ -49,6 +50,7 @@ import {
   resolveControlTarget,
   supervisorLiveness,
 } from "./migrate.ts";
+import { invalidPrivateState } from "./private-json.ts";
 import {
   defaultPolicy,
   discoverProject,
@@ -58,6 +60,8 @@ import {
   projectPolicy,
   writeProjectPin,
 } from "./project.ts";
+import { recoverControl } from "./recover.ts";
+import { unsupervisedNotice, unsupervisedRunsIn } from "./run-ownership.ts";
 import { runSetup, terminalIO } from "./setup/command.ts";
 import { loadPrior } from "./setup/epochs.ts";
 import { installConfig, stoppedProblem } from "./setup/install.ts";
@@ -93,7 +97,7 @@ const optional = async (path: string) => {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("Invalid private state; inspect before recovery");
+    throw new Error(invalidPrivateState(path));
   }
 };
 const readConfig = async (directory: string) => {
@@ -259,6 +263,12 @@ const policyFreeCommands = new Set([
   "cancel",
   "doctor",
 ]);
+/** These must work when the board cannot be read: agents may be running. */
+const boardFreeCommands = new Set([
+  ...policyFreeCommands,
+  "dashboard",
+  "recover",
+]);
 /** Why crewplane.json cannot be loaded at all (release pin aside), else null. */
 function policyError(root: string): string | null {
   try {
@@ -291,6 +301,7 @@ const knownCommands = new Set([
   "monitor",
   "watchdog",
   "migrate",
+  "recover",
 ]);
 const projectCommands = new Set([...knownCommands, "pin"]);
 /**
@@ -532,6 +543,7 @@ async function main() {
   let policy: ProjectPolicy;
   let bypassedPin = false;
   let policyProblem: string | null = null;
+  let boardProblem: string | null = null;
   // A dry-run migration must not prepare the store or schedule an update.
   const dryMigration = command === "migrate" && rest.includes("--dry-run");
   try {
@@ -542,7 +554,27 @@ async function main() {
         gitCommonDir: found.common,
         projectRoot: found.primary,
       };
-    } else ctx = (await agents(["init"], requested)) as ProjectContext;
+    } else
+      try {
+        ctx = (await agents(["init"], requested)) as ProjectContext;
+      } catch (error) {
+        if (!boardFreeCommands.has(command)) throw error;
+        const found = discoverProject(requested, { lenientStore: true });
+        // A pin mismatch or an unusable policy is handled below, as ever.
+        projectPolicy(found.primary);
+        const { code } = error as NodeJS.ErrnoException;
+        if (error instanceof ProjectVersionError || !code) throw error;
+        ctx = {
+          store: found.store,
+          gitCommonDir: found.common,
+          projectRoot: found.primary,
+        };
+        boardProblem = `the project board ${printablePath(found.store)} cannot be used (${code})`;
+        if (command !== "doctor")
+          console.error(
+            `crewplane: ${boardProblem}; running ${command} without it. Run crewplane doctor`,
+          );
+      }
     policy = projectPolicy(ctx.projectRoot);
     // Only verbs that read or prepare the board: halting is never refused.
     if (
@@ -562,7 +594,9 @@ async function main() {
   } catch (error) {
     const pinned = error instanceof ProjectVersionError;
     if (pinned) dispatchSkip = await dispatchToPin(error, command, requested);
-    const identity = discoverProject(requested);
+    const identity = discoverProject(requested, {
+      lenientStore: boardFreeCommands.has(command),
+    });
     policyProblem = policyError(identity.primary);
     // Neither an edited policy nor a replaced binary may lock the operator out
     // of halting live work; `pin` exists to resolve a mismatch. Widening verbs
@@ -594,7 +628,12 @@ async function main() {
     }
   }
   // Only a prepared store (no fallback above) is known to exist.
-  if (!dryMigration && !bypassedPin && policyProblem === null)
+  if (
+    !dryMigration &&
+    !bypassedPin &&
+    policyProblem === null &&
+    boardProblem === null
+  )
     // A read-only .git must not break the command; `init` reports it.
     await excludeRuntimeState(ctx.gitCommonDir).catch((error) => {
       if (command === "init") throw error;
@@ -647,7 +686,11 @@ async function main() {
         } catch (error) {
           // Read-only status may report the mismatch; a verb that would queue
           // into a directory no supervisor reads must not pretend to halt.
-          if (command !== "status") throw error;
+          const observing =
+            command === "status" ||
+            (boardProblem !== null &&
+              (command === "dashboard" || command === "recover"));
+          if (!observing) throw error;
           console.error(
             `crewplane: ${error instanceof Error ? error.message : "control binding mismatch"}`,
           );
@@ -886,12 +929,24 @@ async function main() {
       identity,
       legacyLayout: inspection.legacyLayout,
     });
+    const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
     // `configure` would be refused too, so do not suggest it for a mismatch.
     const unbound = supervision.some((p) => p.code === "BINDING_INVALID");
     const problems: DoctorProblem[] = [
       ...(policyProblem === null
         ? []
         : [{ code: "POLICY_INVALID" as const, message: policyProblem }]),
+      ...(boardProblem === null
+        ? []
+        : [
+            {
+              code: "STORE_UNREADABLE" as const,
+              message: `${boardProblem}: agents cannot use it either. Restore access to it; pause, cancel, stop and status work without it`,
+            },
+          ]),
+      ...(leftRunning === null
+        ? []
+        : [{ code: "AGENTS_UNSUPERVISED" as const, message: leftRunning }]),
       ...supervision,
       ...inspection.configProblems.filter(
         (p) => !(unbound && p.code === "CONFIG_MISSING"),
@@ -968,15 +1023,26 @@ async function main() {
   }
   if (command === "status") {
     if (rest.length) throw new Error("status takes no options");
-    const desired = (await optional(join(directory, "desired.json"))) as {
+    // One damaged file must not hide the rest, least of all a live agent.
+    const read = async (name: string) => {
+      try {
+        return await optional(join(directory, name));
+      } catch (error) {
+        console.error(
+          `crewplane: ${error instanceof Error ? error.message : "unreadable state"}`,
+        );
+        process.exitCode = 1;
+        return null;
+      }
+    };
+    const desired = (await read("desired.json")) as {
       desiredRunning?: boolean;
     } | null;
-    const state = (await optional(
-      join(directory, "state.json"),
-    )) as State | null;
-    const config = (await optional(
-      join(directory, "config.json"),
-    )) as Config | null;
+    const state = (await read("state.json")) as State | null;
+    const config = (await read("config.json")) as Config | null;
+    const unsupervisedRuns = unsupervisedRunsIn(directory);
+    const leftRunning = unsupervisedNotice(unsupervisedRuns);
+    if (leftRunning) console.error(`crewplane: ${leftRunning}`);
     const pending: Array<{
       id: string;
       action: string;
@@ -1090,6 +1156,7 @@ async function main() {
       desired,
       state,
       view,
+      ...(unsupervisedRuns.length ? { unsupervisedRuns } : {}),
       ...(unverifiedLegacy === undefined ? {} : { unverifiedLegacy }),
     });
   }
@@ -1101,7 +1168,14 @@ async function main() {
       directory === controlDir && path.startsWith(`${controlDir}/`)
         ? await optional(path)
         : readBoundedJson(path);
-    const state = (await readIn(join(directory, "state.json"))) as {
+    // Halting never depends on a readable state; widening does.
+    const state = (await readIn(join(directory, "state.json")).catch(
+      (error) => {
+        if (!isNarrowingAction(command)) throw error;
+        console.error(`crewplane: ${(error as Error).message}`);
+        return null;
+      },
+    )) as {
       generation?: string;
       laneRev?: Record<string, number>;
       records?: Record<
@@ -1228,6 +1302,35 @@ async function main() {
       });
     }
     const id = randomUUID();
+    const endsRuns =
+      command === "cancel" || (command === "stop" && value.cancelActive);
+    if (endsRuns && directory === controlDir) {
+      const result = await endUnsupervisedRuns({
+        control: controlDir,
+        matches: (run) =>
+          command === "stop" ||
+          value.all === true ||
+          (run.lane === value.lane && run.runId === value.run),
+        id,
+        value,
+      });
+      if (result) {
+        const left = unsupervisedNotice([
+          ...result.remaining,
+          ...result.unproven,
+        ]);
+        if (left) {
+          console.error(`crewplane: ${left}`);
+          process.exitCode = 2;
+        }
+        return output({
+          id,
+          ...endedOutcome(result),
+          ...result,
+          activation: false,
+        });
+      }
+    }
     // Narrowing verbs are safe to apply late, so ambiguous legacy liveness
     // queues them in every candidate directory (shared with the dashboard).
     const { running: anyRunning } = await queueControl({
@@ -1247,6 +1350,8 @@ async function main() {
           ? "crewplane: no supervisor is running; the pause applies when a supervisor starts"
           : `crewplane: no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start`,
       );
+    const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
+    if (leftRunning) console.error(`crewplane: ${leftRunning}`);
     if (opts["--wait"] !== undefined) {
       const seconds = Number(opts["--wait"]);
       const deadline = Date.now() + seconds * 1000;
@@ -1275,6 +1380,28 @@ async function main() {
       return output({ id, outcome: "queued", activation: false });
     }
     return output({ queued: command, id, activation: false });
+  }
+  if (command === "recover") {
+    const ignorePids: number[] = [];
+    let confirmed = false;
+    for (let i = 0; i < rest.length; i += 2) {
+      const next = rest[i + 1] ?? "";
+      if (rest[i] === "--confirm" && next === "true" && !confirmed)
+        confirmed = true;
+      else if (
+        rest[i] === "--ignore-pid" &&
+        /^[1-9]\d{0,9}$/.test(next) &&
+        Number(next) > 1
+      )
+        ignorePids.push(Number(next));
+      else
+        throw new Error(
+          `Invalid command options: use --confirm true or --ignore-pid PID\n${commandHelp("recover")}`,
+        );
+    }
+    return output(
+      await recoverControl({ control: controlDir, confirmed, ignorePids }),
+    );
   }
   if (command === "evidence") {
     const [action, ...args] = rest;

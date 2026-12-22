@@ -15,7 +15,7 @@ import {
 import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
 import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
-import { agentLink, noTasksHint, taskLink, taskTitle } from "./links.js";
+import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   answeredNow,
   mergeMessages,
@@ -118,7 +118,7 @@ export function renderTasks() {
   }
   if (!store.data.tasks.length)
     board.replaceChildren(
-      emptyState("No task cards found.", noTasksHint(store.data)),
+      emptyState(...noTasksText(store.data, store.partial)),
     );
   else if (!filtered.length) {
     const empty = emptyState("No tasks match these filters.");

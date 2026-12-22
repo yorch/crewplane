@@ -100,6 +100,9 @@ it.runIf(process.platform === "linux")(
   "reports a real group of unreaped zombies dead and one with a live member alive",
   async () => {
     // The shell becomes a sleeper that never reaps the group leader it started.
+    // The leader waits for that: a shell still running could reap it first.
+    const orphaned =
+      'until read c </proc/$PPID/comm && [ "$c" = sleep ]; do sleep 0.01; done;';
     const start = (script: string) =>
       spawn("sh", ["-c", `setsid sh -c '${script}' & echo $!; exec sleep 30`], {
         stdio: ["ignore", "pipe", "ignore"],
@@ -108,8 +111,8 @@ it.runIf(process.platform === "linux")(
       new Promise<number>((resolve) =>
         child.stdout?.once("data", (text) => resolve(Number(text))),
       );
-    const zombie = start("exit 0");
-    const live = start("sleep 30 & exit 0");
+    const zombie = start(`${orphaned} exit 0`);
+    const live = start(`${orphaned} sleep 30 & exit 0`);
     const [dead, held] = await Promise.all([groupOf(zombie), groupOf(live)]);
     try {
       // A group that setsid has not created yet reads as dead too, so wait

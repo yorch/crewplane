@@ -48,6 +48,9 @@ Usage: crewplane [--project PATH] COMMAND
   watchdog start|once|status    Independent notice-only health observer
   migrate [--dry-run | --accept-config DIGEST | --discard-legacy [--ignore-pid PID] | --rebind]
                                Move legacy in-store supervisor state to the private control directory
+  recover [--confirm true] [--ignore-pid PID]
+                               Go on after state.json was damaged (every agent is held), or
+                               disown a PID you checked is not an agent
   update [--check] [--force]   Replace this release binary with the latest one
   --help | --version
 

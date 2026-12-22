@@ -97,13 +97,39 @@ window.crewplaneFetch = (url, options = {}) => {
 };
 
 async function snapshotError(response) {
+  const error = new Error(`Dashboard data unavailable (${response.status}).`);
   try {
     const body = await response.json();
-    if (typeof body?.error === "string") return body.error;
+    if (typeof body?.error === "string") error.message = body.error;
+    if (body?.supervision?.boardUnavailable === true)
+      error.supervision = body.supervision;
   } catch {
-    // Non-JSON failures fall back to the status code below.
+    // Non-JSON failures keep the status code.
   }
-  return `Dashboard data unavailable (${response.status}).`;
+  return error;
+}
+/**
+ * The board cannot be read but the agents can: show them, so they can still be
+ * halted. A board shown earlier stays on the page as the last one received.
+ */
+function applySupervision(supervision) {
+  const { updatedAt: _updatedAt, ...content } = supervision;
+  const signature = JSON.stringify(["supervision", content]);
+  if (signature === store.fingerprint) return;
+  const firstLoad = !store.data;
+  store.partial = firstLoad || store.partial;
+  store.data = store.partial
+    ? supervision
+    : {
+        ...store.data,
+        boardUnavailable: true,
+        headless: supervision.headless,
+        watchdog: supervision.watchdog,
+        decisions: supervision.decisions,
+      };
+  // Never equal to a real snapshot's, so the next one is always rendered.
+  store.fingerprint = signature;
+  hooks.commitSnapshot(firstLoad);
 }
 function setConnection(state, text) {
   $("connection-wrap").dataset.state = state;
@@ -154,6 +180,11 @@ export function applySnapshot(next, { stream = false } = {}) {
   if (stream && store.data && Number.isFinite(at) && at < store.appliedAt)
     return false;
   store.applied += 1;
+  // Nothing seen so far came from the board: this is its first snapshot.
+  if (store.partial) {
+    store.data = undefined;
+    store.partial = false;
+  }
   const { updatedAt, ...content } = next;
   const signature = JSON.stringify(content);
   const firstLoad = !store.data;
@@ -207,9 +238,11 @@ export function showDisconnected(message, retry = "every 5s") {
   setConnection("disconnected", "Disconnected");
   refreshRelativeTimes();
   $("connection-time").textContent = `Retrying ${retry}`;
-  const context = store.lastSuccess
-    ? `Showing the last snapshot from ${date(store.lastSuccess)}; it may be out of date.`
-    : "No snapshot has been received yet.";
+  const context = store.data?.boardUnavailable
+    ? `Agents and their controls are current; ${store.partial ? "tasks and messages are not shown" : `tasks and messages are from ${date(store.lastSuccess)}`}.`
+    : store.lastSuccess
+      ? `Showing the last snapshot from ${date(store.lastSuccess)}; it may be out of date.`
+      : "No snapshot has been received yet.";
   const text = `${message} ${context} Retrying ${retry}.`;
   if ($("error").textContent !== text) $("error").textContent = text;
   $("error").hidden = false;
@@ -232,13 +265,20 @@ export async function refresh({ signal } = {}) {
         ? AbortSignal.any([AbortSignal.timeout(10000), signal])
         : AbortSignal.timeout(10000),
     });
-    if (!response.ok) throw new Error(await snapshotError(response));
+    if (!response.ok) throw await snapshotError(response);
     next = await response.json();
   } catch (error) {
     // A read the caller itself cancelled (alerts turned off) says nothing
     // about the connection.
-    if (!signal?.aborted && store.applied === started)
+    if (!signal?.aborted && store.applied === started) {
+      if (error?.supervision)
+        try {
+          applySupervision(error.supervision);
+        } catch {
+          // The banner below still says what is wrong.
+        }
       showDisconnected(failureText(error));
+    }
     return;
   } finally {
     store.busy = false;

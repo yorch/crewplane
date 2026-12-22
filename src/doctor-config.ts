@@ -24,6 +24,7 @@ import {
 } from "./engine/harness.ts";
 import { validateConfig } from "./engine/supervisor.ts";
 import { legacyPresent } from "./migrate.ts";
+import { invalidPrivateState } from "./private-json.ts";
 
 /**
  * The configuration half of `crewplane doctor`, shared with the dashboard's
@@ -107,6 +108,7 @@ async function optionalJson(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // The fixed wording of the dashboard's reader, which never sends a path.
     throw new Error("Invalid private state; inspect before recovery");
   }
 }
@@ -331,7 +333,7 @@ export function inspectSupervisorFiles(input: {
     if (!usableJson(join(controlDir, name), valid))
       problems.push({
         code: "STATE_INVALID",
-        message: `${name} in the control directory is unreadable or invalid; inspect before recovery`,
+        message: `${invalidPrivateState(join(controlDir, name))}`,
       });
   return problems;
 }

@@ -18,15 +18,22 @@ import { gitEnvironment } from "./environment.ts";
 /** Shape only: whether a format is registered is decided by the composition root (src/board.ts). */
 const roadmapFormatShape = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** Canonicalize existing ancestors without creating a store during discovery. */
-function canonicalStore(path: string): string {
+/**
+ * Canonicalize existing ancestors without creating a store during discovery.
+ * `lenient` returns the plain path when it cannot be resolved, for commands
+ * that must work without the board.
+ */
+function canonicalStore(path: string, lenient = false): string {
   let current = resolve(path);
   const missing: string[] = [];
   while (true) {
     try {
       return join(realpathSync.native(current), ...missing.reverse());
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        if (lenient) return resolve(path);
+        throw error;
+      }
       const parent = dirname(current);
       if (parent === current) throw error;
       missing.push(basename(current));
@@ -296,7 +303,10 @@ export function validateProjectPath(
     throw new Error("Project document paths must be safe relative paths");
 }
 
-export function discoverProject(cwd: string) {
+export function discoverProject(
+  cwd: string,
+  options: { lenientStore?: boolean } = {},
+) {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
       cwd,
@@ -366,6 +376,7 @@ export function discoverProject(cwd: string) {
     /** Board: tasks, messages, evidence, traces. Agents may write it. */
     store: canonicalStore(
       process.env.CREWPLANE_COORD_DIR || join(primaryRoot, ".crewplane-state"),
+      options.lenientStore === true,
     ),
   };
 }

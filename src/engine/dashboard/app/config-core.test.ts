@@ -116,6 +116,9 @@ it("only ever suggests the fixed commands", () => {
   expect(all).toEqual([
     "crewplane setup",
     "crewplane configure --file PATH",
+    "crewplane cancel --all true",
+    "crewplane status",
+    "crewplane recover",
     "crewplane start",
     "crewplane doctor",
   ]);

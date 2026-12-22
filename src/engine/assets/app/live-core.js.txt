@@ -136,6 +136,8 @@ export function createLiveSession({
       if (event.event === "error") {
         failed = true;
         if (event.id) lastEventId = event.id;
+        // Polling still brings the agents, which must stay controllable.
+        setMode("polling");
         showDisconnected(
           typeof value?.error === "string"
             ? value.error

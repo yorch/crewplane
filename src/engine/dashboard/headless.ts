@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Config, State } from "../../contracts.ts";
 import { checkControlDirectory } from "../../control.ts";
 import { probeProcess } from "../../liveness.ts";
+import { unsupervisedRunsIn } from "../../run-ownership.ts";
 import { readJsonStrict } from "./sanitize.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -310,6 +311,13 @@ export async function readIntentionalStop(
   }
 }
 
+const leftRunning = (control: string) => {
+  try {
+    return checkControlDirectory(control) ? unsupervisedRunsIn(control) : [];
+  } catch {
+    return [];
+  }
+};
 export async function readHeadless(
   control: string,
   knownAgents: string[] = [],
@@ -330,6 +338,7 @@ export async function readHeadless(
       read<State>("state.json"),
     ]);
     return {
+      unsupervisedRuns: unsupervisedRunsIn(control),
       ...projectHeadless(
         normalizeConfig(config),
         normalizeState(state),
@@ -345,6 +354,8 @@ export async function readHeadless(
     };
   } catch {
     return {
+      // A damaged state must not hide agents that are still running.
+      unsupervisedRuns: leftRunning(control),
       ...projectHeadless(null, null),
       state: "unavailable",
       intentionalStop: null as { at: string } | null,
