@@ -22,6 +22,10 @@ export const cardOwner = (markdown: string): string | null =>
 export const cardStatus = (markdown: string): string | null =>
   markdown.match(statusField)?.[1]?.trim() || null;
 
+/** Whether the card says its work was dropped: finished, but not completed. */
+export const cardCancelled = (markdown: string): boolean =>
+  /^(?:cancell?ed|abandoned)\b/i.test(cardStatus(markdown) ?? "");
+
 /** Whether the card itself says that no work is left (documented in docs/USAGE.md). */
 export const cardFinished = (markdown: string): boolean =>
   finished.test(cardStatus(markdown) ?? "");

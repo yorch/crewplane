@@ -66,6 +66,7 @@ export const ENUM_PARAMS = {
     "working",
     "blocked",
     "review",
+    "cancelled",
     "completed",
   ],
   layout: ["board", "list"],

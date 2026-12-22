@@ -557,7 +557,7 @@ When an agent stops for a decision, the dashboard shows the text it wrote as "Ag
 | `nudge`                    | none (it lifts nothing)              | required                                              |
 | `pause`, `cancel`, `stop`  | none (narrowing)                     | none                                                  |
 
-Notes are limited to 2000 characters (the request body to 16 KiB). Every command is also bound to the supervisor generation read from `state.json`, as the CLI does.
+Notes are limited to 2000 characters (the request body to 16 KiB). The dialog counts them, keeps a longer note whole and does not send it until it is shortened. Every command is also bound to the supervisor generation read from `state.json`, as the CLI does.
 
 **Legacy layout, exactly as the CLI.** The endpoint runs the CLI's fail-closed gate (`resolveControlTarget`) and queues through the same function (`src/engine/control-queue.ts`). While an older in-store supervisor directory exists, the widening verbs (`resume`, `retry`, `resolve`, `nudge`) are refused with `409 LEGACY_LAYOUT` (the message points to `crewplane migrate`), as the CLI exits 1. `pause`, `stop` and `cancel` are queued where the CLI queues them: the control directory, and also the legacy directory when an older-release supervisor is live there or liveness is ambiguous, each copy bound to that directory's own generation. The answer's `supervisor` and `warning` describe the directories actually used; an outcome recorded by a legacy supervisor is not visible in the dashboard's control log (the CLI's `--wait` cannot see it either).
 
@@ -638,6 +638,15 @@ Order matters. Repinning before installing the target release locks every comman
 crewplane agents prompt builder always supplies built-in role guidance and appends the ordered configured files. Paths and policy come from the canonical primary even when invoked in a linked worker checkout. Each file must be regular valid UTF-8 without NUL, at most 32 KiB; total rendered context is bounded to 64 KiB. Paths must stay inside the project, including resolved symlinks, and cannot read .git or Crewplane private state. Missing, malformed, escaping or oversized files fail explicitly. Empty/absent lists preserve built-in prompts. The files are instructions/data, never automatic command execution or task authority.
 
 Keep engineering instructions, lane guidance and task cards in the project. A supervised tool-capable agent reads the configured AGENTS instructions, which can direct it to run this same native prompt command; this change does not alter supervisor prompts, harness isolation or no-tools capabilities. Runtime per-lane guidance is a separate configured capability. Legacy cutover warnings and rollback steps belong in project documentation, not in an adapter every project must copy. Normal shell/package/just aliases may call the installed crewplane executable directly. No Node/Bun wrapper is required to run it.
+
+### What "Needs attention" lists
+
+The overview lists what is true now, most urgent first: a lost board or supervisor, agents that stopped after a failure or without progress, configuration problems, then held agents, blocked tasks, questions and submissions. Two entries explain an agent that looks free but does nothing:
+
+- **Not allowed.** An enabled agent owns the task, but `allowedTasks` does not name it. Assigning and scheduling do not grant permission to run. `agents assign`, `agents schedule`, `start` and `doctor` warn about it too. Stop the supervisor, add the task to your configuration, run `crewplane configure --file PATH` and start again.
+- **Hourly run limit.** The agent has used `maxRunsPerHour` and shows as "Hourly limit" instead of "Idle", with the earliest time it can start. A retry clears its pause but does not lift the limit.
+
+Reports of `crewplane monitor` appear there only while it runs, and only when the live board still agrees. A card that says `Status: cancelled` (or abandoned) and was never assigned is "Cancelled", not "Completed".
 
 ### When the supervisor, its state or the board is lost
 

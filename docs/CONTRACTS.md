@@ -122,7 +122,10 @@ configuration's top-level `binary` itself (same shape, or `null` when unset),
 independent of `binaries.codex`; its failure is reported without a `lane`
 unless a lane already reported the same path. `warnings` has the same shape but
 never affects `ok` or the exit code: `INSTRUCTIONS_GLOBAL_UNAVAILABLE` reports
-a missing or unusable global instructions file. `config` is `valid`, `invalid`
+a missing or unusable global instructions file, `TASKS_NOT_ALLOWED` names open
+tasks that an enabled agent owns but `allowedTasks` excludes, so nothing will run
+them (`start`, `agents assign` and `agents schedule` say the same on stderr).
+`config` is `valid`, `invalid`
 or `not-configured`; `runtime` is `compiled` for a standalone executable and
 `bun` otherwise. Credentials and provider operation are not probed. The configuration, lane and binary checks live in `src/doctor-config.ts` and are shared with the dashboard's `GET /api/config`. Pin
 mismatches, unsafe stores and a non-repository or missing `git` are refused
@@ -187,6 +190,10 @@ It is absent when the graph is unavailable (the page then draws `graphs` without
 ### Snapshot `headless.intentionalStop` (additive)
 
 `headless.intentionalStop` is `{ "at": ISO }` or `null`. It is the time the supervisor recorded an intentional stop (a stop command, SIGTERM or Ctrl-C) in `desired.json`: `desiredRunning: false`, `reason: "intentional-stop"` and a parseable `at`, re-serialized as a canonical ISO string; nothing else from the file is forwarded. A later start or rollout replaces the file, so the field returns to `null`. The file is read through the same reader as the other control-plane files (no final symlink followed, regular files only) with a 4 KiB cap; absent, oversized, unsafe or malformed content is `null`. A signal stop leaves no control-log entry, so the alerts compare this time with the heartbeat (`headless.checkedAt`) of the last snapshot that showed the supervisor running to tell a requested stop from a crash.
+
+### Snapshot task `state: "cancelled"` and `allowed`, lane `pauseKind` (additive)
+
+A task's `state` is `cancelled` when it was never assigned and its card's status starts with "cancelled", "canceled" or "abandoned" (it read `completed` before; an assigned task's state still comes from the board). `scheduling.code` is `accepted` only for recorded acceptances; it is `finished` for a card that merely says so and `cancelled` for a cancelled one. `allowed` is whether an allowlist names the task (the one the running supervisor loaded, or the one on disk), or `null` when neither is known. A lane's `pauseKind` is `failure`, `no-progress`, `decision` or `operator` (a hold) while its `status` is `paused`, else `null`.
 
 ### Snapshot `headless.unsupervisedRuns` (additive)
 

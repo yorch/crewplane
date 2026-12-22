@@ -1,4 +1,9 @@
 import { agentRecords } from "./agents.js";
+import {
+  atHourlyLimit,
+  currentMonitorAlerts,
+  tasksNotAllowed,
+} from "./attention-core.js";
 import { needsAttention } from "./audit-core.js";
 import { configResource, logResource } from "./aux.js";
 import { badge, healthBadge, processBadge, taskBadge } from "./badges.js";
@@ -139,9 +144,12 @@ function attentionItems() {
       `Last check ${date(store.data.watchdog.checkedAt)}`,
       system,
     );
-  for (const alert of store.data.monitor?.alerts ?? [])
+  for (const alert of currentMonitorAlerts(
+    store.data.monitor,
+    store.data.tasks,
+  ))
     add(
-      2,
+      3,
       "warning",
       "Monitor",
       `${alert.agent}: ${firstLine(alert.text, 120)}`,
@@ -155,6 +163,26 @@ function attentionItems() {
         "danger",
         "Agent",
         `${lane.lane} process is stale`,
+        firstLine(lane.reason, 120),
+        hrefFor("agents", { agent: lane.lane }),
+      );
+    else if (atHourlyLimit(lane))
+      add(
+        2,
+        "warning",
+        "Agent",
+        `${lane.lane} has reached its hourly run limit`,
+        `${lane.usage?.runsLastHour ?? "All"} runs in the last hour. It starts nothing before ${date(lane.scheduling.nextEligibleAt)}.`,
+        hrefFor("agents", { agent: lane.lane }),
+      );
+    else if (["failure", "no-progress"].includes(lane.pauseKind))
+      add(
+        1,
+        "danger",
+        "Agent",
+        lane.pauseKind === "failure"
+          ? `${lane.lane} stopped after a failure`
+          : `${lane.lane} stopped: its runs made no progress`,
         firstLine(lane.reason, 120),
         hrefFor("agents", { agent: lane.lane }),
       );
@@ -179,6 +207,15 @@ function attentionItems() {
         hrefFor("tasks", { task: task.id }),
       );
   }
+  for (const task of tasksNotAllowed(store.data.tasks, headless?.lanes))
+    add(
+      1,
+      "warning",
+      "Not allowed",
+      `${task.id} is assigned but no agent may run it`,
+      "It is not in allowedTasks. Stop the supervisor, add it to your configuration, run crewplane configure and start again.",
+      hrefFor("tasks", { task: task.id }),
+    );
   const hidden = unreadableOpen(store.data);
   if (hidden)
     add(
@@ -370,10 +407,12 @@ function renderTaskSummary() {
     host.replaceChildren(emptyState(...noTasksText(store.data, store.partial)));
     return;
   }
-  const counts = Object.keys(stateLabels).map((state) => [
-    state,
-    store.data.tasks.filter((t) => t.state === state).length,
-  ]);
+  const counts = Object.keys(stateLabels)
+    .map((state) => [
+      state,
+      store.data.tasks.filter((t) => t.state === state).length,
+    ])
+    .filter(([state, count]) => count || state !== "cancelled");
   const bar = el("div", undefined, "stack");
   bar.setAttribute("role", "img");
   bar.setAttribute(
@@ -418,7 +457,7 @@ function renderAgentSummary() {
     row.dataset.lane = agent.lane;
     row.append(
       agentLink(agent.lane, "agent-glance-name"),
-      processBadge(agent.status),
+      processBadge(agent),
       agent.task
         ? taskLink(agent.task, "mono agent-glance-task")
         : el("span", "No task", "agent-glance-task is-unknown"),

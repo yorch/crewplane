@@ -123,6 +123,15 @@ export function renderSystem() {
     : "Start with crewplane monitor. The dashboard continues reading the live board independently.";
   const alertNode = (text) => el("p", text, "watch-alert");
   $("monitor-alerts").replaceChildren(
+    ...(monitor?.alerts?.length && monitor.state !== "running"
+      ? [
+          el(
+            "p",
+            "The watcher is not running. These were true at its last check and may be over.",
+            "note",
+          ),
+        ]
+      : []),
     ...(monitor?.alerts ?? []).map((alert) =>
       alertNode(`${alert.agent} · ${alert.task ?? "General"} · ${alert.text}`),
     ),

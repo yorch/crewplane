@@ -10,7 +10,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { assertRoadmapFormat, snapshot } from "./board.ts";
-import type { Config, State } from "./contracts.ts";
+import type { Board, Config, State } from "./contracts.ts";
 import {
   bindControl,
   checkBinding,
@@ -35,6 +35,7 @@ import type {
   EvidenceRunInput,
 } from "./engine/evidence/contract.ts";
 import { createEvidenceStore } from "./engine/evidence/store.ts";
+import { notAllowedNotice, taskAllowed } from "./engine/scheduling.ts";
 import { serve, validateConfig } from "./engine/supervisor.ts";
 import { monitorMain } from "./engine/watch.ts";
 import { watchdogMain } from "./engine/watchdog/runner.ts";
@@ -107,6 +108,33 @@ const readConfig = async (directory: string) => {
       "Project is not configured; run crewplane configure --file PATH",
     );
   return validateConfig(config as Config);
+};
+/**
+ * Open tasks that an enabled agent owns and the installed allowlist excludes;
+ * `scheduled` is one to judge even without an owner. Advice only, so whatever
+ * cannot be read excludes nothing.
+ */
+const notAllowedTasks = async (
+  root: string,
+  directory: string,
+  scheduled?: string,
+): Promise<string[]> => {
+  try {
+    const config = await readConfig(directory);
+    const board = (await agents(["board"], root)) as Board;
+    const open = board.tasks.filter(
+      (task) =>
+        !task.accepted &&
+        task.status?.state !== "ready" &&
+        config.lanes[task.assignment.owner]?.enabled,
+    );
+    const ids = open.map((task) => task.task);
+    if (scheduled && !board.tasks.some((task) => task.task === scheduled))
+      ids.push(scheduled);
+    return ids.filter((id) => taskAllowed(id, null, config) === false).sort();
+  } catch {
+    return [];
+  }
 };
 /** Read an operator-named input file, naming it when it does not exist. */
 const readInput = async (path: string) => {
@@ -847,7 +875,15 @@ async function main() {
       next: ["crewplane setup", "crewplane doctor", "crewplane start"],
     });
   }
-  if (command === "agents") return output(await agents(rest, requested));
+  if (command === "agents") {
+    const result = await agents(rest, requested);
+    if (["assign", "schedule"].includes(rest[0] ?? "")) {
+      const id = rest[rest.indexOf("--task") + 1] ?? "";
+      if ((await notAllowedTasks(root, directory, id)).includes(id))
+        console.error(`crewplane: ${notAllowedNotice([id])}`);
+    }
+    return output(result);
+  }
   if (command === "task" && rest.length === 1 && rest[0] === "list")
     return output(await agents(["board"], root));
   if (command === "agent" && rest.length === 1 && rest[0] === "list")
@@ -990,9 +1026,26 @@ async function main() {
         ? `${printablePath(policy.instructionsPath)}: ${inspection.globalInstructionsProblem}`
         : null;
     // A missing global file is reported at prompt time, not a hard failure.
-    const warnings: DoctorProblem[] = globalProblem
-      ? [{ code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE", message: globalProblem }]
-      : [];
+    const excluded =
+      boardProblem === null ? await notAllowedTasks(root, controlDir) : [];
+    const warnings: DoctorProblem[] = [
+      ...(globalProblem
+        ? [
+            {
+              code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE" as const,
+              message: globalProblem,
+            },
+          ]
+        : []),
+      ...(excluded.length
+        ? [
+            {
+              code: "TASKS_NOT_ALLOWED" as const,
+              message: notAllowedNotice(excluded),
+            },
+          ]
+        : []),
+    ];
     process.exitCode = problems.length ? 2 : 0;
     return output({
       version: 1,
@@ -1529,6 +1582,7 @@ async function main() {
         );
         controller.abort();
       });
+    const excluded = await notAllowedTasks(root, directory);
     return serve(config, directory, controller.signal, {
       store: ctx.store,
       gitCommon: common,
@@ -1543,6 +1597,9 @@ async function main() {
             `  control directory: ${printablePath(directory)}`,
             `  enabled agents: ${enabled.join(", ") || "none"}`,
             `  allowed tasks: ${config.allowedTasks.join(", ") || "none"}`,
+            ...(excluded.length
+              ? [`  warning: ${notAllowedNotice(excluded)}`]
+              : []),
             "  Ctrl+C or `crewplane stop` drains and stops; `crewplane status` and `crewplane dashboard` show progress",
           ].join("\n"),
         );

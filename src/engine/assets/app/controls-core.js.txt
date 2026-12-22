@@ -98,6 +98,19 @@ export function plan(kind, context) {
   };
 }
 
+/** How much of the limit a note uses, as sent (without surrounding space). */
+export function noteCount(value) {
+  const used = value.trim().length;
+  const over = used - NOTE_MAX;
+  return {
+    over: over > 0,
+    text:
+      over > 0
+        ? `${used} of ${NOTE_MAX} characters: ${over} too many`
+        : `${used} of ${NOTE_MAX} characters`,
+  };
+}
+
 /**
  * Whether the dialog may be submitted. `form` is { note, ack, typed }.
  * Returns null when valid, else a plain sentence for the operator.
@@ -105,8 +118,8 @@ export function plan(kind, context) {
 export function formProblem(p, form) {
   const note = (form.note ?? "").trim();
   if (p.noteRequired && !note) return "A note is required for this action.";
-  if ((form.note ?? "").length > NOTE_MAX)
-    return `Keep the note under ${NOTE_MAX} characters.`;
+  if (note.length > NOTE_MAX)
+    return `The note is too long: ${noteCount(note).text}. Shorten it; nothing was sent.`;
   if (p.ack && form.ack !== true)
     return "Confirm the statement above to continue.";
   if (p.confirmWord && (form.typed ?? "").trim() !== p.confirmWord)
@@ -255,8 +268,22 @@ export function reasonText(code, outcome) {
   const key = code === "HELD" && outcome !== "applied" ? "HELD_REFUSED" : code;
   return Object.hasOwn(CODES, key) ? CODES[key] : null;
 }
-/** Plain-language explanation of a recorded outcome. */
-export function explainOutcome(entry) {
+// Applied outcomes after which an operator expects the agent to start.
+const STARTS = new Set([
+  "RELEASED",
+  "RETRY",
+  "NEW_SESSION",
+  "CLEANUP_ACKNOWLEDGED",
+  "APPROVED",
+  "DENIED",
+]);
+/**
+ * Plain-language explanation of a recorded outcome. `limitedUntil` is when an
+ * agent that has used up its hourly runs may start again, already formatted.
+ * @param {{outcome?: string, reason?: string | null}} entry
+ * @param {string | null} [limitedUntil]
+ */
+export function explainOutcome(entry, limitedUntil = null) {
   const code = /^[A-Z_]{1,64}$/.test(entry?.reason ?? "") ? entry.reason : null;
   const key =
     code === "HELD" && entry.outcome !== "applied" ? "HELD_REFUSED" : code;
@@ -265,7 +292,11 @@ export function explainOutcome(entry) {
     (entry?.outcome === "applied"
       ? "The supervisor applied it."
       : "The supervisor did not apply it.");
-  return `${outcomeLabel(entry?.outcome)}: ${text}${code ? ` (${code})` : ""}`;
+  const wait =
+    limitedUntil && entry?.outcome === "applied" && STARTS.has(code)
+      ? ` It has used all its runs for this hour, so it starts no earlier than ${limitedUntil}.`
+      : "";
+  return `${outcomeLabel(entry?.outcome)}: ${text}${wait}${code ? ` (${code})` : ""}`;
 }
 
 /** The server's refusal, in words; the body's message is already sanitised text. */

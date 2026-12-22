@@ -815,3 +815,80 @@ describe.each(runners)(
     });
   },
 );
+
+describe.each(runners)("a task outside the allowlist (%s)", (_name, runner) => {
+  it("is named by assign, schedule and doctor, and only while it matters", () => {
+    const p = project();
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: p.root, env: p.env, stdio: "pipe" });
+    git("config", "user.name", "Synthetic");
+    git("config", "user.email", "fixture@example.invalid");
+    mkdirSync(join(p.root, "tasks"));
+    for (const [id, owner] of [
+      ["T1", "worker"],
+      ["T2", "person"],
+    ])
+      writeFileSync(
+        join(p.root, "tasks", `${id}.md`),
+        `# ${id}\nOwner: ${owner}\n`,
+      );
+    git("add", ".");
+    git("commit", "-qm", "test: cards");
+    expect(p.run(runner, "init").status).toBe(0);
+    const configure = (allowedTasks: string[]) => {
+      const file = join(p.base, "config.json");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          version: 1,
+          root: p.root,
+          binary: "/bin/sh",
+          allowedTasks,
+          maxParallel: 1,
+          intervalSeconds: 10,
+          maxRunMinutes: 5,
+          maxRunsPerHour: 5,
+          confirmedStoppedAt: new Date().toISOString(),
+          lanes: {
+            coordinator: { enabled: true },
+            worker: { enabled: true },
+            person: { enabled: false },
+          },
+        }),
+      );
+      const result = p.run(runner, "configure", "--file", file);
+      expect(result.status, result.stderr).toBe(0);
+    };
+    const agents = (...args: string[]) => {
+      const result = p.run(runner, "agents", ...args);
+      expect(result.status, result.stderr).toBe(0);
+      // stdout stays the record itself.
+      JSON.parse(result.stdout);
+      return result.stderr;
+    };
+    const assign = (id: string, owner: string) =>
+      agents(
+        ...["assign", "--agent", "coordinator", "--task", id],
+        ...["--owner", owner, "--ref", "HEAD", "--text", "Synthetic"],
+      );
+    const schedule = () =>
+      agents(
+        ...["schedule", "--agent", "coordinator", "--task", "T1"],
+        ...["--priority", "normal"],
+      );
+    const excluded = () =>
+      JSON.parse(p.run(runner, "doctor").stdout).warnings.filter(
+        (w: { code: string }) => w.code === "TASKS_NOT_ALLOWED",
+      );
+    configure([]);
+    expect(assign("T1", "worker")).toContain("T1 is not in allowedTasks");
+    expect(schedule()).toContain("T1 is not in allowedTasks");
+    // Nobody expects Crewplane to run a disabled agent's task.
+    expect(assign("T2", "person")).not.toContain("allowedTasks");
+    expect(excluded()).toHaveLength(1);
+    expect(excluded()[0].message).toMatch(/^T1 is not in allowedTasks/);
+    configure(["T1"]);
+    expect(schedule()).not.toContain("allowedTasks");
+    expect(excluded()).toEqual([]);
+  });
+});

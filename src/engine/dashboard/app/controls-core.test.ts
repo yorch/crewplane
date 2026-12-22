@@ -96,7 +96,7 @@ it("requires the note, the acknowledgement and the typed word where the action d
       ack: false,
       typed: "",
     }),
-  ).toMatch(/under 2000/);
+  ).toMatch(/2001 of 2000 characters: 1 too many/);
 });
 
 it("restates exactly what will happen", () => {
@@ -127,4 +127,18 @@ it("explains recorded outcomes and refusals in plain language", () => {
   );
   expect(errorText(429, { code: "RATE_LIMITED" })).toMatch(/last minute/);
   expect(errorText(400, { error: "nope" })).toBe("nope");
+});
+
+it("says when an agent at its hourly limit can start after a retry", () => {
+  const retry = { outcome: "applied", reason: "RETRY" };
+  expect(explainOutcome(retry, "10:42")).toContain(
+    "starts no earlier than 10:42",
+  );
+  expect(explainOutcome(retry)).not.toContain("this hour");
+  expect(
+    explainOutcome({ outcome: "applied", reason: "HELD" }, "10:42"),
+  ).not.toContain("10:42");
+  expect(
+    explainOutcome({ outcome: "stale", reason: "RETRY" }, "10:42"),
+  ).not.toContain("10:42");
 });

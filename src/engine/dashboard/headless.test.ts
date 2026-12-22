@@ -534,3 +534,21 @@ it("rate limits a lane by its own hourly cap when it has one", () => {
   });
   expect(laneB(value)?.scheduling.code).toBe("NO_PENDING_EVENT");
 });
+
+it("says why an agent is paused, and nothing when it is not", () => {
+  const kind = (extra: object, held: string[] = []) => {
+    const value = structuredClone(state);
+    value.held = held as typeof value.held;
+    Object.assign(value.records.b as object, { status: "paused" }, extra);
+    return projectHeadless(config, value, now, () => false).lanes.find(
+      (lane) => lane.lane === "B",
+    )?.pauseKind;
+  };
+  expect(kind({ pauseKind: "failure" })).toBe("failure");
+  expect(kind({ pauseKind: "no-progress" })).toBe("no-progress");
+  expect(kind({ pauseKind: "decision" })).toBe("decision");
+  // Recorded before pauses had kinds; the controls treat it as a failure too.
+  expect(kind({})).toBe("failure");
+  expect(kind({ pauseKind: "failure" }, ["B"])).toBe("operator");
+  expect(kind({ status: "idle" })).toBeNull();
+});

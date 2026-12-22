@@ -77,10 +77,29 @@ const explainedBelow = new Set<ScheduleReason>([
   "LANE_HELD",
   "LANE_ACTIVE",
 ]);
+/**
+ * Whether an agent may run the task: listed by what the running supervisor
+ * loaded or by the configuration on disk. Null when neither is known.
+ */
+export function taskAllowed(
+  id: string,
+  state: State | null,
+  config: Config | null,
+): boolean | null {
+  const lists = [
+    state?.running ? state.scheduling?.allowedTasks : undefined,
+    config?.allowedTasks,
+  ].filter((list) => Array.isArray(list));
+  return lists.length ? lists.some((list) => list.includes(id)) : null;
+}
+/** Tasks assigned to an enabled agent that will never run as things stand. */
+export const notAllowedNotice = (ids: string[]) =>
+  `${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} not in allowedTasks, so no agent will run ${ids.length === 1 ? "it" : "them"}. To allow ${ids.length === 1 ? "it" : "them"}, stop the supervisor, add ${ids.length === 1 ? "it" : "them"} to allowedTasks in your configuration, run \`crewplane configure --file PATH\` and start again.`;
 export interface SchedulingTask {
   id: string;
   owner: string;
   state: string;
+  live?: { accepted?: unknown } | null;
 }
 export function schedulingReason(
   task: SchedulingTask,
@@ -89,6 +108,13 @@ export function schedulingReason(
   now = Date.now(),
 ) {
   const result = (code: string, label: string) => ({ code, label });
+  if (task.state === "cancelled")
+    return result("cancelled", "The task card says this work was cancelled");
+  if (task.state === "completed" && !task.live?.accepted)
+    return result(
+      "finished",
+      "The task card says it is finished; no accepted work is recorded",
+    );
   if (task.state === "completed")
     return result("accepted", "Accepted task slice; not a process observation");
   if (task.state === "review")

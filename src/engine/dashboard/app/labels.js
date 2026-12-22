@@ -5,6 +5,7 @@ export const stateLabels = {
   blocked: "Blocked",
   review: "Awaiting review",
   completed: "Completed",
+  cancelled: "Cancelled",
 };
 export const stateTones = {
   todo: "neutral",
@@ -13,6 +14,7 @@ export const stateTones = {
   blocked: "danger",
   review: "warning",
   completed: "success",
+  cancelled: "neutral",
 };
 export const STATE_GROUPS = {
   active: ["working", "assigned"],
@@ -24,6 +26,8 @@ export const BOARD_COLUMNS = [
   ["In progress", ["working", "blocked"]],
   ["Awaiting review", ["review"]],
   ["Completed", ["completed"]],
+  // Shown only when there is one.
+  ["Cancelled", ["cancelled"]],
 ];
 export const processLabels = {
   running: "Running",

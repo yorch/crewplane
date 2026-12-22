@@ -221,6 +221,15 @@ export function projectHeadless(
         enabled,
         status,
         reportedProcessStatus: r?.status ?? null,
+        // Why it is paused, so that a failure is not listed like a hold.
+        pauseKind:
+          status !== "paused"
+            ? null
+            : held
+              ? "operator"
+              : ((["decision", "no-progress", "operator"] as const).find(
+                  (kind) => kind === r?.pauseKind,
+                ) ?? "failure"),
         scheduling: {
           code: !value?.running
             ? "STOPPED"

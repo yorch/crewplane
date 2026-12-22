@@ -2469,6 +2469,10 @@ a.control-button:hover {
   border-color: var(--danger-text);
   outline: 2px solid var(--danger-text);
 }
+.control-note-count.is-over {
+  color: var(--danger-text);
+  font-weight: 600;
+}
 .control-error {
   margin: 8px 0;
   color: var(--danger-text);
