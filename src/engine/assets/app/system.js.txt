@@ -1,10 +1,15 @@
 import { healthBadge } from "./badges.js";
+import { COMMANDS, supervisorIdle } from "./config-core.js";
 import { supervisorControls } from "./controls.js";
-import { el, fields, section } from "./dom.js";
+import { el, fields, link, section } from "./dom.js";
 import { formatCount } from "./format.js";
 import { instanceHoldNotice } from "./hold-notice.js";
+import { watchdogMessage } from "./labels.js";
+import { agentLink } from "./links.js";
+import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
 import { date, timeEl } from "./time.js";
+import { commandList } from "./view-parts.js";
 
 export function renderSystem() {
   const headless = store.data.headless;
@@ -16,9 +21,9 @@ export function renderSystem() {
     ? [
         ["Last check", timeEl(headless.checkedAt)],
         [
-          "Held lanes",
+          "Held agents",
           headless.instanceHeld
-            ? "all lanes (instance hold)"
+            ? "all agents (instance hold)"
             : (headless.held ?? []).join(", "),
           "none",
         ],
@@ -58,9 +63,17 @@ export function renderSystem() {
       ? fields(rows)
       : el(
           "p",
-          "Not started. Dedicated sessions require an exclusive ownership handover.",
+          headless?.state === "unavailable"
+            ? "The supervisor state cannot be read."
+            : "The supervisor has not run in this project yet.",
           "note",
         ),
+    ...(supervisorIdle(headless?.state)
+      ? [
+          el("p", "No agent starts work until the supervisor runs.", "note"),
+          commandList([COMMANDS.start], "system"),
+        ]
+      : []),
   );
   const budgets = headless?.budgets;
   $("headless-budgets").replaceChildren(
@@ -68,9 +81,9 @@ export function renderSystem() {
       ? section(
           `Limits (${headless.budgetsSource ?? "unknown source"})`,
           fields([
-            ["Concurrent lanes", formatCount(budgets.maxParallel)],
+            ["Concurrent agents", formatCount(budgets.maxParallel)],
             ["Minutes per run", formatCount(budgets.maxRunMinutes)],
-            ["Runs per lane per hour", formatCount(budgets.maxRunsPerHour)],
+            ["Runs per agent per hour", formatCount(budgets.maxRunsPerHour)],
             [
               "Heartbeat interval",
               formatCount(budgets.intervalSeconds) === null
@@ -117,7 +130,7 @@ export function renderSystem() {
   $("watchdog-alerts").replaceChildren(
     ...(watchdog?.codes ?? []).map((code) =>
       alertNode(
-        `WATCHDOG · ${code} · persistent observation; inspect before retry`,
+        `${watchdogMessage(code)}. The watchdog keeps seeing this; check it before you retry anything.`,
       ),
     ),
   );
@@ -128,8 +141,11 @@ export function renderSystem() {
   for (const orphan of orphans) {
     const row = el("li");
     row.append(
-      el("span", orphan.task, "mono"),
-      ` · owner ${orphan.assignment?.owner ?? "unknown"}`,
+      link(hrefFor("tasks", { task: orphan.task }), orphan.task, "mono"),
+      " · owner ",
+      orphan.assignment?.owner
+        ? agentLink(orphan.assignment.owner)
+        : el("span", "unknown", "is-unknown"),
     );
     orphanList.append(row);
   }

@@ -1,0 +1,574 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Config, RecordState, State } from "../contracts.ts";
+import { controlDirectory } from "../control.ts";
+import { snapshot } from "./dashboard.ts";
+import { boundedNotes, serve } from "./supervisor.ts";
+
+const key = "coordinator:control";
+const roots: string[] = [];
+beforeEach(() => vi.stubEnv("CREWPLANE_COORD_DIR", undefined));
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** Ends the turn with a valid result; `finish()` is available to every body. */
+const complete = (state = "waiting") => `finish(${JSON.stringify(state)});`;
+/**
+ * A project whose fake harness appends each prompt to `prompts` and then runs
+ * `body`, with a supervisor started by `run` and always stopped by `stop`.
+ */
+async function fixture(body = complete(), overrides: Partial<Config> = {}) {
+  const root = await mkdtemp(join(tmpdir(), "crewplane-loop-"));
+  roots.push(root);
+  await writeFile(join(root, ".gitignore"), "*\n!.gitignore\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("init", "-q", "--initial-branch=main");
+  git("config", "user.name", "Synthetic");
+  git("config", "user.email", "synthetic@example.invalid");
+  git("add", ".gitignore");
+  git("commit", "-qm", "test: loop fixture");
+  const binary = join(root, "fake.mjs");
+  const prompts = join(root, "prompts.jsonl");
+  await writeFile(
+    binary,
+    `#!/usr/bin/env node
+import {appendFileSync,writeFileSync} from 'node:fs';
+let prompt='';
+for await(const chunk of process.stdin)prompt+=chunk;
+const args=process.argv.slice(2),out=args[args.indexOf('--output-last-message')+1];
+const finish=(state)=>{writeFileSync(out,JSON.stringify({state,summary:'Synthetic'}));process.exit(0);};
+appendFileSync(${JSON.stringify(prompts)},JSON.stringify(prompt)+'\\n');
+console.log(JSON.stringify({type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000001'}));
+${body}
+`,
+    { mode: 0o700 },
+  );
+  const directory = controlDirectory(root);
+  await mkdir(join(directory, "commands"), { recursive: true, mode: 0o700 });
+  const config: Config = {
+    version: 1,
+    root,
+    binary,
+    allowedTasks: [],
+    maxParallel: 4,
+    intervalSeconds: 1,
+    maxRunMinutes: 1,
+    maxRunsPerHour: 20,
+    confirmedStoppedAt: new Date().toISOString(),
+    lanes: { coordinator: { enabled: true } },
+    ...overrides,
+  };
+  await writeFile(join(directory, "config.json"), JSON.stringify(config));
+  const load = async () =>
+    JSON.parse(await readFile(join(directory, "state.json"), "utf8")) as State;
+  const controller = new AbortController();
+  let running: Promise<void> | undefined;
+  return {
+    root,
+    directory,
+    config,
+    controller,
+    load,
+    record: async () => (await load()).records[key] as RecordState,
+    prompts: async () =>
+      (await readFile(prompts, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string),
+    command: async (value: Record<string, unknown>) => {
+      const id = randomUUID();
+      // Published whole, as the CLI does: a half-written command is dropped.
+      const path = join(directory, "commands", `${id}.json`);
+      await writeFile(
+        `${path}.tmp`,
+        JSON.stringify({ v: 2, at: new Date().toISOString(), ...value }),
+      );
+      await rename(`${path}.tmp`, path);
+      return id;
+    },
+    run: (options: Parameters<typeof serve>[3] = {}) => {
+      running = serve(config, directory, controller.signal, options);
+      void running.catch(() => {});
+      return running;
+    },
+    stop: async () => {
+      controller.abort();
+      await running?.catch(() => {});
+    },
+  };
+}
+const eventually = (check: () => unknown, timeout = 10000) =>
+  vi.waitFor(check, { timeout, interval: 25 });
+const settle = (ms: number) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+it("delivers a task-tagged coordinator note once instead of relaunching for ever", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({
+      action: "nudge",
+      lane: "coordinator",
+      task: "T1",
+      text: "Synthetic tagged note",
+    });
+    await eventually(async () => {
+      expect((await f.prompts()).length).toBe(2);
+      expect((await f.record()).status).toBe("idle");
+    });
+    expect((await f.prompts())[1]).toContain("[task:T1] Synthetic tagged note");
+    await settle(2500);
+    expect((await f.prompts()).length).toBe(2);
+    expect((await f.load()).notices.coordinator).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("drops a note whose task was accepted, but keeps one whose task is not assigned yet", async () => {
+  const f = await fixture(undefined, {
+    lanes: { coordinator: { enabled: true }, B: { enabled: false } },
+  });
+  const accepted = {
+    id: "T1",
+    state: "completed",
+    live: {
+      task: "T1",
+      assignment: { owner: "B", baseCommit: "a".repeat(40), at: "", text: "" },
+      claim: null,
+      status: null,
+      accepted: { commit: "b".repeat(40) },
+    },
+  };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  f.run({
+    readBoard: async (root) => {
+      const board = await snapshot(root);
+      board.tasks.push(accepted as unknown as (typeof board.tasks)[number]);
+      return board;
+    },
+  });
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    for (const task of ["T1", "T2"])
+      await f.command({ action: "nudge", lane: "B", task, text: "Synthetic" });
+    // Commands of the same millisecond apply in either order, one save each,
+    // so the kept note alone does not show that the other was read yet.
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.controlLog?.map((entry) => entry.outcome)).toEqual([
+        "applied",
+        "applied",
+      ]);
+      expect(state.notices.B).toEqual(["[task:T2] Synthetic"]);
+    });
+    expect(errors.mock.calls.flat().join("\n")).toContain(
+      "Dropped 1 operator note(s) for B",
+    );
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("delivers every queued note across runs when they exceed one prompt", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({ action: "pause", lane: "coordinator" });
+    await eventually(async () =>
+      expect((await f.load()).held).toContain("coordinator"),
+    );
+    const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+    for (const [index, text] of [
+      "FIRST do not touch prod",
+      `SECOND ${"x".repeat(16342)}`,
+      "THIRD",
+    ].entries())
+      await f.command({
+        action: "nudge",
+        lane: "coordinator",
+        text,
+        at: at(index),
+      });
+    await eventually(async () =>
+      expect((await f.load()).notices.coordinator?.length).toBe(3),
+    );
+    await f.command({ action: "resume", lane: "coordinator" });
+    await eventually(async () => expect((await f.prompts()).length).toBe(3));
+    const [, second, third] = await f.prompts();
+    expect(second).toContain("FIRST do not touch prod");
+    expect(second).toContain("SECOND xxx");
+    expect(second).toContain("1 more operator note(s) follow");
+    expect(third).toContain("THIRD");
+    expect(third).not.toContain("FIRST");
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("cuts an oversized note with a marker rather than omitting it", () => {
+  const { encoded, count } = boundedNotes([`KEEP ${"x".repeat(30000)}`]);
+  expect(count).toBe(1);
+  const [text] = JSON.parse(encoded) as string[];
+  expect(text?.startsWith("KEEP xxx")).toBe(true);
+  expect(text?.endsWith("[notice truncated for prompt bound]")).toBe(true);
+  expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(16384);
+  expect(boundedNotes([])).toEqual({ encoded: "[]", count: 0 });
+});
+
+it("keeps a note when the harness could not be started", async () => {
+  const f = await fixture();
+  await writeFile(f.config.binary, "#!/nonexistent/interpreter\n", {
+    mode: 0o700,
+  });
+  await writeFile(
+    join(f.directory, "state.json"),
+    JSON.stringify({
+      version: 2,
+      running: false,
+      checkedAt: "",
+      pid: 1,
+      draining: false,
+      held: [],
+      commands: [],
+      records: {},
+      notices: { coordinator: ["IMPORTANT"] },
+    }),
+  );
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("paused"),
+    );
+    expect((await f.load()).notices.coordinator).toEqual(["IMPORTANT"]);
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+const hang = "setInterval(()=>{},1000);";
+const running = (f: Awaited<ReturnType<typeof fixture>>) =>
+  eventually(async () => {
+    expect((await f.prompts()).length).toBe(1);
+    expect((await f.record()).pid).toBeTruthy();
+  });
+
+it("starts nothing when a stop signal arrives during the board read", async () => {
+  const f = await fixture();
+  let reads = 0;
+  await f.run({
+    readBoard: async (root) => {
+      if (++reads === 2) f.controller.abort();
+      return snapshot(root);
+    },
+  });
+  expect(reads).toBe(2);
+  expect(await f.prompts()).toEqual([]);
+  expect((await f.load()).records).toEqual({});
+}, 25000);
+
+it("honours a stop signal delivered while a lane is being prepared", async () => {
+  const f = await fixture(complete(), {
+    allowedTasks: ["T1"],
+    lanes: { coordinator: { enabled: false }, B: { enabled: true } },
+  });
+  const base = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: f.root,
+    encoding: "utf8",
+  }).trim();
+  // The checkout hook runs inside `git worktree add`, before anything launches.
+  const hook = join(f.root, ".git/hooks/post-checkout");
+  await writeFile(hook, `#!/bin/sh\nkill -USR2 ${process.pid}\n`, {
+    mode: 0o755,
+  });
+  const onSignal = () => f.controller.abort();
+  process.once("SIGUSR2", onSignal);
+  try {
+    await f.run({
+      readBoard: async (root) => {
+        const board = await snapshot(root);
+        board.tasks.push({
+          id: "T1",
+          state: "assigned",
+          live: {
+            task: "T1",
+            assignment: { owner: "B", baseCommit: base, at: "", text: "" },
+            claim: null,
+            status: null,
+            accepted: null,
+          },
+        } as unknown as (typeof board.tasks)[number]);
+        return board;
+      },
+    });
+  } finally {
+    process.off("SIGUSR2", onSignal);
+  }
+  expect(f.controller.signal.aborted).toBe(true);
+  expect(await f.prompts()).toEqual([]);
+  expect((await f.load()).records).toEqual({});
+}, 25000);
+
+it("pauses a cancelled run even when the harness exits cleanly with a valid result", async () => {
+  const f = await fixture(
+    `process.on('SIGTERM',()=>finish('working'));${hang}`,
+  );
+  f.run({ cleanupGraceMs: 5000 });
+  try {
+    await running(f);
+    await f.command({
+      action: "cancel",
+      lane: "coordinator",
+      run: (await f.record()).runId,
+    });
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("paused"),
+    );
+    const record = await f.record();
+    expect(record).toMatchObject({
+      exitCode: 0,
+      pauseKind: "failure",
+      reason: "Cancelled by operator; retry when ready",
+    });
+    expect(record.finalState).toBeUndefined();
+    expect(record.cancelRequested).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+/** Supervises a hanging run, then faults on one failed periodic state write. */
+async function faulted() {
+  const f = await fixture(`process.on('SIGTERM',()=>{});${hang}`);
+  const { publishJson } = await import("../io.ts");
+  let fail = false;
+  const serving = f.run({
+    cleanupGraceMs: 200,
+    writeState: async (path, value) => {
+      if (fail) {
+        fail = false;
+        throw new Error("Synthetic ENOSPC");
+      }
+      await publishJson(path, value);
+    },
+  });
+  await running(f);
+  // The write that stores a new session id tolerates a failure, so let it pass.
+  await eventually(async () =>
+    expect((await f.record()).sessionId).toBeTruthy(),
+  );
+  fail = true;
+  await eventually(async () => {
+    expect(fail).toBe(false);
+    expect((await f.load()).draining).toBe(true);
+  });
+  return { ...f, serving };
+}
+
+it("still cancels a named run after a supervisor fault", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await faulted();
+  const foreign = await f.command({ action: "resume", all: true });
+  await f.command({
+    action: "cancel",
+    lane: "coordinator",
+    run: (await f.record()).runId,
+  });
+  const started = Date.now();
+  await expect(f.serving).rejects.toThrow("Synthetic ENOSPC");
+  expect(Date.now() - started).toBeLessThan(8000);
+  const state = await f.load();
+  expect(state.running).toBe(false);
+  expect(state.controlLog?.map((entry) => entry.code)).toEqual([
+    "CANCEL_REQUESTED",
+  ]);
+  expect(state.commands).not.toContain(`${foreign}.json`);
+  expect(state.records[key]).toMatchObject({
+    status: "paused",
+    reason: "Cancelled by operator; retry when ready",
+  });
+  expect(state.records[key]?.pid).toBeUndefined();
+}, 25000);
+
+it("records stop intent and ends live runs after a supervisor fault", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await faulted();
+  await f.command({ action: "stop", cancelActive: true });
+  await expect(f.serving).rejects.toThrow("Synthetic ENOSPC");
+  expect((await f.load()).controlLog?.at(-1)?.code).toBe("STOP_CANCEL");
+  expect(
+    JSON.parse(await readFile(join(f.directory, "desired.json"), "utf8")),
+  ).toMatchObject({ desiredRunning: false, reason: "intentional-stop" });
+}, 25000);
+
+it.each([
+  ["recovers within the retries", 1200],
+  ["stays unreadable past them", 4000],
+])(
+  "keeps a finished run's result when the board %s",
+  async (_name, outage) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = await fixture(complete("working"));
+    // The harness ends at once, so its completion falls inside the outage.
+    let until = 0;
+    f.run({
+      readBoard: async (root) => {
+        if (!until && (await f.prompts()).length) until = Date.now() + outage;
+        if (Date.now() < until) throw new Error("Synthetic unreadable board");
+        return snapshot(root);
+      },
+    });
+    try {
+      await eventually(async () =>
+        expect((await f.record()).status).toBe("idle"),
+      );
+      expect(until).toBeGreaterThan(0);
+      expect(await f.record()).toMatchObject({
+        exitCode: 0,
+        finalState: "working",
+        summary: "Synthetic",
+        noProgress: outage > 2500 ? 0 : 1,
+      });
+    } finally {
+      await f.stop();
+    }
+  },
+  25000,
+);
+
+it("records why nothing is scheduled while the board is unreadable, and clears it", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await fixture();
+  let broken = false;
+  f.run({
+    readBoard: async (root) => {
+      if (broken)
+        throw new Error("Unreadable board record messages/x.json\n\u0007");
+      return snapshot(root);
+    },
+  });
+  try {
+    await eventually(async () => expect((await f.load()).queue).toBeTruthy());
+    broken = true;
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.queue).toBeUndefined();
+      expect(state.schedulingError).toMatchObject({
+        code: "BOARD_UNREADABLE",
+        detail: "Unreadable board record messages/x.json",
+      });
+    });
+    await settle(2200);
+    const logged = errors.mock.calls
+      .flat()
+      .filter((line) => String(line).includes("messages/x.json"));
+    expect(logged).toHaveLength(1);
+    broken = false;
+    await eventually(async () => {
+      const state = await f.load();
+      expect(state.queue).toBeTruthy();
+      expect(state.schedulingError).toBeNull();
+    });
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("reads the board every intervalSeconds, and at once when something changed", async () => {
+  const f = await fixture(complete("waiting"), { intervalSeconds: 60 });
+  let reads = 0;
+  f.run({
+    readBoard: async (root) => {
+      reads++;
+      return snapshot(root);
+    },
+  });
+  /** Waits for a rescan well before the interval, then for the board to rest. */
+  const rescanned = async (since: number) => {
+    await eventually(() => expect(reads).toBeGreaterThan(since), 3000);
+    await settle(1500);
+    return reads;
+  };
+  try {
+    // Start: a first pass launches the coordinator; its end triggers another.
+    await eventually(async () => {
+      expect((await f.record()).status).toBe("idle");
+      expect(reads).toBeGreaterThanOrEqual(4);
+    });
+    let seen = await rescanned(reads - 1);
+    const before = await f.load();
+    await settle(2300);
+    expect(reads).toBe(seen);
+    // The heartbeat goes on while the queue rests.
+    const after = await f.load();
+    expect(Date.parse(after.checkedAt)).toBeGreaterThan(
+      Date.parse(before.checkedAt) + 900,
+    );
+    expect(after.queue?.evaluatedAt).toBe(before.queue?.evaluatedAt);
+    // A command is applied within a tick and is scheduled on straight away.
+    await f.command({ action: "pause", lane: "coordinator" });
+    seen = await rescanned(seen);
+    expect((await f.load()).held).toEqual(["coordinator"]);
+    // So is a reloaded configuration; an unchanged one is not.
+    await writeFile(
+      join(f.directory, "config.json"),
+      JSON.stringify({ ...f.config, allowedTasks: ["T1"] }),
+    );
+    seen = await rescanned(seen);
+    expect((await f.load()).scheduling?.allowedTasks).toEqual(["T1"]);
+    await settle(1200);
+    expect(reads).toBe(seen);
+    // A stop does not wait for the interval either.
+    const stopping = Date.now();
+    await f.stop();
+    expect(Date.now() - stopping).toBeLessThan(2000);
+  } finally {
+    await f.stop();
+  }
+}, 40000);
+
+it("notices a quiet board change after the interval", async () => {
+  const f = await fixture(complete("waiting"), {
+    intervalSeconds: 3,
+    lanes: { coordinator: { enabled: false } },
+  });
+  const reads: number[] = [];
+  f.run({
+    readBoard: async (root) => {
+      reads.push(performance.now());
+      return snapshot(root);
+    },
+  });
+  try {
+    await eventually(() => expect(reads.length).toBeGreaterThanOrEqual(4));
+    // Skip the start-up read that precedes the first pass.
+    for (const gap of reads.slice(2).map((at, i) => at - (reads[i + 1] ?? 0)))
+      expect(gap).toBeGreaterThan(2000);
+  } finally {
+    await f.stop();
+  }
+}, 25000);

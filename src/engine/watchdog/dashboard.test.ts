@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -173,6 +173,25 @@ it("keeps actionable summaries visible beyond capped detail and notice cooldown 
       state: "observing",
       codes: [],
     });
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("calls a check dated well in the future stale", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-future-watchdog-"));
+  try {
+    await mkdir(join(store, "watchdog"), { mode: 0o700 });
+    await writeFile(
+      join(store, "watchdog/latest.json"),
+      JSON.stringify({
+        checkedAt: 86_400_000,
+        nextCheck: 86_580_000,
+        observations: [],
+      }),
+      { mode: 0o600 },
+    );
+    expect((await watchdogHealth(store, 900000)).state).toBe("stale");
   } finally {
     await rm(store, { recursive: true, force: true });
   }

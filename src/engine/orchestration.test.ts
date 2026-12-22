@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { operatorNote } from "./control-policy.ts";
 import type { snapshot } from "./dashboard.ts";
 import { evaluateOrchestration } from "./orchestration.ts";
 import type { Config, RecordState, State } from "./supervisor.ts";
@@ -900,4 +901,39 @@ it("isolates a task with invalid scheduling metadata while other tasks keep sche
       "INVALID_SCHEDULING_METADATA",
     );
   }
+});
+
+it("is not made due by a note for another task, which its run would not deliver", () => {
+  const b = board([task("P1-01", "B", "ready"), task("P1-02")]);
+  const s = state();
+  remember(
+    s,
+    must(
+      evaluateOrchestration(b, s, config, now).work.find((w) => w.lane === "B"),
+    ),
+    { waitingForEvent: true },
+  );
+  const due = (note?: string) => {
+    s.notices = note ? { B: [note] } : {};
+    return evaluateOrchestration(b, s, config, now).work.some(
+      (w) => w.lane === "B" && w.task === "P1-02",
+    );
+  };
+  expect(due()).toBe(false);
+  expect(due(operatorNote("Synthetic", "P1-01"))).toBe(false);
+  expect(due(operatorNote("Synthetic", "P1-02"))).toBe(true);
+  expect(due(operatorNote("Synthetic"))).toBe(true);
+  // Untagged text that merely looks like a tag is still an untagged note.
+  expect(due(operatorNote("[task:P1-01] typed by hand"))).toBe(true);
+});
+it("shows a review of a task outside the allowlist as unauthorized instead of hiding it", () => {
+  const b = board([task("P9-99", "B", "ready")]);
+  const request = message("hidden-review", "P9-99", "reviewer");
+  b.messages.push(request);
+  b.unanswered.push(request);
+  const result = evaluateOrchestration(b, state(), config, now);
+  expect(result.work.some((w) => w.lane === "reviewer")).toBe(false);
+  expect(
+    result.queue.queue.find((row) => row.lane === "reviewer"),
+  ).toMatchObject({ status: "blocked", reason: "UNAUTHORIZED" });
 });

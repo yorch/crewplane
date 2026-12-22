@@ -821,3 +821,86 @@ it("reports a supervisor whose pid cannot be probed (EPERM) as unknown, raising 
     await rm(store, { recursive: true, force: true });
   }
 });
+
+it("treats every lane as held while pause --all holds the instance", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-instance-hold-"));
+  try {
+    const now = 900000;
+    await writeFile(
+      join(store, "state.json"),
+      JSON.stringify({
+        pid: process.pid,
+        running: true,
+        checkedAt: new Date(now).toISOString(),
+        held: [],
+        instanceHeld: true,
+        scheduling: { maxParallel: 2 },
+        attention: {
+          backlog: 1,
+          planningSince: 0,
+          oldestReadyAt: 0,
+          oldestUnhandledAt: 0,
+        },
+        queue: {
+          version: 1,
+          queue: [
+            {
+              key: "builder:CP-101",
+              lane: "builder",
+              taskId: "CP-101",
+              status: "eligible",
+              reason: "ELIGIBLE",
+              components: { enqueue: 0 },
+            },
+          ],
+        },
+        records: {},
+      }),
+      { mode: 0o600 },
+    );
+    await writeFile(
+      join(store, "desired.json"),
+      JSON.stringify({ desiredRunning: true }),
+      { mode: 0o600 },
+    );
+    const input = await readHealth(store, now);
+    expect(input.queue.map((q) => q.state)).toEqual(["hold", "hold", "hold"]);
+    expect(input.lanePauses).toContainEqual({
+      lane: "builder",
+      reason: "operator",
+    });
+    const result = evaluateWatchdog(input, null, {
+      ...settings,
+      startupGraceMs: 0,
+    });
+    expect(result.codes).toEqual([]);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("does not queue another nudge while its last one is still pending", async () => {
+  const { deliverNotice } = await import("./runner.ts");
+  const { readdir } = await import("node:fs/promises");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-pending-"));
+  try {
+    for (const [name, value] of [
+      ["desired.json", { desiredRunning: true }],
+      ["state.json", { running: true, generation: "g", commands: [] }],
+    ] as const)
+      await writeFile(join(store, name), JSON.stringify(value), {
+        mode: 0o600,
+      });
+    const notice = { key: "k", codes: ["supervisor-dead"] };
+    await deliverNotice(store, notice);
+    await deliverNotice(store, notice);
+    const commands = join(store, "commands");
+    const files = await readdir(commands);
+    expect(files).toHaveLength(1);
+    await rm(join(commands, String(files[0])));
+    await deliverNotice(store, notice);
+    expect(await readdir(commands)).toHaveLength(1);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});

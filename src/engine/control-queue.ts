@@ -10,12 +10,17 @@ import {
   supervisorLiveness,
 } from "../migrate.ts";
 import { printablePath } from "../project.ts";
-import { type Control, control } from "./control-policy.ts";
+import {
+  type Control,
+  control,
+  isNarrowingAction,
+  narrowingActions,
+} from "./control-policy.ts";
 
-/** Verbs that only ever narrow what runs; they are queued in every candidate directory. */
-export const narrowingActions = ["pause", "stop", "cancel"] as const;
-export const isNarrowingAction = (action: string) =>
-  (narrowingActions as readonly string[]).includes(action);
+export { isNarrowingAction, narrowingActions };
+
+/** Names the supervisor consumes from `commands/`; anything else is ignored. */
+export const queueFileName = /^[a-f0-9-]{36}\.json$/;
 
 /**
  * The one place a control command is written to the supervisor queue, shared

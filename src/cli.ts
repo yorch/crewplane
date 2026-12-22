@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { snapshot } from "./board.ts";
+import { assertRoadmapFormat, snapshot } from "./board.ts";
 import type { Config, State } from "./contracts.ts";
 import {
   bindControl,
@@ -21,10 +21,13 @@ import {
   rebindControl,
 } from "./control.ts";
 import { type DoctorProblem, failureMessage } from "./doctor.ts";
-import { inspectConfiguration } from "./doctor-config.ts";
+import {
+  inspectConfiguration,
+  inspectSupervisorFiles,
+} from "./doctor-config.ts";
 import { main as agents } from "./engine/agents.mjs";
 import { control } from "./engine/control-policy.ts";
-import { queueControl } from "./engine/control-queue.ts";
+import { isNarrowingAction, queueControl } from "./engine/control-queue.ts";
 import { createDashboard, newSessionToken } from "./engine/dashboard.ts";
 import type {
   EvidenceCaptureInput,
@@ -35,7 +38,7 @@ import { serve, validateConfig } from "./engine/supervisor.ts";
 import { monitorMain } from "./engine/watch.ts";
 import { watchdogMain } from "./engine/watchdog/runner.ts";
 import { standaloneBinary } from "./environment.ts";
-import { help } from "./help.ts";
+import { commandHelp, controlVerbs, help } from "./help.ts";
 import { isProcessAlive } from "./liveness.ts";
 import {
   describeAdoption,
@@ -106,8 +109,11 @@ const readInput = async (path: string) => {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT")
       throw new Error(`file not found: ${printablePath(path)}`);
+    if (code === "EISDIR")
+      throw new Error(`not a file (a directory): ${printablePath(path)}`);
     throw error;
   }
 };
@@ -120,7 +126,11 @@ function options(args: string[], allowed: string[]) {
       throw new Error(
         `Invalid command options: unexpected ${printablePath(String(key))}`,
       );
-    if (value === undefined || value.startsWith("--"))
+    // Free text may start with "--"; only another option means it was omitted.
+    if (
+      value === undefined ||
+      (key === "--text" ? allowed.includes(value) : value.startsWith("--"))
+    )
       throw new Error(`Invalid command options: ${key} requires a value`);
     if (key in result)
       throw new Error(`Invalid command options: ${key} given twice`);
@@ -140,6 +150,123 @@ function flags(args: string[], allowed: string[]) {
     result.add(arg);
   }
   return result;
+}
+/** Options each control verb accepts besides `controlOptions`. */
+const verbOptions: Record<string, string[]> = {
+  pause: ["--lane", "--all"],
+  resume: ["--lane", "--all"],
+  stop: ["--cancel-active"],
+  rollout: [],
+  cancel: ["--lane", "--run", "--all"],
+  retry: ["--lane", "--task", "--confirm-cleanup", "--new-session", "--text"],
+  resolve: ["--lane", "--task", "--pause", "--approve", "--deny", "--text"],
+  nudge: ["--lane", "--task", "--text"],
+};
+const controlOptions = [
+  "--wait",
+  "--expect-rev",
+  "--expect-run",
+  "--expect-session",
+];
+const booleanOptions = [
+  "--all",
+  "--cancel-active",
+  "--confirm-cleanup",
+  "--new-session",
+  "--approve",
+  "--deny",
+];
+function requireTrue(opts: Record<string, string>, names: string[]) {
+  for (const name of names)
+    if (opts[name] !== undefined && opts[name] !== "true")
+      throw new Error(
+        `${name} takes an explicit true (got ${printablePath(opts[name])})`,
+      );
+}
+function controlOptionsFor(verb: string, args: string[]) {
+  const all = [...Object.values(verbOptions).flat(), ...controlOptions];
+  const opts = options(args, all);
+  for (const key of Object.keys(opts))
+    if (!controlOptions.includes(key) && !verbOptions[verb]?.includes(key))
+      throw new Error(`${key} does not apply to ${verb}`);
+  requireTrue(opts, booleanOptions);
+  return opts;
+}
+/** What a control the policy refused is missing, in the operator's terms. */
+function controlProblem(verb: string, opts: Record<string, string>): string {
+  const lane = opts["--lane"] !== undefined;
+  const need = (names: string[]) => {
+    const missing = names.filter((name) => opts[name] === undefined);
+    return missing.length ? `${verb} needs ${missing.join(" and ")}` : null;
+  };
+  let problem: string | null = null;
+  if (verb === "pause" || verb === "resume") {
+    if (lane === (opts["--all"] !== undefined))
+      problem = `${verb} needs exactly one of --lane ID or --all true`;
+  } else if (verb === "cancel") {
+    if (opts["--all"] === undefined) problem = need(["--lane", "--run"]);
+    else if (lane || opts["--run"] !== undefined)
+      problem = "cancel --all true cannot be combined with --lane or --run";
+  } else if (verb === "retry") {
+    const fresh = opts["--new-session"] !== undefined;
+    const cleanup = opts["--confirm-cleanup"] !== undefined;
+    problem = need(
+      fresh
+        ? ["--lane", "--task", "--text"]
+        : cleanup
+          ? ["--lane", "--text"]
+          : ["--lane"],
+    );
+    if (!problem && fresh && cleanup)
+      problem = "--new-session cannot be combined with --confirm-cleanup";
+    if (!problem && !fresh && !cleanup && opts["--task"] !== undefined)
+      problem =
+        "--task applies to retry only with --new-session true or --confirm-cleanup true";
+  } else if (verb === "resolve")
+    problem = need(["--lane", "--pause", "--text"]);
+  else if (verb === "nudge") problem = need(["--lane", "--text"]);
+  return `${problem ?? `${verb} was given a value it cannot accept (check the agent ID, task ID, run, pause ID and text)`}\n${commandHelp(verb)}`;
+}
+/** The command `--help` or `help COMMAND` asks about, else null. */
+function helpRequest(command: string, rest: string[]): string | null {
+  if (command === "help")
+    return rest[0]?.startsWith("-") ? "" : (rest[0] ?? "");
+  return rest.some(
+    (arg, i) => (arg === "--help" || arg === "-h") && rest[i - 1] !== "--text",
+  )
+    ? command
+    : null;
+}
+/** Keep runtime state out of `git add -A`, however the store came to exist. */
+async function excludeRuntimeState(common: string) {
+  const exclude = join(common, "info/exclude");
+  await mkdir(dirname(exclude), { recursive: true });
+  const prior = await readFile(exclude, "utf8").catch(() => "");
+  const missing = ["/.crewplane-state/", "/.crewplane-local/"].filter(
+    (line) => !prior.split("\n").includes(line),
+  );
+  if (missing.length)
+    await appendFile(
+      exclude,
+      `${prior === "" || prior.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`,
+    );
+}
+/** These only observe or halt, so an unusable policy must not block them. */
+const policyFreeCommands = new Set([
+  "status",
+  "stop",
+  "pause",
+  "cancel",
+  "doctor",
+]);
+/** Why crewplane.json cannot be loaded at all (release pin aside), else null. */
+function policyError(root: string): string | null {
+  try {
+    projectPolicy(root, { checkVersion: false });
+    return null;
+  } catch (error) {
+    return failureMessage(error, "Invalid crewplane.json");
+  }
 }
 const knownCommands = new Set([
   "init",
@@ -325,7 +452,12 @@ async function dispatchToPin(
 }
 async function main() {
   const args = process.argv.slice(2);
-  const projectIndex = args.indexOf("--project");
+  // A `--text` value is free text, never the global option.
+  const global = (match: (arg: string) => boolean) =>
+    args.findIndex((arg, i) => args[i - 1] !== "--text" && match(arg));
+  if (global((arg) => arg.startsWith("--project=")) >= 0)
+    throw new Error("Use --project PATH (a space, not =)");
+  const projectIndex = global((arg) => arg === "--project");
   let requested = process.cwd();
   if (projectIndex >= 0) {
     const path = args[projectIndex + 1];
@@ -333,11 +465,21 @@ async function main() {
       throw new Error("--project requires a path");
     requested = resolve(path);
     args.splice(projectIndex, 2);
+    if (global((arg) => arg === "--project") >= 0)
+      throw new Error("--project given twice");
   }
   const [command = "--help", ...rest] = args;
   if (command === "--help" || command === "-h") return output(help);
   if (command === "--version" || command === "-v") return output(pkg.version);
-  if (command === "help") return output(help);
+  const topic = helpRequest(command, rest);
+  if (topic !== null) {
+    if (topic === "") return output(help);
+    if (topic === "agents") return output(await agents(["help"]));
+    const usage = commandHelp(topic);
+    if (usage === null)
+      throw new Error("Unknown command. Run crewplane --help.");
+    return output(usage);
+  }
   if (command !== "update" && !projectCommands.has(command))
     throw new Error("Unknown command. Run crewplane --help.");
   // A supervised child may only observe and use the board; every verb that
@@ -351,6 +493,11 @@ async function main() {
     if (!observing)
       throw new Error("This command is unavailable to headless agents");
   }
+  if (
+    (command === "task" || command === "agent") &&
+    !(rest.length === 1 && rest[0] === "list")
+  )
+    throw new Error(`Use crewplane ${command} list`);
   if (command === "update") {
     const set = flags(rest, ["--check", "--auto", "--force"]);
     if (set.has("--check") && set.has("--auto"))
@@ -384,6 +531,7 @@ async function main() {
   let ctx: ProjectContext;
   let policy: ProjectPolicy;
   let bypassedPin = false;
+  let policyProblem: string | null = null;
   // A dry-run migration must not prepare the store or schedule an update.
   const dryMigration = command === "migrate" && rest.includes("--dry-run");
   try {
@@ -396,36 +544,68 @@ async function main() {
       };
     } else ctx = (await agents(["init"], requested)) as ProjectContext;
     policy = projectPolicy(ctx.projectRoot);
-  } catch (error) {
-    if (error instanceof ProjectVersionError)
-      dispatchSkip = await dispatchToPin(error, command, requested);
-    // A replaced binary must never lock the operator out of halting live work,
-    // and the pin command exists to resolve this exact state.
+    // Only verbs that read or prepare the board: halting is never refused.
     if (
-      !(error instanceof ProjectVersionError) ||
-      !pinMismatchBypass.has(command)
+      [
+        "init",
+        "setup",
+        "configure",
+        "start",
+        "dashboard",
+        "agents",
+        "task",
+        "agent",
+        "monitor",
+      ].includes(command)
+    )
+      assertRoadmapFormat(policy.roadmapFormat);
+  } catch (error) {
+    const pinned = error instanceof ProjectVersionError;
+    if (pinned) dispatchSkip = await dispatchToPin(error, command, requested);
+    const identity = discoverProject(requested);
+    policyProblem = policyError(identity.primary);
+    // Neither an edited policy nor a replaced binary may lock the operator out
+    // of halting live work; `pin` exists to resolve a mismatch. Widening verbs
+    // stay closed. Under a pin, doctor keeps reporting the pin.
+    if (
+      policyProblem === null
+        ? !(pinned && pinMismatchBypass.has(command))
+        : !policyFreeCommands.has(command) || (pinned && command === "doctor")
     )
       throw error;
-    const identity = discoverProject(requested);
     ctx = {
       store: identity.store,
       gitCommonDir: identity.common,
       projectRoot: identity.primary,
     };
-    policy = projectPolicy(identity.primary, { checkVersion: false });
-    bypassedPin = true;
-    if (command !== "pin")
-      console.error(
-        `crewplane: queuing ${command} despite the release mismatch; every other project command stays blocked`,
-      );
+    if (policyProblem === null) {
+      policy = projectPolicy(identity.primary, { checkVersion: false });
+      bypassedPin = true;
+      if (command !== "pin")
+        console.error(
+          `crewplane: queuing ${command} despite the release mismatch; every other project command stays blocked`,
+        );
+    } else {
+      policy = defaultPolicy;
+      if (command !== "doctor")
+        console.error(
+          `crewplane: ${policyProblem}; running ${command} anyway because it only observes or halts. Run crewplane doctor`,
+        );
+    }
   }
+  // Only a prepared store (no fallback above) is known to exist.
+  if (!dryMigration && !bypassedPin && policyProblem === null)
+    // A read-only .git must not break the command; `init` reports it.
+    await excludeRuntimeState(ctx.gitCommonDir).catch((error) => {
+      if (command === "init") throw error;
+    });
   const common = ctx.gitCommonDir,
     root = ctx.projectRoot;
   // Control plane: private per-user directory, never inside the project store.
   // Derived lazily so a bad CREWPLANE_STATE_DIR cannot break `init`.
   const controlDir = command === "init" ? "" : controlDirectory(root);
   const identity = { primaryRoot: root, gitCommon: common };
-  const halting = ["status", "stop", "pause", "cancel"].includes(command);
+  const halting = command === "status" || isNarrowingAction(command);
   // Resolved lazily: `directory` is only final after the control-target gate.
   const installTarget = {
     root,
@@ -462,7 +642,7 @@ async function main() {
       if (!["agents", "task", "evidence", "monitor"].includes(command)) {
         try {
           checkBinding(ctx.store, controlDir, identity, {
-            narrowing: ["stop", "pause", "cancel"].includes(command),
+            narrowing: isNarrowingAction(command),
           });
         } catch (error) {
           // Read-only status may report the mismatch; a verb that would queue
@@ -475,7 +655,7 @@ async function main() {
       }
     }
   }
-  if (!policy.requiredVersion && !dryMigration)
+  if (!policy.requiredVersion && !dryMigration && policyProblem === null)
     await autoUpdate(command).catch(() => {});
   if (command === "pin") {
     const opts = options(rest, ["--confirm"]);
@@ -550,7 +730,13 @@ async function main() {
       ) {
         acceptConfig = rest[i + 1];
         i++;
-      } else
+      } else if (arg === "--accept-config" && acceptConfig === undefined)
+        throw new Error(
+          "--accept-config needs the 64-hex digest printed by crewplane migrate --dry-run",
+        );
+      else if (arg === "--ignore-pid")
+        throw new Error("--ignore-pid needs a process ID greater than 1");
+      else
         throw new Error(
           `Invalid command options: unexpected ${printablePath(String(arg))}`,
         );
@@ -609,23 +795,13 @@ async function main() {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     await mkdir(join(root, policy.tasksPath), { recursive: true });
-    const exclude = join(common, "info/exclude");
-    await mkdir(dirname(exclude), { recursive: true });
-    const prior = await readFile(exclude, "utf8").catch(() => "");
-    const missing = ["/.crewplane-state/", "/.crewplane-local/"].filter(
-      (line) => !prior.split("\n").includes(line),
-    );
-    if (missing.length)
-      await appendFile(
-        exclude,
-        `${prior === "" || prior.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`,
-      );
     return output({
       version: 1,
       root,
       store: ctx.store,
       configuration: "crewplane.json",
       running: false,
+      next: ["crewplane setup", "crewplane doctor", "crewplane start"],
     });
   }
   if (command === "agents") return output(await agents(rest, requested));
@@ -643,6 +819,10 @@ async function main() {
     } catch {
       throw new Error("Configuration file is not valid JSON");
     }
+    if (!value?.binary && !value?.binaries)
+      throw new Error(
+        'Configuration needs "binary" or "binaries": the absolute path of each harness CLI (see docs/USAGE.md "Configure explicit execution")',
+      );
     const config = await installConfig(value, installTarget);
     return output({
       configured: true,
@@ -700,7 +880,23 @@ async function main() {
       controlDir,
       instructionsPath: policy.instructionsPath,
     });
-    const problems: DoctorProblem[] = [...inspection.configProblems];
+    const supervision = inspectSupervisorFiles({
+      store: ctx.store,
+      controlDir,
+      identity,
+      legacyLayout: inspection.legacyLayout,
+    });
+    // `configure` would be refused too, so do not suggest it for a mismatch.
+    const unbound = supervision.some((p) => p.code === "BINDING_INVALID");
+    const problems: DoctorProblem[] = [
+      ...(policyProblem === null
+        ? []
+        : [{ code: "POLICY_INVALID" as const, message: policyProblem }]),
+      ...supervision,
+      ...inspection.configProblems.filter(
+        (p) => !(unbound && p.code === "CONFIG_MISSING"),
+      ),
+    ];
     const { legacyLayout, configState } = inspection;
     // Retention failures only reach the update cache; surface them here, since a
     // silently stalled self-update is otherwise invisible.
@@ -733,7 +929,11 @@ async function main() {
     }
     problems.push(...inspection.binaryProblems);
     const { harnesses, defaultBinary } = inspection;
-    const globalProblem = inspection.globalInstructionsProblem;
+    // The instructions path comes from the policy, so it needs a usable one.
+    const globalProblem =
+      policyProblem === null && inspection.globalInstructionsProblem
+        ? `${printablePath(policy.instructionsPath)}: ${inspection.globalInstructionsProblem}`
+        : null;
     // A missing global file is reported at prompt time, not a hard failure.
     const warnings: DoctorProblem[] = globalProblem
       ? [{ code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE", message: globalProblem }]
@@ -760,7 +960,8 @@ async function main() {
       config: configState,
       defaultBinary,
       harnesses,
-      globalInstructions: globalProblem ?? "ok",
+      globalInstructions:
+        globalProblem ?? (policyProblem === null ? "ok" : "not-checked"),
       providerCredentials: "not-probed",
       servicesStarted: false,
     });
@@ -807,7 +1008,23 @@ async function main() {
     } catch {
       /* no commands directory yet */
     }
+    pending.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+    // A killed supervisor leaves `running: true` behind, so check its PID.
+    const alive = state?.running === true && isProcessAlive(state.pid);
     let view: unknown = null;
+    // Controls queued before the first start must be visible too.
+    if (!state && pending.length)
+      view = {
+        supervisor: {
+          intent: null,
+          observed: "not-started",
+          heartbeatAgeMs: null,
+          held: false,
+        },
+        lanes: {},
+        pendingControls: pending,
+        recentControls: [],
+      };
     if (state) {
       const lanes = Object.fromEntries(
         Object.keys(config?.lanes ?? {}).map((id) => {
@@ -844,7 +1061,7 @@ async function main() {
       view = {
         supervisor: {
           intent: desired?.desiredRunning === false ? "stopped" : "running",
-          observed: state.running
+          observed: alive
             ? Number.isFinite(heartbeat) && Date.now() - heartbeat > 60000
               ? "stale"
               : "running"
@@ -855,9 +1072,7 @@ async function main() {
           held: state.instanceHeld === true,
         },
         lanes,
-        pendingControls: pending.sort((a, b) =>
-          (a.at ?? "").localeCompare(b.at ?? ""),
-        ),
+        pendingControls: pending,
         recentControls: (state.controlLog ?? []).slice(-10),
       };
     }
@@ -878,42 +1093,8 @@ async function main() {
       ...(unverifiedLegacy === undefined ? {} : { unverifiedLegacy }),
     });
   }
-  if (
-    [
-      "pause",
-      "resume",
-      "retry",
-      "nudge",
-      "stop",
-      "rollout",
-      "resolve",
-      "cancel",
-    ].includes(command)
-  ) {
-    const opts = options(rest, [
-      "--lane",
-      "--text",
-      "--confirm-cleanup",
-      "--task",
-      "--new-session",
-      "--expect-rev",
-      "--expect-run",
-      "--expect-session",
-      "--wait",
-      "--approve",
-      "--deny",
-      "--pause",
-      "--all",
-      "--run",
-      "--cancel-active",
-    ]);
-    if (
-      opts["--confirm-cleanup"] !== undefined &&
-      opts["--confirm-cleanup"] !== "true"
-    )
-      throw new Error("Cleanup confirmation must be true");
-    if (opts["--new-session"] !== undefined && opts["--new-session"] !== "true")
-      throw new Error("New session selection must be true");
+  if (controlVerbs.includes(command)) {
+    const opts = controlOptionsFor(command, rest);
     // Files of an agent-writable legacy directory are only read bounded and
     // non-blocking; failure is "absent".
     const readIn = async (path: string): Promise<unknown> =>
@@ -934,6 +1115,7 @@ async function main() {
       >;
       controlLog?: Array<{ id: string; outcome: string; code: string }>;
       running?: boolean;
+      pid?: number;
       supervisorVersion?: string;
     } | null;
     // A queued verb is interpreted by the release that owns the live supervisor,
@@ -1006,27 +1188,22 @@ async function main() {
           : {}),
       at: new Date().toISOString(),
     });
-    if (command === "resolve") {
-      const approve = opts["--approve"];
-      const deny = opts["--deny"];
-      if (
-        (approve === undefined) === (deny === undefined) ||
-        (approve !== undefined && approve !== "true") ||
-        (deny !== undefined && deny !== "true")
-      )
-        throw new Error(
-          "Resolve requires exactly one of --approve true or --deny true",
-        );
-    }
+    if (
+      command === "resolve" &&
+      (opts["--approve"] === undefined) === (opts["--deny"] === undefined)
+    )
+      throw new Error(
+        "Resolve requires exactly one of --approve true or --deny true",
+      );
     if (value.action === "invalid")
-      throw new Error("Invalid control; check the action, target and options");
+      throw new Error(controlProblem(command, opts));
     if (opts["--wait"] !== undefined) {
       const seconds = Number(opts["--wait"]);
       if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
         throw new Error("Wait must be an integer from 1 to 60 seconds");
     }
     if (value.lane) {
-      if (["pause", "stop", "cancel"].includes(command)) {
+      if (isNarrowingAction(command)) {
         // Narrowing must never be blocked by a missing or foreign config: the
         // check applies only to the private config, and only when it exists.
         const known = (
@@ -1047,7 +1224,7 @@ async function main() {
     if (directory === controlDir) {
       await ensureControlDirectory(directory);
       await bindControl(ctx.store, directory, identity, {
-        narrowing: ["stop", "pause", "cancel"].includes(command),
+        narrowing: isNarrowingAction(command),
       });
     }
     const id = randomUUID();
@@ -1058,10 +1235,13 @@ async function main() {
       value,
       controlDir,
       target: { directory, also },
-      knownRunning: state?.running === true,
+      knownRunning: state?.running === true && isProcessAlive(state.pid),
       warn: (message) => console.error(message),
     });
-    if (!anyRunning)
+    // A fresh heartbeat left by a killed supervisor is not a running one.
+    const killed =
+      state?.running === true && !isProcessAlive(state.pid) && !also.length;
+    if (!anyRunning || killed)
       console.error(
         command === "pause"
           ? "crewplane: no supervisor is running; the pause applies when a supervisor starts"
@@ -1099,6 +1279,19 @@ async function main() {
   if (command === "evidence") {
     const [action, ...args] = rest;
     const opts = options(args, ["--input", "--file", "--run", "--task"]);
+    const applicable: Record<string, string[]> = {
+      list: ["--task"],
+      create: ["--input"],
+      append: ["--run", "--input", "--file"],
+      manifest: ["--run"],
+    };
+    for (const key of Object.keys(opts))
+      if (applicable[action ?? ""]?.includes(key) === false)
+        throw new Error(`${key} does not apply to evidence ${action}`);
+    if (opts["--run"] && !/^qa_[a-f0-9]{32}$/.test(opts["--run"]))
+      throw new Error(
+        "--run needs a run ID (qa_...) as shown by crewplane evidence list",
+      );
     const store = await createEvidenceStore(join(ctx.store, "evidence"));
     const metadata = async () => {
       if (!opts["--input"])
@@ -1151,6 +1344,10 @@ async function main() {
   }
   if (command === "dashboard") {
     const opts = options(rest, ["--port", "--controls"]);
+    if (!["true", "false"].includes(opts["--controls"] ?? "false"))
+      throw new Error(
+        `--controls takes true or false (got ${printablePath(String(opts["--controls"]))})`,
+      );
     const rawPort = opts["--port"] ?? "4310";
     const port = Number(rawPort);
     if (!/^\d+$/.test(rawPort) || port < 1024 || port > 65535)
@@ -1208,6 +1405,21 @@ async function main() {
     return serve(config, directory, controller.signal, {
       store: ctx.store,
       gitCommon: common,
+      // stderr only: stdout stays machine-readable.
+      onStarted: () => {
+        const enabled = Object.entries(config.lanes)
+          .filter(([, lane]) => lane.enabled)
+          .map(([id]) => id);
+        console.error(
+          [
+            `crewplane: supervisor running (PID ${process.pid})`,
+            `  control directory: ${printablePath(directory)}`,
+            `  enabled agents: ${enabled.join(", ") || "none"}`,
+            `  allowed tasks: ${config.allowedTasks.join(", ") || "none"}`,
+            "  Ctrl+C or `crewplane stop` drains and stops; `crewplane status` and `crewplane dashboard` show progress",
+          ].join("\n"),
+        );
+      },
     });
   }
   throw new Error("Unknown command. Run crewplane --help.");

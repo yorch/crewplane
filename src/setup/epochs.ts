@@ -87,7 +87,7 @@ export interface EpochPlan {
  * the lane has one: an unchanged harness reuses the record's epoch (or none),
  * a changed harness gets a fresh epoch. The installed configuration is
  * consulted only for a lane with no record at all (nothing has run there yet,
- * so `serve` has nothing to refuse; the config just keeps the epoch stable).
+ * so the supervisor has nothing to refuse; the config just keeps the epoch stable).
  * Pi lanes are planned the same way; a Pi lane that needs no reuse and has no
  * switch falls back to the fresh Pi epoch from the answers.
  */
@@ -103,11 +103,11 @@ export function planEpochs(
     if (reference && reference.harness !== harness) {
       plan.epochs[id] = mint();
       plan.notes.push(
-        `lane ${id} switches harness from ${reference.harness} to ${harness}: a fresh sessionEpoch (${plan.epochs[id]}) was generated; \`serve\` only accepts the switch when the lane is drained and idle and retains the prior records, so stop and drain ${id} before starting the supervisor`,
+        `lane ${id} switches harness from ${reference.harness} to ${harness}: a fresh sessionEpoch (${plan.epochs[id]}) was generated; \`crewplane start\` only accepts the switch when the lane is drained and idle and retains the prior records, so stop and drain ${id} before starting the supervisor`,
       );
       if (record?.busy)
         plan.notes.push(
-          `lane ${id} has a prior record that is not idle; \`serve\` will refuse the switch until it is drained`,
+          `lane ${id} has a prior record that is not idle; \`crewplane start\` will refuse the switch until it is drained`,
         );
       continue;
     }
@@ -119,7 +119,7 @@ export function planEpochs(
       installed.sessionEpoch !== record.sessionEpoch
     )
       plan.notes.push(
-        `lane ${id}: the installed configuration's sessionEpoch (${installed.sessionEpoch}) was discarded because the latest state record ${record.sessionEpoch ? `has sessionEpoch ${record.sessionEpoch}` : "has none"}; \`serve\` will resume the recorded session`,
+        `lane ${id}: the installed configuration's sessionEpoch (${installed.sessionEpoch}) was discarded because the latest state record ${record.sessionEpoch ? `has sessionEpoch ${record.sessionEpoch}` : "has none"}; \`crewplane start\` will resume the recorded session`,
       );
     if (reference?.sessionEpoch) plan.epochs[id] = reference.sessionEpoch;
   }

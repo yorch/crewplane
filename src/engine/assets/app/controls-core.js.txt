@@ -4,7 +4,6 @@
 // remain the authority; everything here is advisory wording and request shape.
 
 export const NOTE_MAX = 2000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** A request id the server uses for replay protection; one per dialog open. */
 export function newRequestId(random = globalThis.crypto) {
@@ -279,7 +278,3 @@ export function errorText(status, body) {
   if (typeof body?.error === "string") return body.error.slice(0, 300);
   return `The control could not be queued (${status}). Try again.`;
 }
-
-/** Only identifiers shaped like the server's are ever put into a request. */
-export const safeId = (value) =>
-  typeof value === "string" && UUID.test(value) ? value : null;

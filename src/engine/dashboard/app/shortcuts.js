@@ -9,6 +9,7 @@ import { BINDINGS, createKeymap, isTypingTarget } from "./keymap-core.js";
 import { closePalette, openPalette, paletteOpen } from "./palette.js";
 import { readShortcuts, writeShortcuts } from "./prefs-core.js";
 import { hrefFor } from "./route.js";
+import { store } from "./store.js";
 
 const keymap = createKeymap();
 let singleKeys = true;
@@ -101,9 +102,10 @@ export function openHelp() {
   helpToggle.checked = singleKeys;
   help.open();
 }
-export function helpOpen() {
-  return Boolean(help?.isOpen);
-}
+
+/** Goes to a view with the filters it had, as its sidebar link does. */
+const goTo = (view) =>
+  window.crewplane.navigate(hrefFor(view, store.filterMemory[view]));
 
 function onKey(event) {
   const palette = paletteOpen();
@@ -120,8 +122,7 @@ function onKey(event) {
     if (palette) closePalette();
     else openPalette();
   } else if (action === "help") openHelp();
-  else if (action.startsWith("go:"))
-    window.crewplane.navigate(hrefFor(action.slice(3)));
+  else if (action.startsWith("go:")) goTo(action.slice(3));
 }
 export function initShortcuts() {
   singleKeys = readShortcuts(storage());

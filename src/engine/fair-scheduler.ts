@@ -57,12 +57,40 @@ export interface ScheduleInput {
   tasks: ScheduleTask[];
   candidates: ScheduleCandidate[];
 }
+export type ScheduleReason =
+  | "ELIGIBLE"
+  | "SELECTED"
+  | "LANE_SELECTED"
+  | "CAPACITY"
+  | "COORDINATOR_RESERVED"
+  | "UNAUTHORIZED"
+  | "PHASE_DISALLOWED"
+  | "OWNERSHIP_INVALID"
+  | "PATH_OVERLAP"
+  | "BASE_UNACCEPTED"
+  | "CONFIG_NOT_LOADED"
+  | "LANE_DISABLED"
+  | "LANE_HELD"
+  | "FAILURE_PAUSED"
+  | "RATE_LIMITED"
+  | "LANE_ACTIVE"
+  | "TASK_MISSING"
+  | "TASK_FROZEN"
+  | "RESUME_NOT_BLOCKED"
+  | "REVISION_NOT_READY"
+  | "REVISION_PENDING"
+  | "REVIEW_PIN_INVALID"
+  | "DEPENDENCY_CYCLE"
+  | "DEPENDENCY_MISSING"
+  | "DEPENDENCY_WAITING"
+  | "INVALID_SCHEDULING_METADATA"
+  | "SCHEDULE_INPUT_OVERFLOW";
 export interface ScheduleEntry {
   key: string;
   lane: string;
   taskId: string;
   status: "eligible" | "selected" | "blocked" | "capacity";
-  reason: string;
+  reason: ScheduleReason;
   position: number | null;
   components: {
     priority: number;
@@ -193,19 +221,31 @@ function validate(value: unknown): asserts value is ScheduleInput {
       return fail();
   }
 }
+type TaskProgress = Omit<ScheduleTask, "id" | "metadata">;
+const pinned = (t: TaskProgress, commit: string) =>
+  (t.state === "ready" && t.readyCommit === commit) ||
+  (t.state === "accepted" && t.acceptedSourceCommit === commit);
+/** Whether one published dependency is met; also used to warn a manual claim. */
+export const dependencySatisfied = (
+  dependency: Metadata["dependsOn"][number],
+  ref: TaskProgress,
+) =>
+  dependency.require === "accepted"
+    ? ref.state === "accepted" &&
+      (dependency.commit === null ||
+        dependency.commit === ref.acceptedCommit ||
+        dependency.commit === ref.acceptedSourceCommit)
+    : dependency.commit !== null && pinned(ref, dependency.commit);
 export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
   validate(input);
   const tasks = new Map(input.tasks.map((t) => [t.id, t]));
   const lanes = new Map(input.lanes.map((l) => [l.lane, l]));
   const activeLanes = new Set(input.active.map((a) => a.lane));
-  const pinned = (t: ScheduleTask, commit: string) =>
-    (t.state === "ready" && t.readyCommit === commit) ||
-    (t.state === "accepted" && t.acceptedSourceCommit === commit);
-  const dependencyCache = new Map<string, string | null>();
+  const dependencyCache = new Map<string, ScheduleReason | null>();
   const dependencyReason = (
     taskId: string,
     path = new Set<string>(),
-  ): string | null => {
+  ): ScheduleReason | null => {
     if (path.has(taskId)) return "DEPENDENCY_CYCLE";
     if (dependencyCache.has(taskId)) return dependencyCache.get(taskId) ?? null;
     const result = inspectDependencies(taskId, path);
@@ -215,26 +255,19 @@ export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
   const inspectDependencies = (
     taskId: string,
     path: Set<string>,
-  ): string | null => {
+  ): ScheduleReason | null => {
     const t = tasks.get(taskId);
     if (!t) return "DEPENDENCY_MISSING";
     const next = new Set(path).add(taskId);
     for (const d of t.metadata?.dependsOn ?? []) {
-      const nested = dependencyReason(d.taskId, next);
-      if (nested) return nested;
       const ref = tasks.get(d.taskId);
       if (!ref) return "DEPENDENCY_MISSING";
-      if (
-        d.require === "accepted"
-          ? !(
-              ref.state === "accepted" &&
-              (d.commit === null ||
-                d.commit === ref.acceptedCommit ||
-                d.commit === ref.acceptedSourceCommit)
-            )
-          : !(d.commit !== null && pinned(ref, d.commit))
-      )
-        return "DEPENDENCY_WAITING";
+      // Accepted work is finished: its own old pins no longer bind anyone.
+      if (ref.state !== "accepted") {
+        const nested = dependencyReason(d.taskId, next);
+        if (nested) return nested;
+      }
+      if (!dependencySatisfied(d, ref)) return "DEPENDENCY_WAITING";
     }
     return null;
   };
@@ -264,7 +297,7 @@ export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
       components: { priority, aging, unblocks, review, enqueue },
       dependencyIds: (m?.dependsOn ?? []).map((d) => d.taskId),
     };
-    let reason: string | null = null;
+    let reason: ScheduleReason | null = null;
     if (!c.authorized) reason = "UNAUTHORIZED";
     else if (!c.phaseAllowed) reason = "PHASE_DISALLOWED";
     else if (!c.ownershipValid) reason = "OWNERSHIP_INVALID";

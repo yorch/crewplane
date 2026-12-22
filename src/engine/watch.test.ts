@@ -109,6 +109,25 @@ it("shares one lock, safely recovers a dead owner and does not release a success
   }
 });
 
+it("never takes over a lock that names its own PID, which another container may hold", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-samepid-"));
+  try {
+    const path = join(directory, "watcher.lock");
+    await writeFile(
+      path,
+      JSON.stringify({ pid: process.pid, token: "before-restart" }),
+    );
+    await expect(acquire(directory)).rejects.toThrow(
+      /already owns.*another container.*watcher\.lock/,
+    );
+    expect(JSON.parse(await readFile(path, "utf8")).token).toBe(
+      "before-restart",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it("records changes once, recovers read errors and stops cleanly without board writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-watch-board-"));
   const oldStore = process.env.CREWPLANE_COORD_DIR;

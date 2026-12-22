@@ -12,6 +12,7 @@ import { snapshot } from "../board.ts";
 import { sha256Json } from "../hash.ts";
 import { publishJson } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
+import { ownPidHint } from "../process-lock.ts";
 import { coordinatorOf } from "../project.ts";
 import { main as coordination } from "./agents.mjs";
 import { monitorStatus } from "./read-model.ts";
@@ -208,7 +209,7 @@ export async function acquire(directory: string) {
         if (current?.token !== lock.token) continue;
         if (probeProcess(current.pid) !== "dead")
           throw new Error(
-            `Watcher already owns this store (PID ${current.pid})`,
+            `Watcher already owns this store (PID ${current.pid})${ownPidHint(current.pid, path)}`,
           );
         // Never reclaim a live owner on a heartbeat timeout.
         await unlink(path);
@@ -391,7 +392,7 @@ export async function monitorMain(
     for (const s of ["SIGINT", "SIGTERM"] as const)
       process.once(s, () => controller.abort());
     console.log(
-      `Watching coordination every ${settings.intervalSeconds}s; PID ${process.pid}; ${directory}`,
+      `${once ? "Checking coordination once" : `Watching coordination every ${settings.intervalSeconds}s`}; PID ${process.pid}; ${directory}`,
     );
     await run(ctx.projectRoot, directory, settings, once, controller.signal);
   }

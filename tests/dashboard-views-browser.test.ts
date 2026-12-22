@@ -1995,8 +1995,23 @@ it("pages loaded commands locally, and reads an empty or unavailable log", async
   );
   await close(opened);
   const empty = await open("#/audit", { on: bare });
-  await waitText(empty.page, "#audit-list", "The control log is unavailable.");
+  await waitText(empty.page, "#audit-list", "No commands yet.");
   await close(empty);
+  const unreadable = await open("#/audit", {
+    prepare: (page) =>
+      stubJson(page, "/api/control-log*", (real) => ({
+        ...real,
+        available: false,
+        missing: false,
+        entries: [],
+      })),
+  });
+  await waitText(
+    unreadable.page,
+    "#audit-list",
+    "The control log is unavailable.",
+  );
+  await close(unreadable);
   const none = await open("#/audit", {
     prepare: (page) =>
       stubJson(page, "/api/control-log*", (real) => ({
@@ -2444,7 +2459,9 @@ it("adds configuration problems, refused commands and the new views to the overv
     hasText: "Configuration problems (1)",
   });
   expect(await setup.getAttribute("href")).toBe("#/setup");
-  expect(await setup.innerText()).toContain("BINARY_UNSAFE on builder");
+  expect(await setup.innerText()).toContain(
+    "Harness binary refused as unsafe on builder (BINARY_UNSAFE)",
+  );
   // Fixture refusals are hours old at most, so they count as recent.
   await waitText(page, "#attention", /Commands that were not applied \(\d\)/);
   const audit = page.locator("#attention a", {

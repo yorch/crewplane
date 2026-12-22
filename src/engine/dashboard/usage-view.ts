@@ -1,5 +1,6 @@
 import type { Config, RecordState, State } from "../../contracts.ts";
 import { validTaskId } from "../../project.ts";
+import type { MissingFiles } from "./runtime-files.ts";
 import { amount, clean, count, instant } from "./sanitize.ts";
 
 const hour = 3600000;
@@ -35,6 +36,7 @@ export function usageView(
   config: Config | null,
   traces: TraceCoverage | null,
   now = Date.now(),
+  missing: MissingFiles = { state: false, config: false },
 ) {
   const records: RecordState[] = Object.values(state?.records ?? {}).filter(
     (r): r is RecordState => typeof r === "object" && r !== null,
@@ -221,6 +223,8 @@ export function usageView(
     },
     caps: {
       source: capSource,
+      // No configuration is installed yet, as opposed to an unreadable one.
+      configMissing: config === null && missing.config,
       // The configured `maxRunsPerHour` applies to each lane separately; it is
       // the default a lane without its own cap falls back to, not a total.
       perLaneDefault: defaults
@@ -240,7 +244,7 @@ export function usageView(
     coverage: {
       counters: {
         source: "supervisor state records",
-        state: state ? "available" : "unavailable",
+        state: state ? "available" : missing.state ? "missing" : "unavailable",
         retainedRecords: records.length,
         note: "Token counters and costs exist only for retained records whose provider reported them; terminal records are compacted away by the supervisor, so these are not lifetime totals.",
       },

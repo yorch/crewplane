@@ -34,13 +34,6 @@ export function setTheme(theme) {
   applyTheme(theme);
   return writeTheme(storage(), theme);
 }
-/** The theme actually showing, resolved against the system preference. */
-export function effectiveTheme() {
-  if (current !== "system") return current;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
 export function initTheme() {
   applyTheme(readTheme(storage()));
   // Another tab changing the choice applies here too.

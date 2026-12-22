@@ -18,10 +18,23 @@ interface Owner {
   pid: number;
   token: string;
 }
+/**
+ * Why a lock naming our own PID is refused rather than recovered: another
+ * container sharing the directory has its own PID 1, so an equal PID never
+ * proves that the owner is gone. Only a person can tell the two apart.
+ */
+export const ownPidHint = (pid: number, path: string) =>
+  pid === process.pid
+    ? `; that is also this process's own PID, so the owner may be another container or an earlier run of this one. Only if nothing else uses this directory, remove ${path} and start again`
+    : "";
 async function owner(path: string): Promise<Owner | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a FIFO planted at the path must not block the open.
+    handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     const stat = await handle.stat();
     if (
       !stat.isFile() ||
@@ -76,6 +89,18 @@ export async function withProcessLock<T>(
   await durableMkdir(dirname(path));
   const lease: Owner = { pid: process.pid, token: randomUUID() },
     deadline = Date.now() + 10000;
+  try {
+    await acquireLock(path, lease, deadline);
+    return await operation();
+  } finally {
+    try {
+      if ((await owner(path))?.token === lease.token) await unlink(path);
+    } catch {
+      /* Release is best-effort; it must not mask the operation result or error. */
+    }
+  }
+}
+async function acquireLock(path: string, lease: Owner, deadline: number) {
   while (true) {
     // Publish a complete owner file atomically so no empty lock is ever visible.
     const temp = `${path}.${lease.token}.tmp`;
@@ -122,16 +147,9 @@ export async function withProcessLock<T>(
       }
     }
     if (Date.now() >= deadline)
-      throw Error("Process lock unavailable; inspect ownership before retry");
+      throw Error(
+        `Process lock unavailable; inspect ownership before retry${previous ? ownPidHint(previous.pid, path) : ""}`,
+      );
     await delay(10);
-  }
-  try {
-    return await operation();
-  } finally {
-    try {
-      if ((await owner(path))?.token === lease.token) await unlink(path);
-    } catch {
-      /* Release is best-effort; it must not mask the operation result or error. */
-    }
   }
 }

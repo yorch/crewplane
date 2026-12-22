@@ -15,6 +15,19 @@ export function readErrorMessage(status, body) {
   return `The request failed (${status}).`;
 }
 
+/**
+ * A failed request in words. The browser's own text ("Failed to fetch") does
+ * not say that the dashboard has probably stopped, nor that the restarted one
+ * prints a new URL: the session is per launch, so this tab cannot reconnect.
+ */
+export function failureText(error) {
+  if (error?.name === "TimeoutError")
+    return "The dashboard did not answer in time.";
+  return error instanceof TypeError
+    ? "Cannot reach the dashboard. It may have stopped; run crewplane dashboard and open the new URL it prints."
+    : (error?.message ?? "The request failed.");
+}
+
 export class ReadError extends Error {
   constructor(status, message) {
     super(message);
@@ -30,8 +43,8 @@ export async function readJson(path, options = {}) {
       cache: "no-store",
       signal: options.signal ?? AbortSignal.timeout(10000),
     });
-  } catch {
-    throw new ReadError(0, "The dashboard server did not answer.");
+  } catch (error) {
+    throw new ReadError(0, failureText(error));
   }
   let body = null;
   try {

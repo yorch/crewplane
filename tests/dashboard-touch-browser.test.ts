@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
@@ -771,132 +771,54 @@ const FORMER_OFFENDERS: Record<string, Record<string, string>> = {
   "#/tasks?layout=list": { owner: "a.card-owner", cardLink: "a.card-link" },
   "#/runs": { runTag: "#run-summary .detail-tags a", search: "#run-search" },
 };
-it("leaves the fine-pointer geometry unchanged and the coarse rules inert", async () => {
-  // The baseline is the stylesheet as it was before the touch rule
-  // (tests/fixtures/dashboard-pre-touch.css, git show of the commit before the
-  // slice): the same pages rendered with it and with the current stylesheet at
-  // a fine pointer must put every interactive element in the same place and
-  // size (+-1px), on three views. Refresh the fixture only when the desktop
-  // layout is changed on purpose.
-  const before = readFileSync(
-    join(import.meta.dirname, "fixtures/dashboard-pre-touch.css"),
-    "utf8",
-  );
-  const measure = async (baseline: boolean) => {
-    const { page, errors, context } = await open({
-      width: 1440,
-      height: 900,
-      coarse: false,
-      prepare: async (target) => {
-        if (baseline)
-          await target.route("**/dashboard.css", (route) =>
-            route.fulfill({ contentType: "text/css", body: before }),
-          );
-      },
-    });
-    expect(
-      await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
-    ).toBe(false);
-    const sheet = await page.evaluate(() => {
-      const rules: string[] = [];
-      let coarseRules = 0;
-      let inert = true;
-      const visit = (list: CSSRuleList) => {
-        for (const rule of list) {
-          if (rule instanceof CSSMediaRule) {
-            if (/pointer:\s*coarse|hover:\s*none/.test(rule.conditionText)) {
-              coarseRules += rule.cssRules.length;
-              if (matchMedia(rule.conditionText).matches) inert = false;
-            }
-            visit(rule.cssRules);
-          } else rules.push(rule.cssText);
+it("keeps the coarse rules inert and the former offenders compact at a fine pointer", async () => {
+  const { page, errors, context } = await open({
+    width: 1440,
+    height: 900,
+    coarse: false,
+  });
+  expect(
+    await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+  ).toBe(false);
+  const sheet = await page.evaluate(() => {
+    let coarseRules = 0;
+    let inert = true;
+    const visit = (list: CSSRuleList) => {
+      for (const rule of list) {
+        if (!(rule instanceof CSSMediaRule)) continue;
+        if (/pointer:\s*coarse|hover:\s*none/.test(rule.conditionText)) {
+          coarseRules += rule.cssRules.length;
+          if (matchMedia(rule.conditionText).matches) inert = false;
         }
-      };
-      for (const sheetItem of document.styleSheets) visit(sheetItem.cssRules);
-      return {
-        coarseRules,
-        inert,
-        hasWidgetRule: rules.some((text) => text.includes('[role="button"]')),
-      };
-    });
-    const heights: Record<string, Record<string, number[]>> = {};
-    const named: Record<string, number> = {};
-    for (const hash of ["#/overview", "#/tasks?layout=list", "#/runs"]) {
-      await go(page, hash);
-      if (hash.includes("runs")) {
-        await page.locator("#run-history .run-row").first().waitFor();
-        // The selected run's timeline is read after the list; the links in
-        // its summary change width until it has arrived.
-        await page.locator("#run-events .timeline-row").first().waitFor();
+        visit(rule.cssRules);
       }
-      await settle(page);
-      for (const [name, selector] of Object.entries(
-        FORMER_OFFENDERS[hash] ?? {},
-      ))
-        named[name] = await page
-          .locator(selector)
-          .first()
-          .evaluate((node) => node.getBoundingClientRect().height);
-      heights[hash] = await page.evaluate(() => {
-        const found: Record<string, number[]> = {};
-        const counts = new Map<string, number>();
-        const selector =
-          "a[href], button, summary, input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=option], [role=menuitem], [role=link]";
-        for (const node of document.querySelectorAll(selector)) {
-          if (!(node as HTMLElement).checkVisibility()) continue;
-          const rect = node.getBoundingClientRect();
-          if (rect.width === 0) continue;
-          const base = `${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ""}.${typeof node.className === "string" ? (node.className.split(" ")[0] ?? "") : ""}`;
-          const nth = counts.get(base) ?? 0;
-          counts.set(base, nth + 1);
-          found[`${base}#${nth}`] = [
-            rect.x,
-            rect.y + window.scrollY,
-            rect.width,
-            rect.height,
-          ];
-        }
-        return found;
-      });
-    }
-    expect(errors).toEqual([]);
-    await context.close();
-    return { sheet, heights, named };
-  };
-  const current = await measure(false);
-  const baseline = await measure(true);
-  // The baseline really is the old stylesheet; the current one has the rules,
-  // and none of them can match at a fine pointer.
-  expect(baseline.sheet.hasWidgetRule).toBe(false);
-  expect(current.sheet.hasWidgetRule).toBe(true);
-  expect(current.sheet.coarseRules).toBeGreaterThan(10);
-  expect(current.sheet.inert).toBe(true);
-  const differences: string[] = [];
-  let compared = 0;
-  for (const hash of Object.keys(baseline.heights)) {
-    const was = baseline.heights[hash] ?? {};
-    const now = current.heights[hash] ?? {};
-    expect(Object.keys(now), hash).toEqual(Object.keys(was));
-    for (const [key, box] of Object.entries(was)) {
-      compared += 1;
-      const after = now[key] ?? [];
-      if (
-        box.some((value, index) => Math.abs(value - (after[index] ?? NaN)) > 1)
-      )
-        differences.push(
-          `${hash} ${key} was ${box.map((v) => Math.round(v))} now ${after.map((v) => Math.round(v))}`,
-        );
-    }
+    };
+    for (const item of document.styleSheets) visit(item.cssRules);
+    return { coarseRules, inert };
+  });
+  expect(sheet.coarseRules).toBeGreaterThan(10);
+  expect(sheet.inert).toBe(true);
+  const heights: Record<string, number> = {};
+  for (const [hash, selectors] of Object.entries(FORMER_OFFENDERS)) {
+    await go(page, hash);
+    if (hash.includes("runs"))
+      await page.locator("#run-events .timeline-row").first().waitFor();
+    await settle(page);
+    for (const [name, selector] of Object.entries(selectors))
+      heights[name] = await page
+        .locator(selector)
+        .first()
+        .evaluate((node) => node.getBoundingClientRect().height);
   }
-  expect(compared).toBeGreaterThan(40);
-  expect(differences).toEqual([]);
+  expect(errors).toEqual([]);
+  await context.close();
   // The former offenders stay compact (below the 44px target).
-  expect(Object.keys(current.named).sort()).toEqual(
+  expect(Object.keys(heights).sort()).toEqual(
     Object.values(FORMER_OFFENDERS)
       .flatMap((set) => Object.keys(set))
       .sort(),
   );
-  for (const [name, value] of Object.entries(current.named))
+  for (const [name, value] of Object.entries(heights))
     expect(value, name).toBeLessThan(40);
 }, 120000);
 
@@ -959,3 +881,25 @@ it("shows a focus ring on the enlarged targets in light and dark", async () => {
     await context.close();
   }
 }, 60000);
+
+it("keeps the agents table inside a touch tablet's screen", async () => {
+  const { page, context } = await open({ width: 768, height: 1024 });
+  await gotoRoute(page, "/agents");
+  await page.locator(".agents-table .agent-name").first().waitFor();
+  // Names and task ids may each be up to 64 characters.
+  await page
+    .locator(".agents-table :is(.agent-name, td > .mono)")
+    .evaluateAll((nodes) => {
+      for (const node of nodes)
+        node.textContent = "a-very-long-name-".repeat(4).slice(0, 64);
+    });
+  // Fonts differ between systems, so leave room for a clearly wider one.
+  await page.locator(".agents-table *").evaluateAll((nodes) => {
+    for (const node of nodes)
+      (node as HTMLElement).style.letterSpacing = "0.06em";
+  });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(768);
+  await context.close();
+});

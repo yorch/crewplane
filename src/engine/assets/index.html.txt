@@ -222,6 +222,9 @@
               <label class="field">Agent<select id="run-lane"><option value="">All agents</option></select></label>
               <label class="field">Harness<select id="run-harness"><option value="">All harnesses</option><option>codex</option><option>pi</option><option>claude</option><option>opencode</option></select></label>
               <label class="field field-grow">Task<input id="run-task" placeholder="Task ID" autocomplete="off" /></label>
+              <div class="toolbar-actions">
+                <button id="runs-clear" class="text-button" type="button" hidden>Clear filters</button>
+              </div>
             </fieldset>
             <div class="runs-split">
               <section class="panel runs-history" aria-labelledby="runs-heading">
@@ -363,7 +366,7 @@
               <span id="audit-note" class="inline-note"></span>
               <details class="info" data-key="info-audit">
                 <summary>How to read the control log</summary>
-                <p>Each row is a command someone queued (from the command line or the dashboard) and the single outcome the supervisor recorded for it. A command is only a request until the supervisor records it; refused, out-of-date and not-applied commands changed nothing. The supervisor keeps only the latest 200 commands.</p>
+                <p>Each row is a command someone queued (from the command line or the dashboard) and the single outcome the supervisor recorded for it. A command is only a request until the supervisor records it; refused, out-of-date and not-applied commands changed nothing. The latest 200 commands load at first; Show older commands reads further back.</p>
               </details>
             </div>
             <div id="audit-split" class="split">
@@ -417,7 +420,7 @@
                 <pre id="milestones" data-scroll-key="milestones"></pre>
               </section>
             </div>
-            <p class="note">Read-only · Reloads task cards, configured project notes and the shared local board every 5 seconds · No external services</p>
+            <p class="note">Task cards, project notes and the shared local board update by themselves while this page is open. No external services are used.</p>
           </section>
         </main>
       </div>

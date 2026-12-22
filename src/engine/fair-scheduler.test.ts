@@ -396,3 +396,47 @@ describe("FAIR-V1 independent deterministic fixtures", () => {
     );
   });
 });
+
+it("does not re-check the pins of a dependency that is already accepted", () => {
+  const depends = (
+    taskId: string,
+    require: "accepted" | "ready",
+    commit: string | null = null,
+  ) => metadata({ dependsOn: [{ taskId, require, commit }] });
+  const middle = task("M", {
+    state: "accepted",
+    acceptedCommit: "m",
+    acceptedSourceCommit: "m",
+    metadata: depends("D", "ready", "old"),
+  });
+  const corrected = task("D", {
+    state: "accepted",
+    acceptedCommit: "new",
+    acceptedSourceCommit: "new",
+  });
+  const upper = task("U", { metadata: depends("M", "accepted") });
+  const input = (tasks: ScheduleTask[]) => fixture([candidate("U")], tasks);
+  expect(reason(input([upper, middle, corrected]), "U")).toBe("SELECTED");
+  // Unfinished work still answers for its own dependencies.
+  expect(
+    reason(
+      input([
+        task("U", { metadata: depends("M", "ready", "m") }),
+        { ...middle, state: "ready", readyCommit: "m" },
+        corrected,
+      ]),
+      "U",
+    ),
+  ).toBe("DEPENDENCY_WAITING");
+  // The direct requirement itself is still exact.
+  expect(
+    reason(
+      input([
+        task("U", { metadata: depends("M", "accepted", "x") }),
+        middle,
+        corrected,
+      ]),
+      "U",
+    ),
+  ).toBe("DEPENDENCY_WAITING");
+});

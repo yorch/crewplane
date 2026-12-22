@@ -14,6 +14,8 @@ import {
   plan,
   requestBody,
 } from "./controls-core.js";
+import { decisionFor, pendingDecisions, requestBlock } from "./decisions.js";
+import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
 import { $, hooks } from "./store.js";
 
@@ -68,6 +70,9 @@ export async function loadControls(force = false) {
   const changed = signature !== view.signature;
   view.signature = signature;
   paintFoot();
+  // The live region must exist, empty, before the first outcome is written to
+  // it: one inserted together with its text may not be announced.
+  if (controlsActive()) feedbackHost();
   if (changed) {
     hooks.render();
     syncRunActions();
@@ -98,7 +103,11 @@ const button = (label, key, handler, className) => {
 const open = (kind, lane, task, runId, key) => {
   const ctx = context(lane, task, runId);
   if (!ctx) return;
-  openDialog(plan(kind, ctx), `control:${key}`);
+  openDialog(
+    plan(kind, ctx),
+    `control:${key}`,
+    kind.startsWith("resolve-") ? decisionFor(lane, ctx) : undefined,
+  );
 };
 const label = (text, task) => (task ? `${text} (${task})` : text);
 
@@ -187,16 +196,22 @@ export function laneControls(lane) {
   return section("Operator controls", ...nodes);
 }
 
-/** Decisions waiting for the operator (Overview attention and Messages). */
-export function decisionBlock() {
-  if (!controlsActive()) return null;
-  const rows = [];
-  for (const lane of view.data.lanes)
-    for (const t of lane.tasks)
-      if (t.verbs.includes("resolve")) rows.push([lane.lane, t]);
+/**
+ * Decisions waiting for the operator (Overview attention and Messages). A page
+ * without controls shows what was asked and where to answer, but no buttons.
+ */
+export function decisionBlock(headingTag = "h3") {
+  const active = controlsActive();
+  const rows = active
+    ? view.data.lanes.flatMap((lane) =>
+        lane.tasks
+          .filter((t) => t.verbs.includes("resolve"))
+          .map((t) => [lane.lane, t]),
+      )
+    : pendingDecisions().map((d) => [d.lane, d]);
   if (!rows.length) return null;
   const box = el("div", undefined, "decision-block");
-  box.append(el("h3", "Decisions waiting for you"));
+  box.append(el(headingTag, "Decisions waiting for you"));
   const list = el("ul", undefined, "control-tasks");
   for (const [lane, t] of rows) {
     const row = el("li", undefined, "control-row");
@@ -206,31 +221,34 @@ export function decisionBlock() {
         `${lane} · ${t.task ?? "coordination"} needs an approval or denial`,
         "control-task",
       ),
+      requestBlock(lane, decisionFor(lane, t)),
     );
-    const buttons = el("span", undefined, "control-actions");
-    for (const [text, kind] of [
-      ["Approve", "resolve-approve"],
-      ["Deny", "resolve-deny"],
-    ]) {
-      buttons.append(
-        button(
-          label(text, t.task),
-          `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`,
-          () =>
-            open(
-              kind,
-              lane,
-              t.task,
-              t.runId,
-              `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`,
-            ),
-        ),
-      );
+    if (active) {
+      const buttons = el("span", undefined, "control-actions");
+      for (const [text, kind] of [
+        ["Approve", "resolve-approve"],
+        ["Deny", "resolve-deny"],
+      ]) {
+        const key = `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`;
+        buttons.append(
+          button(label(text, t.task), key, () =>
+            open(kind, lane, t.task, t.runId, key),
+          ),
+        );
+      }
+      row.append(buttons);
     }
-    row.append(buttons);
     list.append(row);
   }
   box.append(list);
+  if (!active)
+    box.append(
+      el(
+        "p",
+        "This page is read-only. Answer with crewplane resolve, or from the controls URL that crewplane dashboard --controls true prints.",
+        "note",
+      ),
+    );
   return box;
 }
 
@@ -284,14 +302,26 @@ window.addEventListener("crewplane-run-selected", (event) => {
 let dialog = null;
 let returnKey = null;
 let returnTo = null;
+/** What the open dialog still has to do when it closes. */
+let onClosed = null;
+/** Identifies the dialog now shown; a late answer to an earlier one must not touch it. */
+let shown = null;
+// Notes typed but not sent, per action and target, so closing a dialog by
+// mistake loses nothing. Kept in memory only, and dropped once queued.
+const drafts = new Map();
+const draftKey = ({ kind, context: { rev, ...target } }) =>
+  JSON.stringify([kind, target]);
 
 function ensureDialog() {
   if (dialog) return dialog;
   dialog = el("dialog", undefined, "control-dialog");
   dialog.id = "control-dialog";
   dialog.setAttribute("aria-labelledby", "control-title");
-  dialog.setAttribute("aria-describedby", "control-effect");
   dialog.addEventListener("close", () => {
+    // Reopened before this event ran: it now belongs to the newer dialog.
+    if (dialog.open) return;
+    onClosed?.();
+    onClosed = null;
     // The trigger may have been rebuilt by a snapshot; find it again by key.
     const target =
       (returnTo?.isConnected ? returnTo : null) ??
@@ -302,22 +332,7 @@ function ensureDialog() {
     target?.focus({ preventScroll: true });
     returnTo = null;
   });
-  dialog.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab") return;
-    const focusable = [
-      ...dialog.querySelectorAll("button, input, textarea, [href]"),
-    ].filter((n) => !n.disabled && !n.hidden);
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  });
+  dialog.addEventListener("keydown", (event) => trapTab(event, dialog));
   document.body.append(dialog);
   return dialog;
 }
@@ -328,14 +343,17 @@ const factRows = (c) =>
     ["Task", c.task],
     ["Run", c.runId],
     ["Session", c.sessionId],
-    ["Lane revision pinned", c.rev === undefined ? null : String(c.rev)],
+    ["Agent revision pinned", c.rev === undefined ? null : String(c.rev)],
   ].filter(([, value]) => value);
 
-function openDialog(p, key) {
+function openDialog(p, key, decision) {
   const d = ensureDialog();
   if (d.open) return;
   returnKey = key;
   returnTo = document.activeElement;
+  const token = {};
+  shown = token;
+  const showing = () => d.open && shown === token;
   // One id per dialog open: every submit from this dialog, including a retry
   // after a network failure, carries it, so the server queues it at most once.
   const requestId = newRequestId();
@@ -346,7 +364,19 @@ function openDialog(p, key) {
   const facts = el("dl", undefined, "control-facts");
   for (const [term, value] of factRows(p.context))
     facts.append(el("dt", term), el("dd", value));
-  const nodes = [title, effect];
+  const nodes = [title];
+  const described = ["control-effect"];
+  if (p.kind.startsWith("resolve-")) {
+    nodes.push(
+      requestBlock(p.context.lane, decision, {
+        id: "control-request",
+        onLeave: () => d.close(),
+      }),
+    );
+    described.unshift("control-request");
+  }
+  nodes.push(effect);
+  d.setAttribute("aria-describedby", described.join(" "));
   if (facts.children.length) nodes.push(facts);
   let note = null;
   let ack = null;
@@ -362,6 +392,8 @@ function openDialog(p, key) {
     note.id = "control-note";
     note.rows = 4;
     note.maxLength = NOTE_MAX;
+    note.value = drafts.get(draftKey(p)) ?? "";
+    note.addEventListener("input", () => drafts.set(draftKey(p), note.value));
     note.setAttribute("aria-describedby", "control-note-help control-error");
     const help = el(
       "p",
@@ -389,6 +421,11 @@ function openDialog(p, key) {
     typed.type = "text";
     typed.autocomplete = "off";
     typed.spellcheck = false;
+    typed.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      submit();
+    });
     wrap.append(lab, typed);
     nodes.push(wrap);
   }
@@ -406,7 +443,13 @@ function openDialog(p, key) {
   confirm.type = "button";
   const buttons = el("div", undefined, "control-dialog-actions");
   buttons.append(cancel, confirm);
-  nodes.push(error, buttons);
+  const sending = el(
+    "p",
+    "Sending. Closing this does not take the request back; its result appears in the corner of the page.",
+    "note",
+  );
+  sending.hidden = true;
+  nodes.push(sending, error, buttons);
   d.replaceChildren(...nodes);
   const fail = (text, field) => {
     error.textContent = text;
@@ -414,8 +457,55 @@ function openDialog(p, key) {
     field?.setAttribute("aria-invalid", "true");
     field?.focus();
   };
+  // "sending" while the request is in flight, "unknown" when its answer was
+  // lost. Closing the dialog in either state hands the result to the feedback
+  // area, so no outcome is ever dropped.
+  let phase = "idle";
+  let item = null;
+  const moveToFeedback = () => {
+    item ??= addItem(p);
+    return item;
+  };
+  onClosed = () => {
+    if (phase === "sending")
+      moveToFeedback().say(
+        `Sending: ${subject(p)}. Waiting for the dashboard…`,
+      );
+    else if (phase === "unknown") track(p, { id: requestId }, moveToFeedback());
+  };
+  const queued = (answer) => {
+    phase = "done";
+    drafts.delete(draftKey(p));
+    if (showing()) d.close();
+    track(p, answer, moveToFeedback());
+  };
+  const refused = (text) => {
+    phase = "idle";
+    if (showing()) fail(text, null);
+    else moveToFeedback().say(`Not queued: ${subject(p)}. ${text}`, "refused");
+  };
+  const lost = async () => {
+    // The request may have reached the server before the connection failed.
+    // Look for the id in the control log before allowing another attempt.
+    if (showing()) {
+      error.textContent =
+        "The request may not have been queued. Checking the control log…";
+      error.hidden = false;
+      const recorded = await recordedEntry(requestId);
+      if (recorded) return queued({ id: requestId });
+    }
+    phase = showing() ? "unknown" : "done";
+    if (showing())
+      fail(
+        "The request may not have been queued: the dashboard did not answer, and the supervisor has not recorded it. Try again; the retry reuses this request's id, so it cannot be queued twice.",
+        null,
+      );
+    else track(p, { id: requestId }, moveToFeedback());
+  };
   cancel.addEventListener("click", () => d.close());
-  confirm.addEventListener("click", async () => {
+  confirm.addEventListener("click", () => submit());
+  async function submit() {
+    if (phase === "sending") return;
     const form = {
       note: note?.value ?? "",
       ack: ack?.checked === true,
@@ -433,44 +523,41 @@ function openDialog(p, key) {
             : typed;
       return fail(problem, field ?? note);
     }
+    phase = "sending";
     error.hidden = true;
     confirm.disabled = true;
     confirm.setAttribute("aria-busy", "true");
+    // Closing cannot take the request back, so the button must not claim it does.
+    cancel.textContent = "Close";
+    sending.hidden = false;
+    let response = null;
+    let answer = null;
     try {
-      const body = requestBody(p, form, requestId);
-      const response = await controlFetch(body);
-      let answer = null;
-      try {
-        answer = await response.json();
-      } catch {
-        // Non-JSON bodies are described by status alone.
-      }
-      if (!response.ok) return fail(errorText(response.status, answer), null);
-      d.close();
-      track(p, answer);
+      response = await controlFetch(requestBody(p, form, requestId));
+      answer = await response.json();
     } catch {
-      // The request may have reached the server before the connection failed.
-      // Look for the id in the control log before allowing another attempt.
-      error.textContent =
-        "The request may not have been queued. Checking the control log…";
-      error.hidden = false;
-      const entry = await recordedEntry(requestId);
-      if (entry) {
-        d.close();
-        track(p, { id: requestId, afterSeq: 0 });
-        return;
-      }
-      fail(
-        "The request may not have been queued: the dashboard did not answer, and the supervisor has not recorded it. Try again; the retry reuses this request's id, so it cannot be queued twice.",
-        null,
-      );
-    } finally {
-      confirm.disabled = false;
-      confirm.removeAttribute("aria-busy");
+      // No response at all is handled below; a non-JSON body of a refusal is
+      // described by its status alone.
     }
-  });
+    if (!response) await lost();
+    else if (response.ok) queued(answer ?? { id: requestId });
+    else refused(errorText(response.status, answer));
+    confirm.disabled = false;
+    confirm.removeAttribute("aria-busy");
+    cancel.textContent = phase === "unknown" ? "Close" : "Keep as is";
+    sending.hidden = true;
+    // Disabling the button that had focus dropped it.
+    if (showing() && document.activeElement === document.body) confirm.focus();
+  }
   d.showModal();
   (note ?? ack ?? typed ?? cancel).focus();
+  // On a small screen that field lies below what the operator is about to
+  // confirm, and focusing it scrolled the request away: start at the top.
+  if (d.scrollTop > 0) {
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    d.scrollTop = 0;
+  }
 }
 
 /** The control-log entry for a request id, or null when none is recorded (or unreadable). */
@@ -496,6 +583,8 @@ function feedbackHost() {
   host.id = "control-feedback";
   host.setAttribute("role", "status");
   host.setAttribute("aria-live", "polite");
+  // Announce the item that changed, not every item still listed.
+  host.setAttribute("aria-atomic", "false");
   document.body.append(host);
   return host;
 }
@@ -503,48 +592,108 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const subject = (p) =>
   [p.verb, p.context.lane, p.context.task].filter(Boolean).join(" · ");
 
-async function track(p, answer) {
+const MAX_ITEMS = 4;
+const SETTLED_MS = 10000;
+const isSettled = (node) => ["applied", "noop"].includes(node.dataset.outcome);
+
+/** One line in the feedback area, kept until its outcome is known. */
+function addItem(p) {
   const host = feedbackHost();
-  const item = el("div", undefined, "control-item");
+  const node = el("div", undefined, "control-item");
   const text = el("span", undefined, "control-item-text");
   const dismiss = el("button", "Dismiss", "control-button");
   dismiss.type = "button";
-  dismiss.addEventListener("click", () => item.remove());
-  item.append(text, dismiss);
-  host.append(item);
-  while (host.children.length > 4) host.firstElementChild.remove();
-  const waiting = `Queued: ${subject(p)}. Waiting for the supervisor to record the outcome…`;
-  text.textContent = answer?.warning ? `${waiting} ${answer.warning}` : waiting;
-  const id = answer?.id;
+  dismiss.setAttribute("aria-label", `Dismiss: ${subject(p)}`);
+  dismiss.addEventListener("click", () => {
+    const next = node.nextElementSibling ?? node.previousElementSibling;
+    node.remove();
+    (next?.querySelector("button") ?? $("view-title"))?.focus({
+      preventScroll: true,
+    });
+  });
+  node.append(text, dismiss);
+  host.append(node);
+  // Only what was applied may make room: it is in the control log, while a
+  // refusal or a pending command may be recorded nowhere else.
+  while (host.children.length > MAX_ITEMS) {
+    const oldest = [...host.children].find(isSettled);
+    if (!oldest) break;
+    oldest.remove();
+  }
+  return {
+    node,
+    say(message, outcome) {
+      text.textContent = message;
+      if (!outcome) return;
+      node.dataset.outcome = outcome;
+      if (isSettled(node)) expire(node);
+    },
+  };
+}
+/** Clears a settled item after a while, but never one that is being read. */
+function expire(node) {
+  setTimeout(() => {
+    if (!node.isConnected) return;
+    if (
+      document.hidden ||
+      anyDialogOpen() ||
+      node.matches(":hover, :focus-within")
+    )
+      expire(node);
+    else node.remove();
+  }, SETTLED_MS);
+}
+
+/** Entries after `after`, or null when the log cannot be read. */
+async function logAfter(after) {
+  try {
+    const response = await window.crewplaneFetch(
+      `/api/control-log?after=${after}&limit=200`,
+      { cache: "no-store", signal: AbortSignal.timeout(8000) },
+    );
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * Follows a request to its recorded outcome. Without an `afterSeq` the answer
+ * was lost, so whether the command was queued at all is not known either.
+ */
+async function track(p, answer, item) {
+  const id = answer.id;
+  const known = Number.isSafeInteger(answer.afterSeq);
+  const waiting = known
+    ? `Queued: ${subject(p)}. Waiting for the supervisor to record the outcome…`
+    : `${subject(p)} — the dashboard did not confirm this command. Checking whether the supervisor recorded it…`;
+  item.say(answer.warning ? `${waiting} ${answer.warning}` : waiting);
   const deadline = Date.now() + 30000;
-  let after = Number.isSafeInteger(answer?.afterSeq) ? answer.afterSeq : 0;
-  while (id && Date.now() < deadline && item.isConnected) {
+  let after = answer.afterSeq;
+  while (Date.now() < deadline && item.node.isConnected) {
     await sleep(600);
-    try {
-      for (let page = 0; page < 3; page++) {
-        const response = await window.crewplaneFetch(
-          `/api/control-log?after=${after}&limit=200`,
-          { cache: "no-store", signal: AbortSignal.timeout(8000) },
-        );
-        if (!response.ok) break;
-        const log = await response.json();
-        const entry = log.entries.find((e) => e.id === id);
-        if (entry) {
-          text.textContent = `${subject(p)} — ${explainOutcome(entry)}`;
-          item.dataset.outcome = entry.outcome;
-          loadControls(true);
-          refresh();
-          return;
-        }
-        if (!log.hasMore) break;
-        after = log.nextAfter ?? after;
-      }
-    } catch {
-      // Keep polling until the deadline.
+    let entry = known ? null : await recordedEntry(id);
+    for (let page = 0; known && !entry && page < 3; page++) {
+      const log = await logAfter(after);
+      if (!log) break;
+      entry = log.entries.find((e) => e.id === id);
+      if (!log.hasMore) break;
+      after = log.nextAfter ?? after;
+    }
+    if (entry) {
+      // Delivered after all: offering the same note again would queue a copy.
+      if (["applied", "noop"].includes(entry.outcome))
+        drafts.delete(draftKey(p));
+      item.say(`${subject(p)} — ${explainOutcome(entry)}`, entry.outcome);
+      loadControls(true);
+      refresh();
+      return;
     }
   }
-  if (item.isConnected)
-    text.textContent = `${subject(p)} — still queued after 30 seconds. The supervisor may not be running; if it is started later this command is refused as out of date.`;
+  item.say(
+    known
+      ? `${subject(p)} — still queued after 30 seconds. The supervisor may not be running; if it is started later this command is refused as out of date.`
+      : `${subject(p)} — no outcome was recorded within 30 seconds. The command may never have been queued. Check the agent and the control log before you try again.`,
+  );
 }
 
 /** Wire once from the dashboard entry point. */

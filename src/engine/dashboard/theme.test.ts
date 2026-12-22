@@ -125,6 +125,10 @@ const pairs: [string, string, number][] = [
   ["--sidebar-accent", "--sidebar-active", GRAPHIC],
   ["--dot-ok", "--sidebar-2", GRAPHIC],
   ["--dot-bad", "--sidebar-2", GRAPHIC],
+  // Text fields: the border is all that sets them off from their surface.
+  ["--input-border", "--surface", GRAPHIC],
+  ["--input-border", "--surface-2", GRAPHIC],
+  ["--input-border", "--bg", GRAPHIC],
   ["--danger-edge", "--surface", GRAPHIC],
   ["--danger-edge", "--danger-row", GRAPHIC],
   ["--warn-edge", "--surface", GRAPHIC],
@@ -233,4 +237,17 @@ it("print styles hide the chrome and keep tables", () => {
   expect(print).not.toContain("!important");
   expect(print).not.toMatch(/\btable\b[^{]*\{[^}]*display:\s*none/);
   expect(print).toContain("thead");
+});
+
+it("sets text field borders and placeholders from tokens the ratios above cover", () => {
+  const css = read("dashboard.css");
+  expect(block(css, "::placeholder")).toMatch(
+    /color: var\(--muted\);\s+opacity: 1;/,
+  );
+  expect(block(css, "\ninput,\nselect {\n  width")).toContain(
+    "var(--input-border)",
+  );
+  expect(block(css, ".control-field textarea")).toContain(
+    "var(--input-border)",
+  );
 });

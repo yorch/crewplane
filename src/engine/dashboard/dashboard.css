@@ -64,9 +64,13 @@ input,
 select {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+}
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 /* Zero specificity, so the coarse-pointer 44px rule below can raise them. */
 :where(input, select) {
@@ -208,11 +212,10 @@ html {
   font-weight: 600;
 }
 .connection-time {
-  overflow: hidden;
   color: var(--sidebar-muted);
   font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .icon-button {
   display: inline-flex;
@@ -974,11 +977,28 @@ details.info p {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.agents-table tr.is-selected td {
-  background: var(--accent-weak);
+/* Beside an open detail pane the table is narrow, and the pane repeats both. */
+.split.has-detail .agents-table [data-label="Model"],
+.split.has-detail .agents-table [data-label="Harness"] {
+  display: none;
 }
 .agent-name {
   font-weight: 600;
+}
+/* One line per name in the table; the cards of a narrow screen wrap instead. */
+@media (min-width: 721px) {
+  .agents-table .agent-name,
+  .agents-table td > .mono {
+    display: inline-block;
+    white-space: nowrap;
+    max-width: min(24ch, 13vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+}
+.agents-table tr.is-selected td {
+  background: var(--accent-weak);
 }
 .pair {
   display: grid;
@@ -1247,6 +1267,10 @@ details.info p {
   }
   .split.has-detail > .split-main,
   .split:not(.has-detail) > .detail-pane {
+    display: none;
+  }
+  /* The list is hidden, so its filters and count would only push the detail down. */
+  .view:has(> .split.has-detail) > :is(.toolbar, .view-meta, .field-help) {
     display: none;
   }
   .close-link .icon:first-child,
@@ -2276,6 +2300,10 @@ a.control-button:hover {
   background: var(--danger-solid);
   color: var(--on-accent);
 }
+.control-dialog-actions .control-button.danger:hover:not(:disabled) {
+  background: var(--danger-solid);
+  text-decoration: underline;
+}
 .instance-hold {
   display: flex;
   flex-wrap: wrap;
@@ -2306,6 +2334,7 @@ a.control-button:hover {
 }
 .control-tasks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin: 12px 0 0;
   padding: 0;
@@ -2321,6 +2350,11 @@ a.control-button:hover {
 .control-task {
   overflow-wrap: anywhere;
 }
+.control-row button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .decision-block {
   margin-bottom: 14px;
   padding: 10px 12px;
@@ -2328,9 +2362,46 @@ a.control-button:hover {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.decision-block h3 {
+.decision-block > :is(h2, h3) {
   margin: 0 0 4px;
   font-size: 14px;
+}
+.agent-request {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warn-edge);
+  background: var(--surface);
+}
+.control-dialog .agent-request {
+  background: var(--surface-2);
+}
+.agent-request > * {
+  margin: 0;
+}
+.agent-request .agent-request-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agent-request .agent-request-text {
+  max-height: 14rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.agent-callout {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-soft-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.agent-callout-reason {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .run-actions:not(:empty) {
   margin: 8px 0;
@@ -2375,7 +2446,7 @@ a.control-button:hover {
   width: 100%;
   min-height: 88px;
   padding: 8px 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
@@ -2418,9 +2489,8 @@ a.control-button:hover {
   display: grid;
   gap: 8px;
   width: min(420px, calc(100vw - 32px));
-}
-.control-feedback:empty {
-  display: none;
+  max-height: 50vh;
+  overflow-y: auto;
 }
 .control-item {
   display: flex;

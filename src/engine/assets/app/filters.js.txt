@@ -11,7 +11,8 @@ export function syncClear(view) {
 }
 function clearFilters(view) {
   const updates = {};
-  for (const key of CLEARABLE[view].keys) updates[key] = undefined;
+  const { keys, reset = [] } = CLEARABLE[view];
+  for (const key of [...keys, ...reset]) updates[key] = undefined;
   setRouteParams(updates);
   applyControls();
   $(CLEARABLE[view].focus)?.focus({ preventScroll: true });

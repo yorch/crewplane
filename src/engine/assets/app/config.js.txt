@@ -126,6 +126,12 @@ export const CLEARABLE = {
   messages: { keys: ["q", "agent", "phase"], focus: "message-search" },
   evidence: { keys: ["task", "run"], focus: "evidence-task" },
   audit: { keys: ["outcome", "issuer", "lane"], focus: "audit-outcome" },
+  // The selected run belongs to the filtered list, so it is reset with it.
+  runs: {
+    keys: ["lane", "harness", "task"],
+    focus: "run-task",
+    reset: ["run"],
+  },
 };
 export const MAX_PARAM_LENGTH = 256;
 export const MAX_HASH_LENGTH = 2048;

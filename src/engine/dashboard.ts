@@ -39,11 +39,11 @@ import {
   dashboardVerbs,
   fingerprint,
   isHalting,
+  maxCommandBytes,
   parseControlRequest,
   pendingDuplicate,
   pendingWidening,
   sameRecordedSubject,
-  wideningVerbs,
 } from "./dashboard/controls.ts";
 import {
   createEvidenceCounter,
@@ -229,10 +229,11 @@ export function createDashboard(
         const chunks: Buffer[] = [];
         for await (const chunk of request) {
           size += (chunk as Buffer).length;
-          if (size > 4096) {
-            response.writeHead(413).end("Too large");
-            return;
-          }
+          if (size > maxCommandBytes)
+            return reply(413, {
+              error: "The control request is too large.",
+              code: "BODY_TOO_LARGE",
+            });
           chunks.push(chunk as Buffer);
         }
         let body: unknown;
@@ -363,7 +364,7 @@ export function createDashboard(
               primaryRoot: identity.primary,
               gitCommon: identity.common,
             },
-            { narrowing: !wideningVerbs.has(value.action) },
+            { narrowing: halting },
           );
         const directory = join(controlDir, "commands");
         await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -582,17 +583,19 @@ export function createDashboard(
           const query = parseControlLogQuery(url.searchParams);
           if (!query)
             return json({ error: "Invalid control-log request" }, 400);
+          const { state, missing } = await readRuntime(root);
           return json(
             await controlLogView(
-              (await readRuntime(root)).state,
+              state,
               query,
               historyReaderFor(controlDirectory(root)),
+              missing.state,
             ),
           );
         }
         if (url.pathname === "/api/usage") {
           if (url.search) return json({ error: "Invalid usage request" }, 400);
-          const { state, config } = await readRuntime(root);
+          const { state, config, missing } = await readRuntime(root);
           let traces: TraceCoverage | null = null;
           try {
             const store = await getTraces();
@@ -622,7 +625,7 @@ export function createDashboard(
           } catch {
             traces = null;
           }
-          return json(usageView(state, config, traces));
+          return json(usageView(state, config, traces, Date.now(), missing));
         }
       }
       if (request.url === "/api/snapshot") {
@@ -742,12 +745,25 @@ export function createDashboard(
             /^qa_[a-f0-9]{32}$/.test(parts[4] ?? "") &&
             parts[3] === "runs"
           ) {
-            result = await store.manifest(parts[4] ?? "");
+            const manifest = url.search
+              ? undefined
+              : await store.manifest(parts[4] ?? "");
+            if (!manifest) {
+              response
+                .writeHead(manifest === null ? 404 : 400)
+                .end(manifest === null ? "Not found" : "Invalid request");
+              return;
+            }
+            result = manifest;
           } else if (
             parts.length === 5 &&
             /^ev_[a-f0-9]{32}$/.test(parts[4] ?? "") &&
             parts[3] === "artifacts"
           ) {
+            if (url.search) {
+              response.writeHead(400).end("Invalid request");
+              return;
+            }
             const artifact = await store.read(parts[4] ?? "");
             if (!artifact) {
               response.writeHead(404).end("Not found");
@@ -789,7 +805,16 @@ export function createDashboard(
         try {
           const store = await getTraces();
           let value: unknown;
+          const only = (...allowed: string[]) => {
+            const keys = [...url.searchParams.keys()];
+            if (
+              new Set(keys).size !== keys.length ||
+              keys.some((key) => !allowed.includes(key))
+            )
+              throw Error("Invalid parameters");
+          };
           if (url.pathname === "/api/runs") {
+            only("task", "lane", "harness", "before", "limit");
             const task = url.searchParams.get("task");
             if (task && !validTaskId(task)) throw Error("Invalid task");
             const lane = url.searchParams.get("lane"),
@@ -804,21 +829,32 @@ export function createDashboard(
               ...(before ? { before } : {}),
               limit: number("limit", 20),
             });
-          } else if (parts.length === 4 && traceIdPattern.test(parts[3] ?? ""))
+          } else if (
+            parts.length === 4 &&
+            traceIdPattern.test(parts[3] ?? "")
+          ) {
+            only("after", "limit");
             value = await store.tail(
               parts[3] ?? "",
               number("after", 0),
               number("limit", 100),
             );
-          else {
+          } else {
             response.writeHead(404).end("Not found");
             return;
           }
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify(value));
-        } catch {
+        } catch (error) {
+          // A missing run is 404 and any other file system failure is the
+          // outer 503; only the rest is the client's error.
+          const { code } = error as NodeJS.ErrnoException;
+          const missing = code === "ENOENT";
+          if (!missing && /^E[A-Z0-9]+$/.test(code ?? "")) throw error;
           response
-            .writeHead(400, { "Content-Type": "application/json" })
+            .writeHead(missing ? 404 : 400, {
+              "Content-Type": "application/json",
+            })
             .end(
               JSON.stringify({ error: "Run unavailable or invalid request" }),
             );

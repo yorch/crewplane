@@ -819,7 +819,8 @@ describe("GET /api/usage", () => {
       input: null,
       output: null,
     });
-    expect(body.coverage.counters.state).toBe("unavailable");
+    // No supervisor has run here: absent, which is not the same as unreadable.
+    expect(body.coverage.counters.state).toBe("missing");
     expect(body.coverage.ledger.connected).toBe(false);
     expect(body.window.bucketStarts).toHaveLength(24);
   });
@@ -1402,6 +1403,36 @@ describe("GET /api/events", () => {
 
   it("takes no query parameters", async () => {
     expect(await raw("/api/events?x=1", auth)).toBe(404);
+  });
+});
+
+describe("run and evidence route errors", () => {
+  const unknownRun = "1794100000009-00000000-0000-4000-8000-000000000009";
+  const unknownEvidence = `qa_${"0".repeat(32)}`;
+  it("refuses unknown or repeated parameters with 400", async () => {
+    for (const path of [
+      "/api/runs?bogus=1",
+      "/api/runs?limit=1&limit=2",
+      `/api/runs/${unknownRun}?bogus=1`,
+      `/api/runs/${unknownRun}?after=1&after=2`,
+      `/api/evidence/runs/${unknownEvidence}?bogus=1`,
+      `/api/evidence/artifacts/ev_${"0".repeat(32)}?bogus=1`,
+    ])
+      expect((await get(path)).status, path).toBe(400);
+  });
+  it("answers 404 for a run that does not exist and 503 when it cannot be read", async () => {
+    expect((await get(`/api/runs/${unknownRun}`)).status).toBe(404);
+    expect((await get(`/api/evidence/runs/${unknownEvidence}`)).status).toBe(
+      404,
+    );
+    // A link where the metadata file belongs: an I/O failure (ELOOP).
+    const path = join(store, "operational-traces", `${unknownRun}.meta.json`);
+    symlinkSync("elsewhere", path);
+    try {
+      expect((await get(`/api/runs/${unknownRun}`)).status).toBe(503);
+    } finally {
+      rmSync(path, { force: true });
+    }
   });
 });
 

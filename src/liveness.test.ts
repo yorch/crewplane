@@ -1,6 +1,18 @@
+import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   isProcessAlive,
+  onlyZombies,
   probeDetail,
   probeProcess,
   validPid,
@@ -35,3 +47,92 @@ it("reports the running process alive and never signals invalid pids", () => {
   expect(validPid(process.pid)).toBe(true);
   expect(kill).not.toHaveBeenCalled();
 });
+
+/** A synthetic /proc: `[pid, state, group, threads]` per process. */
+function fakeProc(
+  processes: Array<[number, string, number, number]>,
+  self = process.pid,
+) {
+  const proc = mkdtempSync(join(tmpdir(), "crewplane-proc-"));
+  symlinkSync(String(self), join(proc, "self"));
+  for (const [pid, state, group, threads] of processes) {
+    mkdirSync(join(proc, String(pid)));
+    writeFileSync(
+      join(proc, String(pid), "stat"),
+      `${pid} (odd) name (x) ${state} 1 ${group} ${group} 0 -1 0 0 0 0 0 0 0 0 0 20 0 ${threads} 0 99 0`,
+    );
+  }
+  return proc;
+}
+
+it.runIf(process.platform === "linux")(
+  "counts a group as gone only when /proc proves every member is an exited zombie",
+  () => {
+    const init: [number, string, number, number] = [1, "S", 1, 1];
+    const check = (
+      processes: Array<[number, string, number, number]>,
+      self?: number,
+    ) => {
+      const proc = fakeProc(processes, self);
+      try {
+        return onlyZombies(500, proc);
+      } finally {
+        rmSync(proc, { recursive: true, force: true });
+      }
+    };
+    expect(check([init, [500, "Z", 500, 1], [501, "X", 500, 0]])).toBe(true);
+    expect(check([init, [500, "Z", 500, 1], [501, "S", 500, 1]])).toBe(false);
+    // An exited main thread reads as Z while other threads still run.
+    expect(check([init, [500, "Z", 500, 2]])).toBe(false);
+    // No visible member, hidden processes or a foreign PID namespace: no proof.
+    expect(check([init])).toBe(false);
+    expect(check([[500, "Z", 500, 1]])).toBe(false);
+    expect(check([init, [500, "Z", 500, 1]], 424242)).toBe(false);
+    // An unreadable member is doubt, not absence.
+    const proc = fakeProc([init, [500, "Z", 500, 1]]);
+    mkdirSync(join(proc, "501"));
+    expect(onlyZombies(500, proc)).toBe(false);
+    rmSync(proc, { recursive: true, force: true });
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "reports a real group of unreaped zombies dead and one with a live member alive",
+  async () => {
+    // The shell becomes a sleeper that never reaps the group leader it started.
+    const start = (script: string) =>
+      spawn("sh", ["-c", `setsid sh -c '${script}' & echo $!; exec sleep 30`], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    const groupOf = (child: ReturnType<typeof start>) =>
+      new Promise<number>((resolve) =>
+        child.stdout?.once("data", (text) => resolve(Number(text))),
+      );
+    const zombie = start("exit 0");
+    const live = start("sleep 30 & exit 0");
+    const [dead, held] = await Promise.all([groupOf(zombie), groupOf(live)]);
+    try {
+      // A group that setsid has not created yet reads as dead too, so wait
+      // until each leader has exited inside its own group.
+      const leader = (group: number) => {
+        const stat = readFileSync(`/proc/${group}/stat`, "utf8");
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        return { state: fields[0], group: Number(fields[2]) };
+      };
+      await vi.waitFor(() => {
+        for (const group of [dead, held])
+          expect(leader(group)).toEqual({ state: "Z", group });
+      }, 5000);
+      // One scan may prove nothing (any process exiting meanwhile is doubt), so
+      // ask again, as the supervisor does.
+      await vi.waitFor(() => expect(probeProcess(-dead)).toBe("dead"), 5000);
+      // Signal 0 alone still sees the unreaped group.
+      expect(probeDetail(-dead).state).toBe("alive");
+      expect(probeProcess(-held)).toBe("alive");
+    } finally {
+      process.kill(-held, "SIGKILL");
+      zombie.kill("SIGKILL");
+      live.kill("SIGKILL");
+    }
+  },
+);

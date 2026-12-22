@@ -322,18 +322,21 @@ export function evaluateWatchdog(
     )
       add("config-mismatch");
     for (const q of input.queue) {
+      // Waiting starts at the later of the last run and the enqueue.
+      const waited = Math.max(q.lastProgressAt ?? -1, q.since ?? -1);
+      const waitingSince = waited < 0 ? null : waited;
       if (!["eligible", "review", "failed"].includes(q.state))
         add(`wait-${q.state}`, q.id, q.since);
       else if (q.state === "failed") add("task-failed", q.id, q.since);
       else if (
-        old(q.lastProgressAt ?? q.since) &&
+        old(waitingSince) &&
         (q.state === "review" ||
           (input.availableCapacity !== null && input.availableCapacity > 0))
       )
         add(
           q.state === "review" ? "review-stalled" : "eligible-stalled",
           q.id,
-          q.lastProgressAt ?? q.since,
+          waitingSince,
         );
     }
     if (old(input.coordinator.oldestUnhandledAt))

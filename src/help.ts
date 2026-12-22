@@ -65,3 +65,36 @@ next invocation. Automatic updates never run during long-lived commands or
 while any supervisor is live. Disable with CREWPLANE_NO_AUTO_UPDATE=1 or
 CREWPLANE_UPDATE=off; see docs/USAGE.md for the remaining update settings.
 `;
+
+export const controlVerbs = [
+  "pause",
+  "resume",
+  "retry",
+  "nudge",
+  "stop",
+  "rollout",
+  "resolve",
+  "cancel",
+];
+const paragraph = (start: string) => {
+  const from = help.indexOf(start);
+  return help.slice(from, help.indexOf("\n\n", from));
+};
+/** One command's forms, cut from `help` so the two cannot drift; null if unknown. */
+export function commandHelp(command: string): string | null {
+  const commands = help.slice(
+    help.indexOf("  init"),
+    help.indexOf("  --help | --version"),
+  );
+  // An entry is a line indented by two spaces plus its deeper continuations.
+  const entries = commands
+    .split(/\n(?= {2}\S)/)
+    .filter((entry) =>
+      /^ {2}(\S+)/.exec(entry)?.[1]?.split("|").includes(command),
+    );
+  if (!entries.length) return null;
+  const notes = controlVerbs.includes(command)
+    ? `\n\n${paragraph("Control verbs also accept")}`
+    : "";
+  return `Usage: crewplane [--project PATH] ${command}\n${entries.join("\n").trimEnd()}${notes}`;
+}

@@ -12,8 +12,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
+import { discoverProject } from "../project.ts";
 import type { Control } from "./control-policy.ts";
-import { parseControlRequest } from "./dashboard/controls.ts";
+import { controlsView, parseControlRequest } from "./dashboard/controls.ts";
 import { createDashboard, newSessionToken } from "./dashboard.ts";
 import { serve } from "./supervisor.ts";
 
@@ -594,10 +595,80 @@ describe("pins and notes", () => {
     const big = await fetch(`${url}/api/control`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ action: "nudge", text: "x".repeat(5000) }),
+      body: JSON.stringify({ action: "nudge", text: "x".repeat(20000) }),
     });
     expect(big.status).toBe(413);
+    expect(await big.json()).toMatchObject({ code: "BODY_TOO_LARGE" });
     expect(queued()).toEqual([]);
+  });
+  // Three UTF-8 bytes per character, and six JSON bytes per control character.
+  it.each([
+    ["CJK", "\u4e2d".repeat(2000)],
+    ["control-character", "\u0001".repeat(2000)],
+  ])("accepts a full-length %s note", async (_name, text) => {
+    clear();
+    const own = await another({ controls, session });
+    try {
+      const response = await own.post({
+        action: "nudge",
+        lane: "builder",
+        text,
+        requestId: uuid(),
+      });
+      expect(response.status).toBe(200);
+      expect(queued().map((q) => q.value.text)).toEqual([text]);
+    } finally {
+      await own.close();
+    }
+  });
+  it("sees a queued command with a long note when comparing halts", async () => {
+    clear();
+    const own = await another({ controls, session });
+    try {
+      const halt = { action: "pause", lane: "builder" };
+      expect((await own.post(halt)).status).toBe(200);
+      const nudge = await own.post({
+        action: "nudge",
+        lane: "builder",
+        text: "\u0001".repeat(2000),
+        requestId: uuid(),
+      });
+      expect(nudge.status).toBe(200);
+      // Something else was queued in between, so the second pause is not a repeat.
+      expect((await own.post(halt)).status).toBe(200);
+      expect(queued()).toHaveLength(3);
+    } finally {
+      await own.close();
+    }
+  });
+  // A store without its marker may belong to another checkout: like the CLI,
+  // only the halting verbs still go through.
+  it("refuses to nudge through a missing store binding, but still halts", async () => {
+    clear();
+    const own = await another({ controls, session });
+    const marker = join(discoverProject(root).store, "control-binding.json");
+    const pause = { action: "pause", lane: "builder" };
+    try {
+      expect((await own.post(pause)).status).toBe(200);
+      const saved = readFileSync(marker);
+      rmSync(marker);
+      clear();
+      try {
+        const nudge = await own.post({
+          action: "nudge",
+          lane: "builder",
+          text: "hello",
+          requestId: uuid(),
+        });
+        expect(nudge.status).toBe(503);
+        expect(queued()).toEqual([]);
+        expect((await own.post(pause)).status).toBe(200);
+      } finally {
+        writeFileSync(marker, saved, { mode: 0o600 });
+      }
+    } finally {
+      await own.close();
+    }
   });
 });
 
@@ -877,6 +948,43 @@ describe("no supervisor", () => {
 });
 
 describe("capability block", () => {
+  it("keeps actionable records when a lane has more than it lists", () => {
+    const at = (n: number) =>
+      new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+    const entry = (task: string, n: number, extra: object) =>
+      record({ key: `builder:${task}`, task, startedAt: at(n), ...extra });
+    const idle = Array.from({ length: 60 }, (_, i) =>
+      entry(`CP-${200 + i}`, 10 + i, { status: "idle" }),
+    );
+    // Inserted last and older than every idle record.
+    const actionable = [
+      entry("CP-101", 1, { status: "running", runId: run }),
+      entry("CP-102", 2, { pauseKind: "decision", pauseId }),
+      entry("CP-103", 3, {
+        status: "idle",
+        cleanupUnverified: true,
+        runId: run,
+      }),
+    ];
+    const records = Object.fromEntries(
+      [...idle, ...actionable].map((r) => [(r as { key: string }).key, r]),
+    );
+    const view = controlsView(
+      true,
+      state({ records }) as never,
+      { lanes: { builder: lane() } } as never,
+      { running: true },
+    ) as { lanes: Array<{ tasks: Array<{ task: string; verbs: string[] }> }> };
+    const tasks = view.lanes[0]?.tasks ?? [];
+    expect(tasks).toHaveLength(50);
+    const verbs = Object.fromEntries(tasks.map((t) => [t.task, t.verbs]));
+    expect(verbs["CP-101"]).toContain("cancel");
+    expect(verbs["CP-102"]).toContain("resolve");
+    expect(verbs["CP-103"]).toContain("retry-confirm-cleanup");
+    // The rest of the list is the newest of the others.
+    expect(verbs["CP-259"]).toBeDefined();
+    expect(verbs["CP-200"]).toBeUndefined();
+  });
   it("derives per-lane verbs and pins from the persisted state", async () => {
     writeRuntime(
       state({

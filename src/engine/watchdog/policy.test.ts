@@ -87,6 +87,20 @@ describe("watchdog independent expectations", () => {
       recovery: "none",
     });
   });
+  it("ages newly queued work from when it was queued, not from an old run", () => {
+    const input = fixture();
+    input.availableCapacity = 1;
+    input.queue = [
+      {
+        id: "job",
+        lane: "B",
+        state: "eligible",
+        since: 899000,
+        lastProgressAt: 0,
+      },
+    ];
+    expect(codes(input)).toEqual([]);
+  });
   it("does not infer progress or capacity from live processes", () => {
     const input = fixture();
     input.children = [{ pid: 432, alive: "alive" }];

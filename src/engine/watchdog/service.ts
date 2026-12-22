@@ -17,7 +17,7 @@ import {
   readPrivateFile,
 } from "../../io.ts";
 import { probeDetail } from "../../liveness.ts";
-import { withProcessLock } from "../../process-lock.ts";
+import { ownPidHint, withProcessLock } from "../../process-lock.ts";
 import type {
   WatchdogInput,
   WatchdogNotice,
@@ -111,7 +111,9 @@ async function run(
             throw Error("Watchdog lease unavailable");
           const owner = probeDetail(previous.pid);
           if (owner.state === "alive")
-            throw Error("Watchdog lease unavailable");
+            throw Error(
+              `Watchdog lease unavailable${ownPidHint(previous.pid, lease)}`,
+            );
           if (owner.state === "unknown")
             throw Error(`Watchdog lease unavailable (${owner.code})`);
           await unlink(ownerPath);
@@ -159,13 +161,12 @@ async function run(
       // Snapshot freshness is distinct from evaluation/scheduling time. Keep all
       // observed event timestamps intact, but never schedule from cached input.now.
       result = evaluateWatchdog({ ...input, now }, previous, options.settings);
-      if (
-        previous?.nextCheckAt !== null &&
-        previous?.nextCheckAt !== undefined &&
-        now < previous.nextCheckAt
-      ) {
+      // A schedule further ahead than one interval means the wall clock was
+      // set back; check now rather than sleep until it catches up.
+      const wait = (previous?.nextCheckAt ?? now) - now;
+      if (wait > 0 && wait <= options.settings.intervalMs) {
         if (once) return null;
-        await clock.sleep(previous.nextCheckAt - now, options.signal);
+        await clock.sleep(wait, options.signal);
         continue;
       }
       // Persist attempted effects before calling the controller. A crash never resets cooldown/backoff.

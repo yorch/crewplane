@@ -70,12 +70,14 @@ const count = (n: number | undefined) =>
   Number.isSafeInteger(n) && (n ?? -1) >= 0 ? n : null;
 
 // Explicit projection: never forward config, notices, summaries or raw run logs.
+// The one summary the dashboard shows is a waiting decision's (decisions.ts).
 export function projectHeadless(
   config: Config | null,
   value: State | null,
   now = Date.now(),
   alive: (pid: number) => boolean | null = () => null,
   knownAgents: string[] = [],
+  acceptedTasks: ReadonlySet<string> = new Set(),
 ) {
   const fresh =
     value &&
@@ -162,9 +164,25 @@ export function projectHeadless(
       const records = Object.values(value?.records ?? {}).filter(
         (r) => r.lane === lane,
       );
-      const r = records.sort((a, b) =>
+      records.sort((a, b) =>
         (b.startedAt ?? "").localeCompare(a.startedAt ?? ""),
-      )[0];
+      );
+      // What the lane is doing now, else what still needs an operator (any
+      // paused record, as the controls view counts it), else its last run. A
+      // pause left on an accepted task needs nobody, unless its processes may
+      // still be alive (which blocks the lane, as in the controls view).
+      const paused = (r: (typeof records)[number]) =>
+        r.status === "paused" &&
+        (r.cleanupUnverified === true ||
+          !!r.pid ||
+          !!r.processGroupId ||
+          !r.task ||
+          !acceptedTasks.has(r.task));
+      const r =
+        records.find((r) => r.status === "running") ??
+        records.find(paused) ??
+        records[0];
+      const waiting = r !== undefined && paused(r);
       const enabled = config?.lanes[lane]?.enabled ?? false;
       const held =
         value?.instanceHeld === true || (value?.held?.includes(lane) ?? false);
@@ -179,8 +197,11 @@ export function projectHeadless(
         entry?.reason && /^[A-Z_]{1,64}$/.test(entry.reason)
           ? entry.reason
           : null;
+      // The scheduler's cap: the lane's own, else the global one.
       const hourly = hasLoadedBudgets
-        ? (budgets?.maxRunsPerHour ?? null)
+        ? (finite(config?.lanes[lane]?.maxRunsPerHour) ??
+          budgets?.maxRunsPerHour ??
+          null)
         : null;
       const rateLimited = hourly !== null && runs.length >= hourly;
       const next = rateLimited ? runs[runs.length - hourly] : undefined;
@@ -189,7 +210,7 @@ export function projectHeadless(
           ? fresh && value?.running && processAlive === true
             ? "running"
             : "stale"
-          : held || r?.status === "paused"
+          : held || waiting
             ? "paused"
             : !enabled
               ? "standby"
@@ -204,7 +225,7 @@ export function projectHeadless(
             ? "STOPPED"
             : held
               ? "LANE_HELD"
-              : r?.status === "paused"
+              : waiting
                 ? "FAILURE_PAUSED"
                 : rateLimited
                   ? "RATE_LIMITED"
@@ -292,6 +313,7 @@ export async function readIntentionalStop(
 export async function readHeadless(
   control: string,
   knownAgents: string[] = [],
+  acceptedTasks: ReadonlySet<string> = new Set(),
 ) {
   async function read<T>(file: string): Promise<T | null> {
     try {
@@ -317,6 +339,7 @@ export async function readHeadless(
           return state === "unknown" ? null : state === "alive";
         },
         knownAgents,
+        acceptedTasks,
       ),
       intentionalStop: await readIntentionalStop(control),
     };

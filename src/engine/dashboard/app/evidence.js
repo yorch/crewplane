@@ -13,6 +13,7 @@
 // fixed safe filename. All artifact text is rendered with textContent.
 import { badge } from "./badges.js";
 import { copyButton } from "./copy.js";
+import { trapTab } from "./dialog-kit.js";
 import { el, emptyState, fields, link } from "./dom.js";
 import {
   altText,
@@ -527,29 +528,6 @@ function paintCard(id) {
 }
 
 // ---- Lightbox ---------------------------------------------------------------
-function trapTab(event, root) {
-  if (event.key !== "Tab") return;
-  const focusable = [
-    ...root.querySelectorAll(
-      "button, a[href], video[controls], [tabindex='0']",
-    ),
-  ].filter((node) => !node.disabled && !node.hidden);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (
-    event.shiftKey &&
-    (document.activeElement === first ||
-      document.activeElement === root ||
-      document.activeElement?.id === "lightbox-title")
-  ) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
 function closeHref() {
   return hrefFor("evidence", { ...store.route.params, artifact: undefined });
 }

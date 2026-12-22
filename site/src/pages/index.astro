@@ -29,7 +29,7 @@ const features = [
   {
     icon: "M4 5h16v11H9l-5 4z",
     title: "Messages and review",
-    text: "Agents ask questions, answer, and hand off for review. Every thread is tied to its task and commit.",
+    text: "Agents ask questions, answer, and hand off for review. Threads can be tied to a task and a commit.",
     wide: true,
   },
   {
@@ -114,7 +114,13 @@ const status = [
     "Separate from extraction; not yet recorded",
     "todo",
   ],
-  ["Windows, signing, auto-update", "Not delivered", "todo"],
+  ["Auto-update", "Delivered for published release binaries", "ok"],
+  [
+    "Release signing",
+    "Implemented, not enabled: no public key is listed yet",
+    "todo",
+  ],
+  ["Windows", "Not supported", "todo"],
 ];
 ---
 <!doctype html>
@@ -201,11 +207,11 @@ const status = [
         <h2>See the whole crew at a glance</h2>
         <p class="sub">A read-only cockpit on loopback. Screenshots below are the real dashboard from the demo project.</p>
         <div class="tabs" role="tablist" aria-label="Dashboard views">
-          {shots.map(([id, label], i) => (<button role="tab" type="button" aria-selected={i === 0} data-shot={id}>{label}</button>))}
+          {shots.map(([id, label], i) => (<button role="tab" type="button" id={`tab-${id}`} aria-controls={`pane-${id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} data-shot={id}>{label}</button>))}
         </div>
         <figure class="shot">
           {shots.map(([id, label, text], i) => (
-            <div class="pane" data-pane={id} hidden={i !== 0}>
+            <div class="pane" role="tabpanel" id={`pane-${id}`} aria-labelledby={`tab-${id}`} tabindex="0" data-pane={id} hidden={i !== 0}>
               <img src={`${base}shots/${id}.png`} alt={`${label} view of the Crewplane dashboard`} width="2880" height="1800" loading={i === 0 ? "eager" : "lazy"} />
               <figcaption>{text}</figcaption>
             </div>
@@ -270,12 +276,27 @@ const status = [
       }
 
       const tabs = document.querySelectorAll<HTMLButtonElement>("[data-shot]");
-      for (const t of tabs) {
-        t.addEventListener("click", () => {
-          for (const o of tabs) o.setAttribute("aria-selected", String(o === t));
-          for (const p of document.querySelectorAll<HTMLElement>("[data-pane]")) p.hidden = p.dataset.pane !== t.dataset.shot;
+      // Tabs pattern: one tab stop, arrows/Home/End move and activate.
+      const select = (t: HTMLButtonElement) => {
+        for (const o of tabs) {
+          o.setAttribute("aria-selected", String(o === t));
+          o.tabIndex = o === t ? 0 : -1;
+        }
+        for (const p of document.querySelectorAll<HTMLElement>("[data-pane]")) p.hidden = p.dataset.pane !== t.dataset.shot;
+      };
+      tabs.forEach((t, i) => {
+        t.addEventListener("click", () => select(t));
+        t.addEventListener("keydown", (e) => {
+          const keys: Record<string, number> = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 };
+          const to = keys[e.key];
+          if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+          e.preventDefault();
+          const next = tabs[(to + tabs.length) % tabs.length];
+          if (!next) return;
+          select(next);
+          next.focus();
         });
-      }
+      });
 
       document.getElementById("theme")?.addEventListener("click", () => {
         const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

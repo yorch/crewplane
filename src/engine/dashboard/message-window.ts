@@ -682,7 +682,27 @@ export function pageMessages(
   };
 }
 
-/** The whole thread containing `id` in board order (at most MESSAGE_THREAD_CAP); null when unknown. */
+/** `message`, its root and its nearest ancestors, at most `cap` of them. */
+function ancestry(index: ThreadIndex, message: Message, cap: number) {
+  const chain = [message];
+  const seen = new Set([message.id]);
+  let current = message;
+  while (current.replyTo) {
+    const parent = index.byId.get(current.replyTo);
+    if (!parent || seen.has(parent.id)) break;
+    seen.add(parent.id);
+    chain.push(parent);
+    current = parent;
+  }
+  if (chain.length > cap) chain.splice(cap - 1, chain.length - cap);
+  return chain;
+}
+
+/**
+ * The thread containing `id` in board order, at most MESSAGE_THREAD_CAP; null
+ * when unknown. `hasMore` says it was cut; a cut thread still holds the
+ * message `id`, its root and its nearest ancestors.
+ */
 export function threadMessages(
   all: readonly Message[],
   id: string,
@@ -695,9 +715,19 @@ export function threadMessages(
   if (!anchor) return null;
   const root = start ? rootOf(index, start) : anchor;
   const first = start ? root : undefined;
-  const { members, truncated } = first
+  const collected = first
     ? collectThread(index, first, MESSAGE_THREAD_CAP)
     : collectOrphan(index, id);
+  const { truncated } = collected;
+  let { members } = collected;
+  if (truncated && start) {
+    const kept = new Set(ancestry(index, start, MESSAGE_THREAD_CAP));
+    for (const m of members) {
+      if (kept.size >= MESSAGE_THREAD_CAP) break;
+      kept.add(m);
+    }
+    members = [...kept];
+  }
   members.sort(compareMessages);
   return {
     messages: members,

@@ -1,6 +1,7 @@
 import type { Board, Message } from "../../contracts.ts";
 import { coordinatorOf, reviewerRoleOf, reviewersOf } from "../../project.ts";
 import type { SnapshotContext, snapshot } from "../read-model.ts";
+import { pendingDecisions } from "./decisions.ts";
 import {
   buildGraph,
   buildGraphBundle,
@@ -46,7 +47,7 @@ export function dashboardSnapshot(
   context: SnapshotContext,
   files: ReadonlyMap<string, MessageFileInfo> | null = null,
 ) {
-  const { configured, policy } = context;
+  const { configured, policy, runtime } = context;
   const tasks = view.tasks;
   const agents = view.headless.lanes;
   // Bounding happens once, over the full board, and the aggregates are exact:
@@ -197,6 +198,12 @@ export function dashboardSnapshot(
   }
   return {
     ...view,
+    // Where task cards are read from, so an empty board can say where to add one.
+    tasksPath: policy.tasksPath,
+    decisions: pendingDecisions(
+      runtime,
+      new Set(tasks.filter((t) => t.live?.accepted).map((t) => t.id)),
+    ),
     graphs,
     ...(graphModels ? { graphModels } : {}),
     graphCoverage: {

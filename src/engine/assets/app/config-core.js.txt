@@ -17,6 +17,11 @@ export const COMMANDS = {
     label: "Install a configuration file",
     why: "Validates and installs a configuration you wrote. Replace PATH with your file.",
   },
+  start: {
+    command: "crewplane start",
+    label: "Start the supervisor",
+    why: "Runs until you stop it. It starts agents on the tasks assigned to them.",
+  },
   doctor: {
     command: "crewplane doctor",
     label: "Check the setup",
@@ -59,7 +64,7 @@ export function stateInfo(config) {
       tone: "warning",
       label: "Valid, with problems",
       headline: "The configuration is valid, but some checks failed.",
-      text: "The file is structurally valid, but at least one lane has a problem (for example a harness binary that is missing or unsafe) that will stop it from running.",
+      text: "The file is structurally valid, but at least one agent has a problem (for example a harness binary that is missing or unsafe) that will stop it from running.",
     };
   return base;
 }
@@ -76,13 +81,13 @@ const PROBLEMS = {
   BINARY_MISSING: {
     title: "Harness binary not found",
     advice:
-      "Install the harness, or point the lane at the right path, then check again.",
+      "Install the harness, or point the agent at the right path, then check again.",
     next: ["setup", "doctor"],
   },
   BINARY_INVALID: {
     title: "Harness binary not usable",
     advice:
-      "The path is not a regular file. Point the lane at the real binary.",
+      "The path is not a regular file. Point the agent at the real binary.",
     next: ["setup", "doctor"],
   },
   BINARY_NOT_EXECUTABLE: {
@@ -99,7 +104,7 @@ const PROBLEMS = {
   INSTRUCTIONS_INVALID: {
     title: "Instructions file unusable",
     advice:
-      "The lane's instructions file could not be read as configured. Fix the path or file, then install again.",
+      "The agent's instructions file could not be read as configured. Fix the path or file, then install again.",
     next: ["configure", "doctor"],
   },
   LEGACY_LAYOUT: {
@@ -138,8 +143,15 @@ export const describeWarning = (warning) => ({
     (typeof warning?.message === "string" ? warning.message : ""),
 });
 
-/** The suggested next steps for the whole configuration (deduplicated, in order). */
-export function nextSteps(config) {
+/** Whether nothing is supervising: it was stopped, or never started. */
+export const supervisorIdle = (state) =>
+  state === "stopped" || state === "not-started";
+
+/**
+ * The suggested next steps for the whole configuration (deduplicated, in
+ * order). `supervisor` is the snapshot's supervisor state, when known.
+ */
+export function nextSteps(config, supervisor) {
   if (!config) return [];
   if (config.state === "invalid") return [COMMANDS.doctor, COMMANDS.configure];
   if (config.state === "not-configured")
@@ -148,7 +160,9 @@ export function nextSteps(config) {
   for (const problem of config.problems ?? [])
     for (const step of describeProblem(problem).commands)
       if (!steps.includes(step)) steps.push(step);
-  if (!steps.length) steps.push(COMMANDS.doctor);
+  // Problems first: a supervisor cannot run the agents that have one.
+  if (supervisorIdle(supervisor)) steps.push(COMMANDS.start);
+  if (!steps.length || !config.problems?.length) steps.push(COMMANDS.doctor);
   return steps;
 }
 

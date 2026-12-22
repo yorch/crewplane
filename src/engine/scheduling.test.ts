@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { ScheduleReason } from "./fair-scheduler.ts";
 import { loadedScheduling, schedulingReason } from "./scheduling.ts";
 import type { Config, State } from "./supervisor.ts";
 
@@ -123,4 +124,48 @@ it("uses the loaded interval for scheduling observation freshness", () => {
   const s = state();
   s.scheduling = loadedScheduling({ ...cfg, intervalSeconds: 60 });
   expect(schedulingReason(task, s, cfg, now + 50000).code).toBe("queued");
+});
+
+it("never calls a blocked task queued", () => {
+  const observed = (reason: ScheduleReason) => {
+    const s = state();
+    s.queue = {
+      version: 1,
+      evaluatedAt: now,
+      selected: [],
+      queue: [
+        {
+          key: "F:P0-20",
+          lane: "F",
+          taskId: "P0-20",
+          status: "blocked",
+          reason,
+          position: null,
+          components: {
+            priority: 2,
+            aging: 0,
+            unblocks: 0,
+            review: false,
+            enqueue: 0,
+          },
+          dependencyIds: [],
+        },
+      ],
+    };
+    return schedulingReason(task, s, cfg, now);
+  };
+  for (const reason of [
+    "PATH_OVERLAP",
+    "INVALID_SCHEDULING_METADATA",
+    "FAILURE_PAUSED",
+    "TASK_MISSING",
+    "LANE_HELD",
+  ] as const) {
+    const { code, label } = observed(reason);
+    expect(code).toBe(reason.toLowerCase().replaceAll("_", "-"));
+    expect(label).not.toContain("Queued");
+  }
+  expect(observed("SELECTED").code).toBe("queued");
+  // state.json written by another release.
+  expect(observed("toString" as ScheduleReason).code).toBe("queued");
 });

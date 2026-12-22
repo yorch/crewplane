@@ -11,6 +11,7 @@ import {
   reviewersOf,
   validId,
 } from "../../project.ts";
+import { queueFileName } from "../control-queue.ts";
 import { schedulingFingerprint } from "../scheduling.ts";
 import { type Config, validateConfig } from "../supervisor.ts";
 import {
@@ -47,8 +48,6 @@ const pidValue = (value: unknown): number | null =>
 const fingerprint = (value: unknown): string | null =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : null;
 
-const operationFile =
-  /^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.json$/i;
 async function operations(
   control: string,
   now: number,
@@ -64,7 +63,7 @@ async function operations(
     )
       return undefined;
     const files = (await readdir(directory)).filter((name) =>
-      operationFile.test(name),
+      queueFileName.test(name),
     );
     // An arbitrary historical prefix is not evidence that no pending stop or
     // rollout exists. Signal unavailable if this bounded projection overflows.
@@ -176,6 +175,9 @@ export async function readHealth(
     state.held.every((lane) => typeof lane === "string" && validId(lane))
       ? (state.held as string[])
       : null;
+  // `pause --all` holds every lane while the queue still shows work as ready.
+  const instanceHeld = state?.instanceHeld === true;
+  const coordinatorHeld = instanceHeld || held?.includes(coordinator) === true;
   const pid = pidValue(state?.pid);
   const supervisorAlive = observe(pid);
   let disk: string | null = null;
@@ -232,7 +234,7 @@ export async function readHealth(
       {
         id: value.key,
         lane: value.lane as string,
-        state: wait,
+        state: instanceHeld ? ("hold" as const) : wait,
         since,
         lastProgressAt: progress.length ? Math.max(...progress) : null,
       },
@@ -258,9 +260,7 @@ export async function readHealth(
     queue.push({
       id: `${coordinator}:planning`,
       lane: coordinator,
-      state: held?.includes(coordinator)
-        ? "hold"
-        : (blocked?.state ?? "eligible"),
+      state: coordinatorHeld ? "hold" : (blocked?.state ?? "eligible"),
       since: planningSince,
       lastProgressAt: planningSince,
     });
@@ -275,9 +275,7 @@ export async function readHealth(
     queue.push({
       id: `${coordinator}:disposition`,
       lane: coordinator,
-      state: held?.includes(coordinator)
-        ? "hold"
-        : (blocked?.state ?? "review"),
+      state: coordinatorHeld ? "hold" : (blocked?.state ?? "review"),
       since: oldestReady,
       lastProgressAt: oldestReady,
     });
@@ -375,24 +373,36 @@ export async function readHealth(
           (r) => r.lane === coordinator && r.status === "running",
         )?.startedAt,
       ),
-      oldestUnhandledAt: instant(attention?.oldestUnhandledAt),
+      oldestUnhandledAt: coordinatorHeld
+        ? null
+        : instant(attention?.oldestUnhandledAt),
     },
     availableCapacity,
-    lanePauses: currentRecords
-      .filter((r) => r.status === "paused")
-      .slice(0, 64)
-      .map((r) => ({
-        lane: r.lane as string,
-        reason: held?.includes(r.lane as string)
-          ? "operator"
-          : ["failure", "no-progress"].includes(r.pauseKind as string)
-            ? "failure"
-            : ["operator", "decision"].includes(r.pauseKind as string)
+    lanePauses: instanceHeld
+      ? [
+          ...new Set([
+            ...Object.keys(object(object(config)?.lanes) ?? {}).filter(validId),
+            ...latest.keys(),
+            ...queue.map((entry) => entry.lane),
+          ]),
+        ]
+          .slice(0, 64)
+          .map((lane) => ({ lane, reason: "operator" as const }))
+      : currentRecords
+          .filter((r) => r.status === "paused")
+          .slice(0, 64)
+          .map((r) => ({
+            lane: r.lane as string,
+            reason: held?.includes(r.lane as string)
               ? "operator"
-              : r.waitingForEvent === true
-                ? "waiting"
-                : "unknown",
-      })),
+              : ["failure", "no-progress"].includes(r.pauseKind as string)
+                ? "failure"
+                : ["operator", "decision"].includes(r.pauseKind as string)
+                  ? "operator"
+                  : r.waitingForEvent === true
+                    ? "waiting"
+                    : "unknown",
+          })),
     ...(pendingOperations ? { pendingOperations } : {}),
   };
 }
@@ -406,6 +416,20 @@ export const settings: WatchdogSettings = {
   maxBackoffMs: 3600000,
   recoveryEnabled: false,
 };
+const noticeText =
+  "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.";
+/** Whether an earlier watchdog nudge is still waiting for the supervisor. */
+async function noticeQueued(directory: string, consumed: unknown) {
+  const done = new Set(Array.isArray(consumed) ? consumed : []);
+  const files = (await readdir(directory)).filter(
+    (name) => queueFileName.test(name) && !done.has(name),
+  );
+  for (const file of files.slice(0, 1000)) {
+    const value = object(await privateJson(join(directory, file), 65536));
+    if (value?.action === "nudge" && value.text === noticeText) return true;
+  }
+  return false;
+}
 export async function deliverNotice(
   control: string,
   notice: { key: string; codes: string[] },
@@ -442,6 +466,8 @@ export async function deliverNotice(
     return;
   await safeDirectory(control);
   await safeDirectory(join(control, "commands"));
+  // A dead or hung supervisor consumes nothing: one pending nudge is enough.
+  if (await noticeQueued(join(control, "commands"), state.commands)) return;
   await atomicNotice(join(control, "commands", `${randomUUID()}.json`), {
     action: "nudge",
     generation: state.generation,
@@ -449,7 +475,7 @@ export async function deliverNotice(
       (await privateJson(join(control, "config.json"))) as Config,
     ),
     at: new Date().toISOString(),
-    text: "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.",
+    text: noticeText,
   });
 }
 export async function watchdogMain(

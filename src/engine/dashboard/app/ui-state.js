@@ -3,18 +3,25 @@ import { $, store } from "./store.js";
 export function activeView() {
   return $(`view-${store.route.view}`);
 }
+const keyed = (key) => [
+  ...(activeView()?.querySelectorAll(`[data-focus-key="${CSS.escape(key)}"]`) ??
+    []),
+];
 export function captureUi() {
   const active = document.activeElement;
   let focusKey = null;
+  let focusIndex = 0;
   let summaryKey = null;
   if (active && active !== document.body) {
     focusKey = active.dataset?.focusKey ?? null;
+    if (focusKey) focusIndex = keyed(focusKey).indexOf(active);
     if (active.tagName === "SUMMARY")
       summaryKey = active.parentElement?.dataset.key ?? null;
   }
   return {
     active,
     focusKey,
+    focusIndex,
     summaryKey,
     x: window.scrollX,
     y: window.scrollY,
@@ -42,12 +49,11 @@ export function restoreUi(ui) {
     const view = activeView();
     let target = null;
     if (ui.focusKey) {
-      // Keys are not guaranteed unique (for example, repeated agent links), so
-      // only restore focus when exactly one element matches.
-      const matches = view.querySelectorAll(
-        `[data-focus-key="${CSS.escape(ui.focusKey)}"]`,
-      );
-      if (matches.length === 1) target = matches[0];
+      // Keys are not guaranteed unique (the same agent is linked from several
+      // task cards), so return to the one at the same position; every match
+      // leads to the same place.
+      const matches = keyed(ui.focusKey);
+      target = matches[ui.focusIndex] ?? matches.at(-1) ?? null;
     } else if (ui.summaryKey)
       target = view.querySelector(
         `details[data-key="${CSS.escape(ui.summaryKey)}"] > summary`,

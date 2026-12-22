@@ -1,6 +1,7 @@
 import type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 import { sha256Json } from "../hash.ts";
 import { coordinatorOf, reviewersOf } from "../project.ts";
+import { noteAppliesTo } from "./control-policy.ts";
 import {
   evaluateSchedule,
   type Metadata,
@@ -24,6 +25,7 @@ export interface SchedulingError {
   code: string;
   taskIds?: string[];
   at: string;
+  detail?: string;
 }
 export function evaluateOrchestration(
   board: Board,
@@ -187,7 +189,9 @@ export function evaluateOrchestration(
     if (
       old &&
       !fresh &&
-      !state.notices[work.lane]?.length &&
+      !state.notices[work.lane]?.some((note) =>
+        noteAppliesTo(note, work, coordinator),
+      ) &&
       !(
         unfinished &&
         !old.waitingForEvent &&
@@ -306,7 +310,6 @@ export function evaluateOrchestration(
           m.to === lane &&
           m.kind === "request" &&
           m.task &&
-          config.allowedTasks.includes(m.task) &&
           !!m.reviewCommit,
       )) {
         const key = `${lane}:${request.id}${suffix}`;
@@ -596,7 +599,7 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "SCHEDULE_INPUT_OVERFLOW",
+      reason: "SCHEDULE_INPUT_OVERFLOW" as const,
       position: null,
       components: {
         priority: 0,
@@ -617,7 +620,7 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "INVALID_SCHEDULING_METADATA",
+      reason: "INVALID_SCHEDULING_METADATA" as const,
       position: null,
       components: {
         priority: 0,

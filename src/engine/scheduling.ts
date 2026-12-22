@@ -1,5 +1,7 @@
 import type { Config, Lane, State } from "../contracts.ts";
 import { sha256Hex } from "../hash.ts";
+import type { ScheduleReason } from "./fair-scheduler.ts";
+
 export interface LoadedScheduling {
   fingerprint: string;
   allowedTasks: string[];
@@ -34,6 +36,47 @@ export function loadedScheduling(config: Config): LoadedScheduling {
     intervalSeconds: config.intervalSeconds,
   };
 }
+/** One label per reason that keeps a task waiting; null means it is not waiting. */
+const labels: Record<ScheduleReason, string | null> = {
+  ELIGIBLE: null,
+  SELECTED: null,
+  RATE_LIMITED: "Hourly run budget exhausted",
+  SCHEDULE_INPUT_OVERFLOW:
+    "Scheduling window exceeded; task remains blocked with dependencies preserved",
+  INVALID_SCHEDULING_METADATA:
+    "Scheduling metadata is invalid; the coordinator must publish it again",
+  DEPENDENCY_WAITING: "Waiting for explicit task dependencies",
+  DEPENDENCY_CYCLE: "Dependency cycle requires coordinator correction",
+  DEPENDENCY_MISSING: "Missing dependency metadata",
+  REVISION_PENDING: "Required author correction takes precedence",
+  COORDINATOR_RESERVED: "Waiting for capacity reserved for coordination",
+  CAPACITY: "Waiting for model capacity",
+  LANE_SELECTED: "Another task in this lane was selected",
+  LANE_ACTIVE: "Lane has another recorded native task/control run",
+  LANE_HELD: "Lane is explicitly held",
+  LANE_DISABLED: "Lane disabled in loaded configuration",
+  FAILURE_PAUSED:
+    "Lane is paused by another task's run; retry or resolve that run first",
+  UNAUTHORIZED: "Task excluded by loaded allowlist",
+  PHASE_DISALLOWED: "Task phase is not allowed yet",
+  OWNERSHIP_INVALID: "Task needs a safe checkpoint or ownership correction",
+  PATH_OVERLAP:
+    "Declared paths overlap work that is running or whose process ownership is not released",
+  BASE_UNACCEPTED: "Assignment base is not accepted",
+  CONFIG_NOT_LOADED: "Supervisor configuration is not loaded",
+  TASK_MISSING: "Task record is missing from the scheduling window",
+  TASK_FROZEN: "Submission is frozen pending disposition",
+  RESUME_NOT_BLOCKED: "Task is no longer blocked; nothing to resume",
+  REVISION_NOT_READY: "Correction needs a frozen ready submission",
+  REVIEW_PIN_INVALID: "Review SHA is not the current frozen submission",
+};
+/** The checks after the queue lookup say more about these; the label is the fallback. */
+const explainedBelow = new Set<ScheduleReason>([
+  "UNAUTHORIZED",
+  "LANE_DISABLED",
+  "LANE_HELD",
+  "LANE_ACTIVE",
+]);
 export interface SchedulingTask {
   id: string;
   owner: string;
@@ -71,6 +114,7 @@ export function schedulingReason(
   if (state.draining || !state.running)
     return result("draining", "Supervisor is draining or stopped");
   const queue = state.queue;
+  let observed: ReturnType<typeof result> | null = null;
   const entry = queue?.queue.find((entry) => entry.taskId === task.id);
   if (
     entry &&
@@ -78,25 +122,14 @@ export function schedulingReason(
     Date.parse(state.checkedAt) >= queue.evaluatedAt &&
     now - queue.evaluatedAt < freshness
   ) {
-    const labels: Record<string, string> = {
-      RATE_LIMITED: "Hourly run budget exhausted",
-      SCHEDULE_INPUT_OVERFLOW:
-        "Scheduling window exceeded; task remains blocked with dependencies preserved",
-      DEPENDENCY_WAITING: "Waiting for explicit task dependencies",
-      DEPENDENCY_CYCLE: "Dependency cycle requires coordinator correction",
-      DEPENDENCY_MISSING: "Missing dependency metadata",
-      REVISION_PENDING: "Required author correction takes precedence",
-      COORDINATOR_RESERVED: "Waiting for capacity reserved for coordination",
-      CAPACITY: "Waiting for model capacity",
-      LANE_SELECTED: "Another task in this lane was selected",
-      OWNERSHIP_INVALID: "Task needs a safe checkpoint or ownership correction",
-      REVIEW_PIN_INVALID: "Review SHA is not the current frozen submission",
-    };
-    if (labels[entry.reason])
-      return result(
-        entry.reason.toLowerCase().replaceAll("_", "-"),
-        labels[entry.reason] as string,
-      );
+    // state.json may come from another release, so an unknown reason has no label.
+    const label = Object.hasOwn(labels, entry.reason)
+      ? labels[entry.reason]
+      : null;
+    if (label) {
+      observed = result(entry.reason.toLowerCase().replaceAll("_", "-"), label);
+      if (!explainedBelow.has(entry.reason)) return observed;
+    }
   }
   const records = Object.values(state.records).filter(
     (r) => r.lane === task.owner,
@@ -153,8 +186,11 @@ export function schedulingReason(
       "waiting-capacity",
       `Waiting for one of ${loaded.maxParallel} total model slots`,
     );
-  return result(
-    "queued",
-    "Queued for supervisor scheduling/setup; task progress is reported separately",
+  return (
+    observed ??
+    result(
+      "queued",
+      "Queued for supervisor scheduling/setup; task progress is reported separately",
+    )
   );
 }

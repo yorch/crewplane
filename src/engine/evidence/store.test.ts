@@ -279,3 +279,22 @@ it("isolates a missing payload while preserving healthy runs and permits subsequ
   );
   expect((await reopened.manifest(healthy.runId))?.artifacts).toHaveLength(1);
 });
+
+it("ignores Finder's .DS_Store files but no other stray entry", async () => {
+  const p = root();
+  const store = await createEvidenceStore(p);
+  const m = await store.createRun(run);
+  const commit = join(p, m.task, m.runId, m.testedCommit);
+  for (const level of [p, join(p, m.task), join(p, m.task, m.runId), commit])
+    writeFileSync(join(level, ".DS_Store"), "synthetic", { mode: 0o644 });
+  await store.append(m.runId, capture, png);
+  expect(
+    (await createEvidenceStore(p).then((s) => s.list())).runs,
+  ).toHaveLength(1);
+  rmSync(join(p, ".DS_Store"));
+  symlinkSync(commit, join(p, ".DS_Store"));
+  await expect(store.list()).rejects.toThrow("Evidence rejected");
+  rmSync(join(p, ".DS_Store"));
+  writeFileSync(join(p, "stray.txt"), "synthetic", { mode: 0o600 });
+  await expect(store.list()).rejects.toThrow("Evidence rejected");
+});

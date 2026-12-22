@@ -720,3 +720,408 @@ it("checks the control log after a network failure and does not offer a second a
     await page.close();
   }
 });
+
+it("does not offer a delivered note again when its answer was lost and the dialog closed", async () => {
+  nextOutcome = { outcome: "applied", code: "NOTICE_QUEUED" };
+  const { page } = await open(
+    on,
+    `token=${session}&controls=${controls.token}`,
+    agentHash("builder"),
+  );
+  let deliver = () => {};
+  const closed = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  await page.route("**/api/control", async (route) => {
+    await closed;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  try {
+    await button(page, "Nudge").click();
+    await page.locator("#control-note").fill("delivered once");
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Nudge", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(() => page.locator("dialog").isVisible(), { timeout: 5000 })
+      .toBe(false);
+    deliver();
+    await page
+      .locator("#control-feedback")
+      .getByText(/Applied: The note was queued/)
+      .waitFor({ timeout: 15000 });
+    await button(page, "Nudge").click();
+    expect(await page.locator("#control-note").inputValue()).toBe("");
+  } finally {
+    await page.unroute("**/api/control");
+    await page.close();
+  }
+});
+
+const openControls = (view: string) =>
+  open(on, `token=${session}&controls=${controls.token}`, view);
+
+it("keeps the answer of a control whose dialog was closed while it was sending", async () => {
+  const { page } = await openControls(agentHash("builder"));
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route("**/api/control", async (route) => {
+    await held;
+    await route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "x", code: "RATE_LIMITED" }),
+    });
+  });
+  await button(page, "Pause").click();
+  const dialog = page.locator("dialog.control-dialog");
+  await dialog.getByRole("button", { name: "Pause", exact: true }).click();
+  // Closing cannot take the request back, so the button stops saying it does.
+  await dialog.getByRole("button", { name: "Close", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  const feedback = page.locator("#control-feedback");
+  await feedback.getByText(/^Sending: Pause · builder/).waitFor();
+  release();
+  await feedback
+    .getByText(/^Not queued: Pause · builder\. Too many controls/)
+    .waitFor();
+  await page.close();
+});
+
+it("does not let a late answer close or change a later dialog", async () => {
+  nextOutcome = { outcome: "applied", code: "HELD" };
+  const { page } = await openControls(agentHash("builder"));
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route("**/api/control", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await button(page, "Pause").click();
+  const dialog = page.locator("dialog.control-dialog");
+  await dialog.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await button(page, "Nudge").click();
+  await page.locator("#control-note").fill("a long note worth keeping");
+  release();
+  await page
+    .locator("#control-feedback")
+    .getByText(/Applied: The agent is now on hold/)
+    .waitFor({ timeout: 15000 });
+  expect(await dialog.isVisible()).toBe(true);
+  expect(await page.locator("#control-title").textContent()).toBe("Nudge");
+  expect(await page.locator("#control-note").inputValue()).toBe(
+    "a long note worth keeping",
+  );
+  expect(await page.locator("#control-error").isVisible()).toBe(false);
+  await page.close();
+});
+
+it("says so when a closed dialog's request was never confirmed or recorded", async () => {
+  const { page } = await openControls(agentHash("builder"));
+  await page.clock.install();
+  await page.route("**/api/control", async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.abort("connectionreset");
+  });
+  await button(page, "Pause").click();
+  const dialog = page.locator("dialog.control-dialog");
+  await dialog.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.keyboard.press("Escape");
+  const feedback = page.locator("#control-feedback");
+  await feedback.getByText(/did not confirm this command/).waitFor();
+  for (let i = 0; i < 80; i++) {
+    await page.clock.runFor(600);
+    if (/no outcome was recorded/.test((await feedback.textContent()) ?? ""))
+      break;
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  expect(await feedback.textContent()).toMatch(
+    /no outcome was recorded within 30 seconds\. The command may never have been queued/,
+  );
+  await page.close();
+});
+
+it("clears applied outcomes after a while but keeps refusals and the region", async () => {
+  const { page } = await openControls(agentHash("builder"));
+  // The region is there, empty, before anything is announced in it.
+  await page.locator("#control-feedback").waitFor({ state: "attached" });
+  expect(await page.locator("#control-feedback").textContent()).toBe("");
+  const pause = async () => {
+    await button(page, "Pause").click();
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Pause", exact: true })
+      .click();
+  };
+  const items = page.locator(".control-item");
+  nextOutcome = { outcome: "refused", code: "LIVE_OWNERSHIP" };
+  await pause();
+  await items.getByText(/Refused:/).waitFor({ timeout: 15000 });
+  nextOutcome = { outcome: "applied", code: "HELD" };
+  await pause();
+  await items.getByText(/Applied:/).waitFor({ timeout: 15000 });
+  await page.mouse.move(5, 5);
+  await items
+    .getByText(/Applied:/)
+    .waitFor({ state: "detached", timeout: 15000 });
+  expect(await items.count()).toBe(1);
+  expect(await items.textContent()).toContain("Refused:");
+  await page.close();
+}, 60000);
+
+it("submits the typed confirmation on Enter and keeps an unsent note", async () => {
+  const { page, posts } = await openControls(agentHash("runner"));
+  await button(page, "Cancel run").click();
+  await page.locator("#control-typed").fill("wrong");
+  await page.locator("#control-typed").press("Enter");
+  await page
+    .locator("#control-error")
+    .getByText("Type runner to confirm")
+    .waitFor();
+  expect(posts).toEqual([]);
+  nextOutcome = { outcome: "applied", code: "CANCEL_REQUESTED" };
+  await page.locator("#control-typed").fill("runner");
+  await page.locator("#control-typed").press("Enter");
+  await page
+    .locator("#control-feedback")
+    .getByText(/Applied: Cancellation was requested/)
+    .waitFor({ timeout: 15000 });
+
+  await go(page, agentHash("builder"));
+  await button(page, "Nudge").click();
+  await page.locator("#control-note").fill("half a thought");
+  await page.keyboard.press("Escape");
+  await go(page, agentHash("worker"));
+  await button(page, "Nudge").click();
+  expect(await page.locator("#control-note").inputValue()).toBe("");
+  await page.keyboard.press("Escape");
+  await go(page, agentHash("builder"));
+  await button(page, "Nudge").click();
+  expect(await page.locator("#control-note").inputValue()).toBe(
+    "half a thought",
+  );
+  nextOutcome = { outcome: "applied", code: "NOTICE_QUEUED" };
+  await page.locator("dialog").getByRole("button", { name: "Nudge" }).click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  await button(page, "Nudge").click();
+  expect(await page.locator("#control-note").inputValue()).toBe("");
+  await page.close();
+});
+
+const withRequest = async (summary: unknown, check: () => Promise<void>) => {
+  const before = load();
+  save({
+    ...before,
+    records: {
+      ...before.records,
+      "builder:CP-101": { ...before.records["builder:CP-101"], summary },
+    },
+  });
+  try {
+    await check();
+  } finally {
+    save({ ...load(), records: before.records });
+  }
+};
+
+it("shows what the agent asks in the decision row, the dialog and the agent pane", async () => {
+  // Markup, a bidi override, a zero-width space and terminal controls.
+  const hostile =
+    "May I call <img src=x onerror=window.pwned=1> the \u202Eprod\u200B mail\u0007 provider?\nSecond line \u001b[31mred";
+  const shownText =
+    "May I call <img src=x onerror=window.pwned=1> the prod mail provider?\nSecond line [31mred";
+  await withRequest(hostile, async () => {
+    const { page, errors } = await openControls("/");
+    const row = page.locator("#attention .decision-block .agent-request");
+    await row.waitFor();
+    expect(await row.locator(".agent-request-label").textContent()).toBe(
+      "Agent's request",
+    );
+    expect(await row.locator(".agent-request-text").textContent()).toBe(
+      shownText,
+    );
+    await button(page, "Approve (CP-101)").click();
+    const dialog = page.locator("dialog.control-dialog");
+    expect(await dialog.locator(".agent-request-text").textContent()).toBe(
+      shownText,
+    );
+    const ids = ((await dialog.getAttribute("aria-describedby")) ?? "").split(
+      " ",
+    );
+    expect(ids).toEqual(["control-request", "control-effect"]);
+    expect(await dialog.locator("#control-request").textContent()).toContain(
+      "May I call",
+    );
+    await page.keyboard.press("Escape");
+    await go(page, agentHash("builder"));
+    const pane = page.locator("#agent-detail .agent-request-text");
+    await pane.waitFor();
+    expect(await pane.textContent()).toBe(shownText);
+    // A dialog without a decision describes only its effect.
+    await button(page, "Nudge").click();
+    expect(await dialog.getAttribute("aria-describedby")).toBe(
+      "control-effect",
+    );
+    expect(await page.locator("#view-agents img, dialog img").count()).toBe(0);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { pwned?: number }).pwned,
+      ),
+    ).toBeUndefined();
+    expect(errors).toEqual([]);
+    await page.close();
+  });
+});
+
+it("shows the request on a read-only dashboard, without buttons", async () => {
+  await withRequest("May I delete the old bucket?", async () => {
+    const { page, errors, posts } = await open(off, `token=${session}`);
+    const block = page.locator("#attention .decision-block");
+    await block.getByText("May I delete the old bucket?").waitFor();
+    expect(await block.textContent()).toContain("This page is read-only");
+    expect(await block.locator("button").count()).toBe(0);
+    await go(page, "/messages");
+    await page
+      .locator("#questions .decision-block h2")
+      .getByText("Decisions waiting for you")
+      .waitFor();
+    await go(page, agentHash("builder"));
+    await page
+      .locator("#agent-detail .agent-request")
+      .getByText("May I delete the old bucket?")
+      .waitFor();
+    expect(posts).toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+  });
+});
+
+it("opens a decision on a small screen at the agent's request, not below it", async () => {
+  await withRequest("May I run the migration? ".repeat(12), async () => {
+    const { page } = await openControls("/");
+    await page.setViewportSize({ width: 390, height: 420 });
+    await button(page, "Approve (CP-101)").click();
+    const dialog = page.locator("dialog.control-dialog");
+    // The dialog is taller than the screen, or this would prove nothing.
+    expect(
+      await dialog.evaluate((node) => node.scrollHeight > node.clientHeight),
+    ).toBe(true);
+    expect(await dialog.evaluate((node) => node.scrollTop)).toBe(0);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+      "control-title",
+    );
+    await page.keyboard.press("Tab");
+    expect(
+      await dialog.evaluate((node) => node.contains(document.activeElement)),
+    ).toBe(true);
+    await page.close();
+  });
+});
+
+it("keeps the confirm button of a dangerous control readable under the pointer", async () => {
+  const { page } = await openControls(agentHash("runner"));
+  await button(page, "Cancel run").click();
+  const confirm = page.locator(
+    ".control-dialog-actions .control-button.danger",
+  );
+  const colours = () =>
+    confirm.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.color, style.backgroundColor];
+    });
+  const before = await colours();
+  await confirm.hover();
+  expect(await colours()).toEqual(before);
+  await page.close();
+});
+
+it("cuts a very long request and says so, and says when there is none", async () => {
+  await withRequest(`${"word ".repeat(1000)}end`, async () => {
+    const { page } = await openControls("/");
+    const row = page.locator("#attention .agent-request");
+    await row.getByText(/was cut here/).waitFor();
+    const text = row.locator(".agent-request-text");
+    expect((await text.textContent())?.length).toBeLessThanOrEqual(2000);
+    // Bounded on screen, and reachable by keyboard to scroll.
+    expect((await text.boundingBox())?.height).toBeLessThan(300);
+    expect(await text.getAttribute("tabindex")).toBe("0");
+    await page.close();
+  });
+  await withRequest(" \u202E\n", async () => {
+    const { page } = await openControls("/");
+    const row = page.locator("#attention .agent-request");
+    await row.getByText(/The agent gave no details/).waitFor();
+    await button(page, "Approve (CP-101)").click();
+    const dialog = page.locator("dialog.control-dialog");
+    await dialog.getByRole("link", { name: "Messages of builder" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    // The dialog closes before the browser reports the new address.
+    await expect
+      .poll(() => page.evaluate(() => window.crewplane.route))
+      .toMatchObject({ view: "messages", params: { agent: "builder" } });
+    await page.close();
+  });
+});
+
+it("says why an agent is paused above the controls, and keeps the table readable beside the pane", async () => {
+  const before = load();
+  save({
+    ...before,
+    records: {
+      ...before.records,
+      "worker:CP-201": record("worker", "CP-201", {
+        pauseKind: "failure",
+        reason: "CLI run failed; inspect private log and retry",
+        inputTokens: 1234567,
+        inputTokensKnown: true,
+      }),
+    },
+  });
+  try {
+    const { page } = await openControls(agentHash("worker"));
+    await page.setViewportSize({ width: 1180, height: 900 });
+    const callout = page.locator("#agent-detail .agent-callout");
+    await callout
+      .getByText("Paused: CLI run failed; inspect private log and retry")
+      .waitFor();
+    const retry = await button(page, "Retry").first().boundingBox();
+    const why = await callout.boundingBox();
+    expect(why?.y ?? 0).toBeLessThan(retry?.y ?? 0);
+    expect(
+      await callout
+        .getByRole("link", { name: "See its runs" })
+        .getAttribute("href"),
+    ).toBe("#/runs?lane=worker");
+    // Said once, not again in the process facts.
+    expect(
+      await page.locator("#agent-detail").getByText("CLI run failed").count(),
+    ).toBe(1);
+    await page
+      .locator("#agent-detail")
+      .getByText("1,234,567", { exact: true })
+      .waitFor();
+    // Names and task ids stay on one line next to the open pane.
+    for (const cell of await page
+      .locator(".agents-table td[data-label=Agent] a, .agents-table td a.mono")
+      .all())
+      expect((await cell.boundingBox())?.height).toBeLessThan(24);
+    expect(
+      await page.locator(".agents-table th[data-label=Model]").isVisible(),
+    ).toBe(false);
+    await page.locator("#agent-detail .close-link").click();
+    await page.locator(".agents-table th[data-label=Model]").waitFor();
+    await page.close();
+  } finally {
+    save({ ...load(), records: before.records });
+  }
+});

@@ -219,6 +219,29 @@ describe("private watchdog service", () => {
     expect(await checkWatchdog(options)).not.toBeNull();
     await expect(stat(lease)).rejects.toMatchObject({ code: "ENOENT" });
   });
+  it("never takes over a lease that names its own PID", async () => {
+    const { options } = await setup();
+    const lease = join(options.directory, "lease");
+    await mkdir(lease, { mode: 0o700 });
+    await writeFile(
+      join(lease, "owner.json"),
+      JSON.stringify({ pid: process.pid, identity: "before-restart" }),
+      { mode: 0o600 },
+    );
+    await expect(checkWatchdog(options)).rejects.toThrow("another container");
+    expect((await stat(lease)).isDirectory()).toBe(true);
+  });
+  it("checks at once when the clock was set back past the schedule", async () => {
+    const { options } = await setup();
+    await checkWatchdog(options);
+    const clock = options.clock as { now(): number };
+    const later = clock.now();
+    // A day earlier than the persisted schedule.
+    const earlier = later - 600000;
+    options.clock = { now: () => earlier, sleep: async () => {} };
+    options.readInput = async () => snapshot(earlier);
+    expect(await checkWatchdog(options)).not.toBeNull();
+  });
   it("never automatically steals an unknown-owner lease", async () => {
     const { options } = await setup();
     const lease = join(options.directory, "lease");

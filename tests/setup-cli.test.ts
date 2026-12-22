@@ -454,10 +454,14 @@ describe.each(runners)("setup (%s)", (_name, runner) => {
     writeFileSync(
       join(p.control, "state.json"),
       JSON.stringify({
+        version: 2,
         running: false,
+        held: [],
+        commands: [],
+        notices: {},
         records: {
           r: {
-            key: "k",
+            key: "r",
             lane: "coordinator",
             task: null,
             cwd: p.root,
@@ -467,6 +471,8 @@ describe.each(runners)("setup (%s)", (_name, runner) => {
             seen: [],
             runs: [],
             noProgress: 0,
+            inputTokens: 0,
+            outputTokens: 0,
           },
         },
       }),

@@ -72,9 +72,8 @@ export function emptyState(title, hint) {
   return node;
 }
 export function firstLine(text, limit = 160) {
-  return String(text ?? "")
-    .split("\n")[0]
-    .slice(0, limit);
+  const line = String(text ?? "").split("\n")[0];
+  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
 export function includesText(text, query) {
@@ -84,6 +83,7 @@ export function closeLink(href, label) {
   const node = el("a", undefined, "close-link");
   node.href = href;
   node.dataset.closeDetail = "true";
+  node.dataset.focusKey = "close-detail";
   node.setAttribute("aria-label", label);
   node.append(
     icon("back"),

@@ -378,7 +378,7 @@ export function buildConfig(
   const notes: string[] = [];
   if (!answers.confirmedStoppedAt)
     notes.push(
-      "confirmedStoppedAt is omitted: stop every old harness and supervisor for this project, then add the field with the real UTC time (or rerun with --confirm-stopped true) before `crewplane configure --file`",
+      "confirmedStoppedAt is omitted: stop every old harness and supervisor for this project, then add the field with the real UTC time before `crewplane configure --file` (with --non-interactive true, --confirm-stopped true records it)",
     );
   const visual = entries.filter(([id, role]) => !laneEnabled(policy, id, role));
   if (visual.length)

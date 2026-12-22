@@ -84,6 +84,7 @@ export interface FixtureOptions {
   log?: Array<Record<string, unknown>>;
   /** Live tuning for the dashboard server. */
   liveMs?: number;
+  heartbeatMs?: number;
   /**
    * The supervisor heartbeat is only "fresh" for ~25 s after the fixture is
    * built; the board then flips itself to "stale" (a new attention item, a
@@ -379,7 +380,10 @@ export async function buildViewsFixture(
   const session = newSessionToken();
   const server = createDashboard(root, {
     session: { token: session },
-    live: { intervalMs: options.liveMs ?? 200 },
+    live: {
+      intervalMs: options.liveMs ?? 200,
+      ...(options.heartbeatMs ? { heartbeatMs: options.heartbeatMs } : {}),
+    },
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
