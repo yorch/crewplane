@@ -1,7 +1,18 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { lstat, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, existsSync, realpathSync } from "node:fs";
+import {
+  lstat,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { adapters } from "../adapters.ts";
@@ -15,7 +26,11 @@ import type {
   Work,
 } from "../contracts.ts";
 import { bindControl, ensureControlDirectory } from "../control.ts";
-import { gitEnvironment, harnessEnvironment } from "../environment.ts";
+import {
+  gitEnvironment,
+  harnessEnvironment,
+  supervisorGitEnvironment,
+} from "../environment.ts";
 import { sha256Json } from "../hash.ts";
 import { durableMkdir, publishJson } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
@@ -61,14 +76,33 @@ export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 
 type Board = Awaited<ReturnType<typeof snapshot>>;
 const taskId = (value: string) => validTaskId(value);
-const git = (root: string, args: string[]) =>
-  execFileSync("git", args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-    env: gitEnvironment(),
-    timeout: args[0] === "worktree" ? 120000 : 10000,
-  }).trim();
+const git = (root: string, args: string[], env: NodeJS.ProcessEnv = {}) => {
+  // Creating a worktree checks out files like the operator's own git would:
+  // hooks, filters and the credentials they may need stay available to it.
+  const checkout = args[0] === "worktree";
+  return execFileSync(
+    "git",
+    checkout
+      ? args
+      : [
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      env: checkout
+        ? gitEnvironment()
+        : { ...supervisorGitEnvironment(), ...env },
+      timeout: checkout ? 120000 : 10000,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  ).trim();
+};
 async function read<T>(path: string, fallback: T): Promise<T> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as T;
@@ -302,7 +336,7 @@ function pinnedCard(board: Board, work: Work, config: Config, inline: boolean) {
     text = execFileSync("git", ["show", ref], {
       cwd: config.root,
       encoding: "utf8",
-      env: gitEnvironment(),
+      env: supervisorGitEnvironment(),
       maxBuffer: maxInstructionBytes + 1024,
       timeout: 10000,
       stdio: ["ignore", "pipe", "pipe"],
@@ -402,40 +436,146 @@ async function prompt(
   return text;
 }
 
+/**
+ * The repository a turn starts in, resolved once before launch. Reading it back
+ * by discovery after the turn would follow a `.git` the agent has replaced.
+ */
+export function gitLocation(cwd: string): NodeJS.ProcessEnv | null {
+  try {
+    const ask = (...args: string[]) =>
+      git(cwd, ["rev-parse", "--path-format=absolute", ...args]);
+    return {
+      GIT_DIR: ask("--git-dir"),
+      GIT_COMMON_DIR: ask("--git-common-dir"),
+      GIT_WORK_TREE: ask("--show-toplevel"),
+    };
+  } catch {
+    return null; // Review control may not be a Git checkout.
+  }
+}
+const maxHashedBytes = 16 * 1024 * 1024;
+const maxIndexBytes = 256 * 1024 * 1024;
+/** A bounded regular file, or null; never follows a link or blocks on a FIFO. */
+async function readRegular(path: string, limit: number) {
+  let file: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const st = await file.stat();
+    if (!st.isFile() || st.size > limit) return null;
+    const content = Buffer.alloc(st.size);
+    let length = 0;
+    while (length < st.size) {
+      const { bytesRead } = await file.read(content, length, st.size - length);
+      if (!bytesRead) return null;
+      length += bytesRead;
+    }
+    return content;
+  } catch {
+    return null;
+  } finally {
+    await file?.close().catch(() => {});
+  }
+}
+/**
+ * Fingerprint of the checkout. Its git configuration and attributes are agent
+ * writable, and any git command that reads file content (`status`, `diff`) runs
+ * the filter programs they name. So git only compares the index with file
+ * metadata, and changed files are hashed here. Each part fails on its own: an
+ * unusable one must not hide a new commit.
+ */
+async function codeState(
+  cwd: string,
+  location: NodeJS.ProcessEnv,
+  scratch: string,
+) {
+  // Git also reads (and filters) a file whose times are not older than the
+  // index file. A copy dated at the epoch switches that check off, at the
+  // price of missing a same-size edit in the very second of a `git add`.
+  const index = join(scratch, "index");
+  const content = await readRegular(
+    join(location.GIT_DIR ?? "", "index"),
+    maxIndexBytes,
+  );
+  if (content) {
+    await writeFile(index, content, { mode: 0o600 });
+    await utimes(index, 0, 0);
+  }
+  const env = {
+    ...location,
+    GIT_INDEX_FILE: index,
+    // A partial clone could otherwise fetch a missing object through a
+    // transport command named by that same configuration.
+    GIT_ALLOW_PROTOCOL: "none",
+  };
+  const list = (...args: string[]) => {
+    try {
+      return git(cwd, args, env).split("\0").filter(Boolean);
+    } catch {
+      return ["unavailable"];
+    }
+  };
+  const stat = async (path: string) => {
+    try {
+      const st = await lstat(path);
+      return [st.size, st.mtimeMs];
+    } catch {
+      return ["unavailable"];
+    }
+  };
+  // Alternating ":oldMode newMode oldId newId status" and path entries.
+  const raw = list("diff-files", "--raw", "-z", "--ignore-submodules=dirty");
+  const changed: unknown[] = raw.length === 1 ? [raw] : [];
+  let budget = maxHashedBytes * 4;
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const [meta = "", name = ""] = [raw[i], raw[i + 1]];
+    const [oldMode, newMode, oldId = ""] = meta.slice(1).split(" ");
+    const path = join(location.GIT_WORK_TREE ?? cwd, name);
+    const bytes = await readRegular(path, Math.min(maxHashedBytes, budget));
+    budget -= bytes?.length ?? 0;
+    const id =
+      bytes &&
+      createHash(oldId.length === 64 ? "sha256" : "sha1")
+        .update(`blob ${bytes.length}\0`)
+        .update(bytes)
+        .digest("hex");
+    // Rewritten with identical content: only the index's file times are stale.
+    if (id === oldId && oldMode === newMode) continue;
+    changed.push([meta, name, id ?? (await stat(path))]);
+  }
+  return {
+    head: list("rev-parse", "HEAD"),
+    staged: list("diff-index", "--cached", "--raw", "-z", "HEAD"),
+    changed,
+    untracked: await Promise.all(
+      list("ls-files", "--others", "--exclude-standard", "-z")
+        .slice(0, 1000)
+        .map(async (name) => [name, ...(await stat(join(cwd, name)))]),
+    ),
+  };
+}
+
 export async function progress(
   board: Board,
   cwd: string,
   work: Pick<Work, "lane" | "task">,
   coordinator: string = defaultCoordinatorRole,
+  location: NodeJS.ProcessEnv | null = gitLocation(cwd),
 ) {
   let code = "";
-  try {
-    const untracked = git(cwd, [
-      "ls-files",
-      "--others",
-      "--exclude-standard",
-      "-z",
-    ])
-      .split("\0")
-      .filter(Boolean)
-      .slice(0, 1000);
-    const changes = await Promise.all(
-      untracked.map(async (name) => {
-        try {
-          const st = await lstat(join(cwd, name));
-          return [name, st.size, st.mtimeMs];
-        } catch {
-          return [name, "unavailable"];
-        }
-      }),
-    );
-    code =
-      git(cwd, ["rev-parse", "HEAD"]) +
-      git(cwd, ["status", "--porcelain"]) +
-      sha256Json(git(cwd, ["diff", "--no-ext-diff", "--no-textconv"])) +
-      sha256Json(changes);
-  } catch {
-    /* review control may not be a Git checkout */
+  if (location) {
+    let scratch: string | undefined;
+    try {
+      scratch = await mkdtemp(join(tmpdir(), "crewplane-index-"));
+      code = sha256Json(await codeState(cwd, location, scratch));
+    } catch {
+      code = "unavailable"; // No temporary space must never fail the run itself.
+    } finally {
+      if (scratch)
+        await rm(scratch, { recursive: true, force: true }).catch(() => {});
+    }
   }
   return sha256Json({
     tasks: board.tasks
@@ -1409,11 +1549,13 @@ export async function serve(
           record.runs.push(Date.now());
           delete record.finalState;
           delete record.finishedAt;
+          const location = gitLocation(cwd);
           const before = await progress(
             board,
             cwd,
             work,
             coordinatorOf(config),
+            location,
           );
           state.records[work.key] = record;
           await durableMkdir(logs, { root: directory });
@@ -1683,6 +1825,7 @@ export async function serve(
               cwd,
               work,
               coordinatorOf(config),
+              location,
             );
             const explicitWait =
               completedBoard.unanswered.some(

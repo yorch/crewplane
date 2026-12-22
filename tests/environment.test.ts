@@ -13,6 +13,7 @@ import { main } from "../src/engine/agents.mjs";
 import {
   gitEnvironment,
   harnessEnvironment,
+  supervisorGitEnvironment,
   validPassEnvName,
 } from "../src/environment.ts";
 import { discoverProject, validId } from "../src/project.ts";
@@ -63,6 +64,26 @@ it("passes Git config location selectors but not counted or parameter overrides"
     GIT_CONFIG_GLOBAL: "/home/x/.gitconfig",
     GIT_CONFIG_SYSTEM: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
+  });
+});
+it("gives the supervisor's git a credential-free environment", () => {
+  expect(
+    supervisorGitEnvironment({
+      PATH: "/bin",
+      HOME: "/home/x",
+      GIT_CONFIG_GLOBAL: "/home/x/.gitconfig",
+      GIT_DIR: "/elsewhere",
+      GITHUB_TOKEN: "synthetic",
+      GIT_ASKPASS: "/bin/ask",
+      SSH_AUTH_SOCK: "/tmp/agent",
+      OPENAI_API_KEY: "synthetic",
+    }),
+  ).toEqual({
+    PATH: "/bin",
+    HOME: "/home/x",
+    GIT_CONFIG_GLOBAL: "/home/x/.gitconfig",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_TERMINAL_PROMPT: "0",
   });
 });
 it("discovers the explicitly selected project despite a foreign inherited Git directory", () => {

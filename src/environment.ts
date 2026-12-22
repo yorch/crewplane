@@ -207,6 +207,19 @@ export function harnessEnvironment(
   );
 }
 
+/**
+ * Environment for git commands the supervisor runs where an agent can write.
+ * Such a repository can name programs for git to run, so git gets the same
+ * credential-free base as a harness child.
+ */
+export const supervisorGitEnvironment = (
+  input: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv => ({
+  ...harnessEnvironment("git", { input }),
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_TERMINAL_PROMPT: "0",
+});
+
 /** True inside a `bun build --compile` executable. */
 export const standaloneBinary = (): boolean =>
   (globalThis as { Bun?: { isStandaloneExecutable?: boolean } }).Bun
