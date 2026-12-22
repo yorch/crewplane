@@ -219,6 +219,18 @@ describe("private watchdog service", () => {
     expect(await checkWatchdog(options)).not.toBeNull();
     await expect(stat(lease)).rejects.toMatchObject({ code: "ENOENT" });
   });
+  it("recovers a lease left by an earlier watchdog that had this PID", async () => {
+    const { options } = await setup();
+    const lease = join(options.directory, "lease");
+    await mkdir(lease, { mode: 0o700 });
+    await writeFile(
+      join(lease, "owner.json"),
+      JSON.stringify({ pid: process.pid, identity: "before-restart" }),
+      { mode: 0o600 },
+    );
+    expect(await checkWatchdog(options)).not.toBeNull();
+    await expect(stat(lease)).rejects.toMatchObject({ code: "ENOENT" });
+  });
   it("never automatically steals an unknown-owner lease", async () => {
     const { options } = await setup();
     const lease = join(options.directory, "lease");

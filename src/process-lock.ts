@@ -18,10 +18,24 @@ interface Owner {
   pid: number;
   token: string;
 }
+/**
+ * Tokens of the locks this process holds or is acquiring. A lock naming our
+ * own PID with any other token was left by an earlier process that had this
+ * PID (a restarted container, say): no other live process can have it.
+ */
+export const ownLockTokens = new Set<string>();
+export const isAbandonedOwnLock = (lock: Owner) =>
+  lock.pid === process.pid && !ownLockTokens.has(lock.token);
+const isStale = (lock: Owner) =>
+  isAbandonedOwnLock(lock) || !isProcessAlive(lock.pid);
 async function owner(path: string): Promise<Owner | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a FIFO planted at the path must not block the open.
+    handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     const stat = await handle.stat();
     if (
       !stat.isFile() ||
@@ -76,6 +90,20 @@ export async function withProcessLock<T>(
   await durableMkdir(dirname(path));
   const lease: Owner = { pid: process.pid, token: randomUUID() },
     deadline = Date.now() + 10000;
+  ownLockTokens.add(lease.token);
+  try {
+    await acquireLock(path, lease, deadline);
+    return await operation();
+  } finally {
+    try {
+      if ((await owner(path))?.token === lease.token) await unlink(path);
+    } catch {
+      /* Release is best-effort; it must not mask the operation result or error. */
+    }
+    ownLockTokens.delete(lease.token);
+  }
+}
+async function acquireLock(path: string, lease: Owner, deadline: number) {
   while (true) {
     // Publish a complete owner file atomically so no empty lock is ever visible.
     const temp = `${path}.${lease.token}.tmp`;
@@ -98,13 +126,13 @@ export async function withProcessLock<T>(
     } catch {
       /* A just-created owner file may not be flushed yet. Never remove unverified data. */
     }
-    if (previous && !isProcessAlive(previous.pid)) {
+    if (previous && isStale(previous)) {
       const recovery = `${path}.recovery`;
       let recoveryHandle: Awaited<ReturnType<typeof open>> | undefined;
       try {
         recoveryHandle = await open(recovery, "wx", 0o600);
         const latest = await owner(path);
-        if (latest?.token === previous.token && !isProcessAlive(latest.pid)) {
+        if (latest?.token === previous.token && isStale(latest)) {
           await unlink(path);
           await sweepOrphans(path);
         }
@@ -124,14 +152,5 @@ export async function withProcessLock<T>(
     if (Date.now() >= deadline)
       throw Error("Process lock unavailable; inspect ownership before retry");
     await delay(10);
-  }
-  try {
-    return await operation();
-  } finally {
-    try {
-      if ((await owner(path))?.token === lease.token) await unlink(path);
-    } catch {
-      /* Release is best-effort; it must not mask the operation result or error. */
-    }
   }
 }

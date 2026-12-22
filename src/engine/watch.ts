@@ -12,6 +12,7 @@ import { snapshot } from "../board.ts";
 import { sha256Json } from "../hash.ts";
 import { publishJson } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
+import { isAbandonedOwnLock, ownLockTokens } from "../process-lock.ts";
 import { coordinatorOf } from "../project.ts";
 import { main as coordination } from "./agents.mjs";
 import { monitorStatus } from "./read-model.ts";
@@ -172,6 +173,7 @@ export async function acquire(directory: string) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, "watcher.lock");
   const token = randomUUID();
+  ownLockTokens.add(token);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await writeFile(path, JSON.stringify({ pid: process.pid, token }), {
@@ -182,6 +184,7 @@ export async function acquire(directory: string) {
       return async () => {
         const lock = await lockJson<{ token: string }>(path);
         if (lock?.token === token) await unlink(path);
+        ownLockTokens.delete(token);
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -206,7 +209,10 @@ export async function acquire(directory: string) {
       try {
         const current = await lockJson<{ pid: number; token: string }>(path);
         if (current?.token !== lock.token) continue;
-        if (probeProcess(current.pid) !== "dead")
+        if (
+          !isAbandonedOwnLock(current) &&
+          probeProcess(current.pid) !== "dead"
+        )
           throw new Error(
             `Watcher already owns this store (PID ${current.pid})`,
           );

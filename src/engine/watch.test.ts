@@ -109,6 +109,23 @@ it("shares one lock, safely recovers a dead owner and does not release a success
   }
 });
 
+it("recovers a lock left by an earlier process that had this PID", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-samepid-"));
+  try {
+    const path = join(directory, "watcher.lock");
+    await writeFile(
+      path,
+      JSON.stringify({ pid: process.pid, token: "before-restart" }),
+    );
+    const release = await acquire(directory);
+    // A lock this process did issue is still a live owner.
+    await expect(acquire(directory)).rejects.toThrow("already owns");
+    await release();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it("records changes once, recovers read errors and stops cleanly without board writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-watch-board-"));
   const oldStore = process.env.CREWPLANE_COORD_DIR;
@@ -247,7 +264,7 @@ it("treats a young empty lock as another starter's publication in progress", asy
     setTimeout(() => {
       void writeFile(
         path,
-        JSON.stringify({ pid: process.pid, token: "live-owner" }),
+        JSON.stringify({ pid: process.ppid, token: "live-owner" }),
       );
     }, 200);
     await expect(acquire(directory)).rejects.toThrow("already owns");
@@ -265,7 +282,7 @@ it("treats a young half-written lock as another starter's publication in progres
     setTimeout(() => {
       void writeFile(
         path,
-        JSON.stringify({ pid: process.pid, token: "live-owner" }),
+        JSON.stringify({ pid: process.ppid, token: "live-owner" }),
       );
     }, 200);
     await expect(acquire(directory)).rejects.toThrow("already owns");

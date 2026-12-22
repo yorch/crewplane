@@ -1,6 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -100,3 +103,37 @@ it("sweeps stale temp files orphaned by a crash while recovering a dead owner", 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("recovers a lock left by an earlier process that had this PID", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
+  const path = join(root, "lock");
+  try {
+    await writeFile(
+      path,
+      JSON.stringify({ pid: process.pid, token: randomUUID() }),
+      { mode: 0o600 },
+    );
+    await expect(withProcessLock(path, async () => "ran")).resolves.toBe("ran");
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("gives up on a FIFO at the lock path instead of blocking on it", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
+  const path = join(root, "lock");
+  try {
+    execFileSync("mkfifo", ["-m", "600", path]);
+    await expect(withProcessLock(path, async () => "ran")).rejects.toThrow(
+      "Process lock unavailable",
+    );
+  } finally {
+    // Unblock a reader that did block, so a failure does not hang the run.
+    await open(path, constants.O_WRONLY | constants.O_NONBLOCK).then(
+      (handle) => handle.close(),
+      () => undefined,
+    );
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
