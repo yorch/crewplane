@@ -422,3 +422,74 @@ it("records budgets as numbers or null, never undefined or NaN, whatever the sta
   });
   expect(JSON.stringify(result.budgets)).not.toMatch(/NaN|undefined/);
 });
+
+const laneRecord = (task: string, day: number, extra: object) => ({
+  key: `B:${task}`,
+  lane: "B",
+  task,
+  cwd: "/synthetic",
+  status: "idle" as const,
+  reason: "Turn complete",
+  seen: [],
+  runs: [] as number[],
+  noProgress: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  startedAt: `2026-11-0${day}T00:00:00Z`,
+  ...extra,
+});
+const withRecords = (records: ReturnType<typeof laneRecord>[]): State => ({
+  ...state,
+  held: [],
+  records: Object.fromEntries(records.map((r) => [r.key, r])),
+});
+const laneB = (value: State, lanes: Config = config) =>
+  projectHeadless(lanes, value, now, () => true).lanes.find(
+    (l) => l.lane === "B",
+  );
+
+it("keeps reporting an older paused task after a newer one completed", () => {
+  const paused = laneRecord("P1-01", 1, {
+    status: "paused",
+    reason: "CLI run failed",
+  });
+  expect(
+    laneB(withRecords([paused, laneRecord("P1-02", 2, {})])),
+  ).toMatchObject({
+    status: "paused",
+    task: "P1-01",
+    reason: "CLI run failed",
+    scheduling: { code: "FAILURE_PAUSED" },
+  });
+  // A live run is still what the lane is doing now.
+  const running = laneRecord("P1-03", 3, { status: "running", pid: 7 });
+  expect(laneB(withRecords([paused, running]))).toMatchObject({
+    status: "running",
+    task: "P1-03",
+  });
+});
+
+it("rate limits a lane by its own hourly cap when it has one", () => {
+  const runs = [now - 2000, now - 1000];
+  const value = {
+    ...withRecords([laneRecord("P1-01", 1, { runs })]),
+    scheduling: {
+      fingerprint: "f",
+      allowedTasks: [],
+      enabledLanes: ["B"],
+      maxParallel: 4,
+      maxRunsPerHour: 10,
+      maxRunMinutes: 25,
+      intervalSeconds: 10,
+    },
+  } as State;
+  const capped = {
+    ...config,
+    lanes: { ...config.lanes, B: { enabled: true, maxRunsPerHour: 2 } },
+  };
+  expect(laneB(value, capped)?.scheduling).toMatchObject({
+    code: "RATE_LIMITED",
+    nextEligibleAt: new Date(now - 2000 + 3600000).toISOString(),
+  });
+  expect(laneB(value)?.scheduling.code).toBe("NO_PENDING_EVENT");
+});
