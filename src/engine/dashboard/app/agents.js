@@ -1,5 +1,6 @@
 import { processBadge, progressBadge } from "./badges.js";
 import { laneControls } from "./controls.js";
+import { pendingDecisions, requestBlock } from "./decisions.js";
 import {
   closeLink,
   detailHeading,
@@ -131,7 +132,7 @@ export function renderAgents() {
   const headless = store.data.headless;
   const budgets = headless?.budgets;
   $("agents-supervisor").textContent =
-    `Supervisor ${headless?.state ?? "unknown"}${budgets ? ` · ${formatCount(budgets.maxParallel) ?? "not recorded"} concurrent lanes · ${formatCount(budgets.maxRunsPerHour) ?? "not recorded"} runs/lane/hour` : ""}`;
+    `Supervisor ${headless?.state ?? "unknown"}${budgets ? ` · ${formatCount(budgets.maxParallel) ?? "not recorded"} concurrent agents · ${formatCount(budgets.maxRunsPerHour) ?? "not recorded"} runs/agent/hour` : ""}`;
   $("agents-hold").replaceChildren(
     ...[instanceHoldNotice(headless)].filter(Boolean),
   );
@@ -166,6 +167,7 @@ export function renderAgents() {
       const th = el("th", label);
       th.setAttribute("role", "columnheader");
       th.scope = "col";
+      th.dataset.label = label;
       header.append(th);
     }
     head.append(header);
@@ -176,6 +178,33 @@ export function renderAgents() {
     host.replaceChildren(table);
   }
   renderAgentDetail(all);
+}
+/** Why the agent is not working and what it asks, above the controls that answer it. */
+function attentionCallout(agent) {
+  const stopped = ["paused", "stale"].includes(agent.status);
+  const decisions = pendingDecisions().filter((d) => d.lane === agent.lane);
+  if (!stopped && !decisions.length) return null;
+  const box = el("div", undefined, "agent-callout");
+  if (stopped)
+    box.append(
+      el(
+        "p",
+        `${agent.status === "paused" ? "Paused" : "Stale"}: ${agent.reason || "no reason was recorded"}`,
+        "agent-callout-reason",
+      ),
+    );
+  for (const decision of decisions)
+    box.append(
+      requestBlock(agent.lane, decision, {
+        title:
+          decision.task && decision.task !== agent.task
+            ? `Agent's request (${decision.task})`
+            : undefined,
+      }),
+    );
+  if (stopped)
+    box.append(link(hrefFor("runs", { lane: agent.lane }), "See its runs"));
+  return box;
 }
 function renderAgentDetail(all) {
   const pane = $("agent-detail");
@@ -234,9 +263,11 @@ function renderAgentDetail(all) {
     progressBadge(agent.taskStatus ?? null, Boolean(agent.task)),
   );
   header.append(tags, detailHeading(agent.lane, "agent-detail-title"));
+  const callout = attentionCallout(agent);
   pane.replaceChildren(
     closeLink(closeHref, "Close agent details"),
     header,
+    ...(callout ? [callout] : []),
     section("Quick links", links),
     ...[laneControls(agent.lane)].filter(Boolean),
     section(
@@ -287,7 +318,9 @@ function renderAgentDetail(all) {
           "Supervisor heartbeat",
           agent.heartbeatAt ? timeEl(agent.heartbeatAt) : null,
         ],
-        ["Reason / pause / failure", agent.reason],
+        ...(["paused", "stale"].includes(agent.status)
+          ? []
+          : [["Reason", agent.reason]]),
       ]),
     ),
     section(
@@ -314,9 +347,9 @@ function renderAgentDetail(all) {
     section(
       "Recorded usage (latest session)",
       fields([
-        ["Input tokens", usage.inputTokens, "unknown"],
-        ["Output tokens", usage.outputTokens, "unknown"],
-        ["Runs in last hour", usage.runsLastHour, "unknown"],
+        ["Input tokens", formatCount(usage.inputTokens), "unknown"],
+        ["Output tokens", formatCount(usage.outputTokens), "unknown"],
+        ["Runs in last hour", formatCount(usage.runsLastHour), "unknown"],
       ]),
       el("p", "Retained counters; these are not billing totals.", "note"),
     ),

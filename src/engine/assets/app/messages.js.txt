@@ -332,7 +332,7 @@ function renderMessageList(index, list) {
   if (showOpen) {
     const rows = el("ol", undefined, "message-rows");
     rows.append(...questions.map((m) => messageRow(m, true, index)));
-    const decisions = decisionBlock();
+    const decisions = decisionBlock("h2");
     const pager = store.openOlder;
     let loadMore = null;
     if (canLoadOpen(store.data, pager)) {

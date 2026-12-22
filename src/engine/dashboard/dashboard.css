@@ -974,6 +974,20 @@ details.info p {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+/* Beside an open detail pane the table is narrow, and the pane repeats both. */
+.split.has-detail .agents-table [data-label="Model"],
+.split.has-detail .agents-table [data-label="Harness"] {
+  display: none;
+}
+.agents-table td[data-label="Agent"] a,
+.agents-table td[data-label="Task"] a {
+  display: inline-block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
 .agents-table tr.is-selected td {
   background: var(--accent-weak);
 }
@@ -2328,9 +2342,46 @@ a.control-button:hover {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.decision-block h3 {
+.decision-block > :is(h2, h3) {
   margin: 0 0 4px;
   font-size: 14px;
+}
+.agent-request {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warn-edge);
+  background: var(--surface);
+}
+.control-dialog .agent-request {
+  background: var(--surface-2);
+}
+.agent-request p {
+  margin: 0;
+}
+.agent-request .agent-request-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agent-request .agent-request-text {
+  max-height: 14rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.agent-callout {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-soft-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.agent-callout-reason {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .run-actions:not(:empty) {
   margin: 8px 0;
@@ -2418,9 +2469,8 @@ a.control-button:hover {
   display: grid;
   gap: 8px;
   width: min(420px, calc(100vw - 32px));
-}
-.control-feedback:empty {
-  display: none;
+  max-height: 50vh;
+  overflow-y: auto;
 }
 .control-item {
   display: flex;

@@ -10,64 +10,65 @@ import asset7 from "./assets/app/config.js.txt" with { type: "text" };
 import asset8 from "./assets/app/controls-core.js.txt" with { type: "text" };
 import asset9 from "./assets/app/controls.js.txt" with { type: "text" };
 import asset10 from "./assets/app/copy.js.txt" with { type: "text" };
-import asset11 from "./assets/app/dialog-kit.js.txt" with { type: "text" };
-import asset12 from "./assets/app/dom.js.txt" with { type: "text" };
-import asset13 from "./assets/app/evidence-core.js.txt" with { type: "text" };
-import asset14 from "./assets/app/evidence-link.js.txt" with { type: "text" };
-import asset15 from "./assets/app/evidence.js.txt" with { type: "text" };
-import asset16 from "./assets/app/filters.js.txt" with { type: "text" };
-import asset17 from "./assets/app/format.js.txt" with { type: "text" };
-import asset18 from "./assets/app/graph-scale.js.txt" with { type: "text" };
-import asset19 from "./assets/app/hidden-poll.js.txt" with { type: "text" };
-import asset20 from "./assets/app/hold-notice.js.txt" with { type: "text" };
-import asset21 from "./assets/app/keymap-core.js.txt" with { type: "text" };
-import asset22 from "./assets/app/labels.js.txt" with { type: "text" };
-import asset23 from "./assets/app/links.js.txt" with { type: "text" };
-import asset24 from "./assets/app/live-core.js.txt" with { type: "text" };
-import asset25 from "./assets/app/live.js.txt" with { type: "text" };
-import asset26 from "./assets/app/message-fetch.js.txt" with { type: "text" };
-import asset27 from "./assets/app/messages-core.js.txt" with { type: "text" };
-import asset28 from "./assets/app/messages.js.txt" with { type: "text" };
-import asset29 from "./assets/app/notify-core.js.txt" with { type: "text" };
-import asset30 from "./assets/app/notify.js.txt" with { type: "text" };
-import asset31 from "./assets/app/overview.js.txt" with { type: "text" };
-import asset32 from "./assets/app/palette-core.js.txt" with { type: "text" };
-import asset33 from "./assets/app/palette.js.txt" with { type: "text" };
-import asset34 from "./assets/app/persist.js.txt" with { type: "text" };
-import asset35 from "./assets/app/preferences.js.txt" with { type: "text" };
-import asset36 from "./assets/app/prefs-core.js.txt" with { type: "text" };
-import asset37 from "./assets/app/relationships.js.txt" with { type: "text" };
-import asset38 from "./assets/app/reload-state.js.txt" with { type: "text" };
-import asset39 from "./assets/app/render.js.txt" with { type: "text" };
-import asset40 from "./assets/app/resource.js.txt" with { type: "text" };
-import asset41 from "./assets/app/route.js.txt" with { type: "text" };
-import asset42 from "./assets/app/router.js.txt" with { type: "text" };
-import asset43 from "./assets/app/run-core.js.txt" with { type: "text" };
-import asset44 from "./assets/app/search-core.js.txt" with { type: "text" };
-import asset45 from "./assets/app/setup.js.txt" with { type: "text" };
-import asset46 from "./assets/app/shell.js.txt" with { type: "text" };
-import asset47 from "./assets/app/shortcuts.js.txt" with { type: "text" };
-import asset48 from "./assets/app/store.js.txt" with { type: "text" };
-import asset49 from "./assets/app/system.js.txt" with { type: "text" };
-import asset50 from "./assets/app/tables.js.txt" with { type: "text" };
-import asset51 from "./assets/app/task-open.js.txt" with { type: "text" };
-import asset52 from "./assets/app/tasks.js.txt" with { type: "text" };
-import asset53 from "./assets/app/theme.js.txt" with { type: "text" };
-import asset54 from "./assets/app/time.js.txt" with { type: "text" };
-import asset55 from "./assets/app/title.js.txt" with { type: "text" };
-import asset56 from "./assets/app/ui-state.js.txt" with { type: "text" };
-import asset57 from "./assets/app/usage-core.js.txt" with { type: "text" };
-import asset58 from "./assets/app/usage.js.txt" with { type: "text" };
-import asset59 from "./assets/app/view-parts.js.txt" with { type: "text" };
-import asset60 from "./assets/dashboard.css.txt" with { type: "text" };
-import asset61 from "./assets/dashboard.js.txt" with { type: "text" };
-import asset62 from "./assets/graph-renderer.css.txt" with { type: "text" };
-import asset63 from "./assets/graph-renderer.js.txt" with { type: "text" };
-import asset64 from "./assets/graph-viewer.js.txt" with { type: "text" };
-import asset65 from "./assets/index.html.txt" with { type: "text" };
-import asset66 from "./assets/run-viewer.js.txt" with { type: "text" };
-import asset67 from "./assets/theme-boot.js.txt" with { type: "text" };
-import asset68 from "./assets/theme.css.txt" with { type: "text" };
+import asset11 from "./assets/app/decisions.js.txt" with { type: "text" };
+import asset12 from "./assets/app/dialog-kit.js.txt" with { type: "text" };
+import asset13 from "./assets/app/dom.js.txt" with { type: "text" };
+import asset14 from "./assets/app/evidence-core.js.txt" with { type: "text" };
+import asset15 from "./assets/app/evidence-link.js.txt" with { type: "text" };
+import asset16 from "./assets/app/evidence.js.txt" with { type: "text" };
+import asset17 from "./assets/app/filters.js.txt" with { type: "text" };
+import asset18 from "./assets/app/format.js.txt" with { type: "text" };
+import asset19 from "./assets/app/graph-scale.js.txt" with { type: "text" };
+import asset20 from "./assets/app/hidden-poll.js.txt" with { type: "text" };
+import asset21 from "./assets/app/hold-notice.js.txt" with { type: "text" };
+import asset22 from "./assets/app/keymap-core.js.txt" with { type: "text" };
+import asset23 from "./assets/app/labels.js.txt" with { type: "text" };
+import asset24 from "./assets/app/links.js.txt" with { type: "text" };
+import asset25 from "./assets/app/live-core.js.txt" with { type: "text" };
+import asset26 from "./assets/app/live.js.txt" with { type: "text" };
+import asset27 from "./assets/app/message-fetch.js.txt" with { type: "text" };
+import asset28 from "./assets/app/messages-core.js.txt" with { type: "text" };
+import asset29 from "./assets/app/messages.js.txt" with { type: "text" };
+import asset30 from "./assets/app/notify-core.js.txt" with { type: "text" };
+import asset31 from "./assets/app/notify.js.txt" with { type: "text" };
+import asset32 from "./assets/app/overview.js.txt" with { type: "text" };
+import asset33 from "./assets/app/palette-core.js.txt" with { type: "text" };
+import asset34 from "./assets/app/palette.js.txt" with { type: "text" };
+import asset35 from "./assets/app/persist.js.txt" with { type: "text" };
+import asset36 from "./assets/app/preferences.js.txt" with { type: "text" };
+import asset37 from "./assets/app/prefs-core.js.txt" with { type: "text" };
+import asset38 from "./assets/app/relationships.js.txt" with { type: "text" };
+import asset39 from "./assets/app/reload-state.js.txt" with { type: "text" };
+import asset40 from "./assets/app/render.js.txt" with { type: "text" };
+import asset41 from "./assets/app/resource.js.txt" with { type: "text" };
+import asset42 from "./assets/app/route.js.txt" with { type: "text" };
+import asset43 from "./assets/app/router.js.txt" with { type: "text" };
+import asset44 from "./assets/app/run-core.js.txt" with { type: "text" };
+import asset45 from "./assets/app/search-core.js.txt" with { type: "text" };
+import asset46 from "./assets/app/setup.js.txt" with { type: "text" };
+import asset47 from "./assets/app/shell.js.txt" with { type: "text" };
+import asset48 from "./assets/app/shortcuts.js.txt" with { type: "text" };
+import asset49 from "./assets/app/store.js.txt" with { type: "text" };
+import asset50 from "./assets/app/system.js.txt" with { type: "text" };
+import asset51 from "./assets/app/tables.js.txt" with { type: "text" };
+import asset52 from "./assets/app/task-open.js.txt" with { type: "text" };
+import asset53 from "./assets/app/tasks.js.txt" with { type: "text" };
+import asset54 from "./assets/app/theme.js.txt" with { type: "text" };
+import asset55 from "./assets/app/time.js.txt" with { type: "text" };
+import asset56 from "./assets/app/title.js.txt" with { type: "text" };
+import asset57 from "./assets/app/ui-state.js.txt" with { type: "text" };
+import asset58 from "./assets/app/usage-core.js.txt" with { type: "text" };
+import asset59 from "./assets/app/usage.js.txt" with { type: "text" };
+import asset60 from "./assets/app/view-parts.js.txt" with { type: "text" };
+import asset61 from "./assets/dashboard.css.txt" with { type: "text" };
+import asset62 from "./assets/dashboard.js.txt" with { type: "text" };
+import asset63 from "./assets/graph-renderer.css.txt" with { type: "text" };
+import asset64 from "./assets/graph-renderer.js.txt" with { type: "text" };
+import asset65 from "./assets/graph-viewer.js.txt" with { type: "text" };
+import asset66 from "./assets/index.html.txt" with { type: "text" };
+import asset67 from "./assets/run-viewer.js.txt" with { type: "text" };
+import asset68 from "./assets/theme-boot.js.txt" with { type: "text" };
+import asset69 from "./assets/theme.css.txt" with { type: "text" };
 export const embeddedAssets: Record<string, string> = {
   "app/agents.js": asset0,
   "app/api.js": asset1,
@@ -80,62 +81,63 @@ export const embeddedAssets: Record<string, string> = {
   "app/controls-core.js": asset8,
   "app/controls.js": asset9,
   "app/copy.js": asset10,
-  "app/dialog-kit.js": asset11,
-  "app/dom.js": asset12,
-  "app/evidence-core.js": asset13,
-  "app/evidence-link.js": asset14,
-  "app/evidence.js": asset15,
-  "app/filters.js": asset16,
-  "app/format.js": asset17,
-  "app/graph-scale.js": asset18,
-  "app/hidden-poll.js": asset19,
-  "app/hold-notice.js": asset20,
-  "app/keymap-core.js": asset21,
-  "app/labels.js": asset22,
-  "app/links.js": asset23,
-  "app/live-core.js": asset24,
-  "app/live.js": asset25,
-  "app/message-fetch.js": asset26,
-  "app/messages-core.js": asset27,
-  "app/messages.js": asset28,
-  "app/notify-core.js": asset29,
-  "app/notify.js": asset30,
-  "app/overview.js": asset31,
-  "app/palette-core.js": asset32,
-  "app/palette.js": asset33,
-  "app/persist.js": asset34,
-  "app/preferences.js": asset35,
-  "app/prefs-core.js": asset36,
-  "app/relationships.js": asset37,
-  "app/reload-state.js": asset38,
-  "app/render.js": asset39,
-  "app/resource.js": asset40,
-  "app/route.js": asset41,
-  "app/router.js": asset42,
-  "app/run-core.js": asset43,
-  "app/search-core.js": asset44,
-  "app/setup.js": asset45,
-  "app/shell.js": asset46,
-  "app/shortcuts.js": asset47,
-  "app/store.js": asset48,
-  "app/system.js": asset49,
-  "app/tables.js": asset50,
-  "app/task-open.js": asset51,
-  "app/tasks.js": asset52,
-  "app/theme.js": asset53,
-  "app/time.js": asset54,
-  "app/title.js": asset55,
-  "app/ui-state.js": asset56,
-  "app/usage-core.js": asset57,
-  "app/usage.js": asset58,
-  "app/view-parts.js": asset59,
-  "dashboard.css": asset60,
-  "dashboard.js": asset61,
-  "graph-renderer.css": asset62,
-  "graph-renderer.js": asset63,
-  "graph-viewer.js": asset64,
-  "index.html": asset65,
-  "run-viewer.js": asset66,
-  "theme-boot.js": asset67,
-  "theme.css": asset68,
+  "app/decisions.js": asset11,
+  "app/dialog-kit.js": asset12,
+  "app/dom.js": asset13,
+  "app/evidence-core.js": asset14,
+  "app/evidence-link.js": asset15,
+  "app/evidence.js": asset16,
+  "app/filters.js": asset17,
+  "app/format.js": asset18,
+  "app/graph-scale.js": asset19,
+  "app/hidden-poll.js": asset20,
+  "app/hold-notice.js": asset21,
+  "app/keymap-core.js": asset22,
+  "app/labels.js": asset23,
+  "app/links.js": asset24,
+  "app/live-core.js": asset25,
+  "app/live.js": asset26,
+  "app/message-fetch.js": asset27,
+  "app/messages-core.js": asset28,
+  "app/messages.js": asset29,
+  "app/notify-core.js": asset30,
+  "app/notify.js": asset31,
+  "app/overview.js": asset32,
+  "app/palette-core.js": asset33,
+  "app/palette.js": asset34,
+  "app/persist.js": asset35,
+  "app/preferences.js": asset36,
+  "app/prefs-core.js": asset37,
+  "app/relationships.js": asset38,
+  "app/reload-state.js": asset39,
+  "app/render.js": asset40,
+  "app/resource.js": asset41,
+  "app/route.js": asset42,
+  "app/router.js": asset43,
+  "app/run-core.js": asset44,
+  "app/search-core.js": asset45,
+  "app/setup.js": asset46,
+  "app/shell.js": asset47,
+  "app/shortcuts.js": asset48,
+  "app/store.js": asset49,
+  "app/system.js": asset50,
+  "app/tables.js": asset51,
+  "app/task-open.js": asset52,
+  "app/tasks.js": asset53,
+  "app/theme.js": asset54,
+  "app/time.js": asset55,
+  "app/title.js": asset56,
+  "app/ui-state.js": asset57,
+  "app/usage-core.js": asset58,
+  "app/usage.js": asset59,
+  "app/view-parts.js": asset60,
+  "dashboard.css": asset61,
+  "dashboard.js": asset62,
+  "graph-renderer.css": asset63,
+  "graph-renderer.js": asset64,
+  "graph-viewer.js": asset65,
+  "index.html": asset66,
+  "run-viewer.js": asset67,
+  "theme-boot.js": asset68,
+  "theme.css": asset69,
 };

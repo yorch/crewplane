@@ -84,6 +84,8 @@ export function controlFetch(body, options = {}) {
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
+    // An unanswered request must end, so its result can be looked up instead.
+    signal: AbortSignal.timeout(15000),
     ...options,
   });
 }

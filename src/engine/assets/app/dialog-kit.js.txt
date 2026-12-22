@@ -6,7 +6,7 @@
 import { el } from "./dom.js";
 
 const FOCUSABLE =
-  "button, input, select, textarea, a[href], summary, [tabindex='0']";
+  "button, input, select, textarea, a[href], summary, video[controls], [tabindex='0']";
 function focusables(root) {
   return [...root.querySelectorAll(FOCUSABLE)].filter(
     (node) =>
@@ -26,13 +26,20 @@ export function trapTab(event, root) {
   const first = nodes[0];
   const last = nodes.at(-1);
   const active = document.activeElement;
-  if (event.shiftKey && (active === first || active === root)) {
+  // Focus may rest on a heading or on the dialog itself, before every control.
+  const beforeFirst =
+    active === first ||
+    active === root ||
+    (active.compareDocumentPosition(first) &
+      Node.DOCUMENT_POSITION_FOLLOWING) !==
+      0;
+  if (!root.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  } else if (event.shiftKey && beforeFirst) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && active === last) {
-    event.preventDefault();
-    first.focus();
-  } else if (!root.contains(active)) {
     event.preventDefault();
     first.focus();
   }
