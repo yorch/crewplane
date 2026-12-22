@@ -1,23 +1,36 @@
 import { expect, it } from "vitest";
 import { parseTask } from "../src/engine/read-model.ts";
-import { cardFinished, cardOwner, cardStatus } from "../src/task-card.ts";
+import {
+  cardCancelled,
+  cardFinished,
+  cardOwner,
+  cardStatus,
+} from "../src/task-card.ts";
 
 it.each([
   "Done",
   "complete",
   "Completed.",
   "closed",
-  "cancelled",
-  "Canceled",
-  "abandoned",
   "accepted",
   "merged",
   "reviewed/integrated",
 ])("treats Status: %s as finished on every surface", (status) => {
   const card = `# T1\nOwner: builder.\nStatus: ${status}\n`;
   expect(cardFinished(card)).toBe(true);
+  expect(cardCancelled(card)).toBe(false);
   expect(parseTask("T1", card).state).toBe("completed");
 });
+
+it.each(["cancelled", "Canceled", "abandoned"])(
+  "treats Status: %s as finished, but not as completed work",
+  (status) => {
+    const card = `# T1\nOwner: builder.\nStatus: ${status}\n`;
+    expect(cardFinished(card)).toBe(true);
+    expect(cardCancelled(card)).toBe(true);
+    expect(parseTask("T1", card).state).toBe("cancelled");
+  },
+);
 
 it.each([
   "# T1\nStatus: queued\n",
