@@ -599,7 +599,7 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "SCHEDULE_INPUT_OVERFLOW",
+      reason: "SCHEDULE_INPUT_OVERFLOW" as const,
       position: null,
       components: {
         priority: 0,
@@ -620,7 +620,7 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "INVALID_SCHEDULING_METADATA",
+      reason: "INVALID_SCHEDULING_METADATA" as const,
       position: null,
       components: {
         priority: 0,
