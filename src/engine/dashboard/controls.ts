@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Config, Lane, State } from "../../contracts.ts";
 import { validId, validTaskId } from "../../project.ts";
 import { type Control, control, controlSubject } from "../control-policy.ts";
-import { isNarrowingAction } from "../control-queue.ts";
+import { isNarrowingAction, queueFileName } from "../control-queue.ts";
 import { clean } from "./sanitize.ts";
 
 /**
@@ -58,6 +58,11 @@ export const wideningVerbs = new Set<string>(["retry", "resolve", "resume"]);
 export const isHalting = isNarrowingAction;
 
 export const maxNoteChars = 2000;
+/**
+ * Cap on a request body and on a queued command file: a full-length note is up
+ * to six bytes per character (JSON escapes) plus the other fields.
+ */
+export const maxCommandBytes = 16 * 1024;
 /** A lowercase UUID, 8-4-4-4-12 hex, exactly what `crypto.randomUUID()` yields. */
 const requestIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -387,7 +392,16 @@ export function controlsView(
       )
         verbs.add("retry");
     }
-    const tasks: TaskControls[] = laneRecords.slice(0, 50).map((r) => {
+    // The list is bounded, so records that need an operator go first, then the
+    // newest of the rest.
+    const rank = (r: (typeof records)[number]) =>
+      live(r) || r.cleanupUnverified ? 0 : r.status === "paused" ? 1 : 2;
+    const recency = (r: (typeof records)[number]) =>
+      [String(r.startedAt ?? ""), String(r.finishedAt ?? "")].sort()[1] ?? "";
+    const listed = [...laneRecords]
+      .sort((a, b) => rank(a) - rank(b) || recency(b).localeCompare(recency(a)))
+      .slice(0, 50);
+    const tasks: TaskControls[] = listed.map((r) => {
       const task =
         typeof r.task === "string" && validTaskId(r.task) ? r.task : null;
       const runId =
@@ -468,7 +482,6 @@ export function controlsView(
 
 /** Pending files are inspected for duplicates and for the cap up to this many. */
 const dedupeScanLimit = 1000;
-const queueName = /^[0-9a-f]{8}-[0-9a-f-]{27}\.json$/;
 interface PendingFile {
   name: string;
   value: Control;
@@ -481,7 +494,7 @@ async function readPending(
   let names: string[];
   try {
     names = (await readdir(commandsDir)).filter(
-      (n) => queueName.test(n) && !consumed.has(n),
+      (n) => queueFileName.test(n) && !consumed.has(n),
     );
   } catch {
     return { files: [], unread: 0 };
@@ -490,7 +503,7 @@ async function readPending(
   for (const name of names.slice(0, dedupeScanLimit)) {
     try {
       const text = await readFile(join(commandsDir, name), "utf8");
-      if (text.length > 8192) continue;
+      if (text.length > maxCommandBytes) continue;
       const value = control(JSON.parse(text));
       if (value.action !== "invalid") files.push({ name, value });
     } catch {
@@ -589,7 +602,7 @@ export async function pendingWidening(
   let names: string[];
   try {
     names = (await readdir(commandsDir)).filter(
-      (n) => n.endsWith(".json") && !set.has(n),
+      (n) => queueFileName.test(n) && !set.has(n),
     );
   } catch {
     return 0;
@@ -598,7 +611,8 @@ export async function pendingWidening(
   for (const name of names.slice(0, dedupeScanLimit)) {
     try {
       const text = await readFile(join(commandsDir, name), "utf8");
-      const value = text.length > 8192 ? null : control(JSON.parse(text));
+      const value =
+        text.length > maxCommandBytes ? null : control(JSON.parse(text));
       if (!value || value.action === "invalid" || !isHalting(value.action))
         count++;
     } catch {

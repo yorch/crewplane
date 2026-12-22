@@ -549,7 +549,7 @@ Alerts are off until enabled. They compare consecutive updates and never announc
 | `nudge`                    | none (it lifts nothing)              | required                                              |
 | `pause`, `cancel`, `stop`  | none (narrowing)                     | none                                                  |
 
-Notes are limited to 2000 characters (the request body to 4 KiB). Every command is also bound to the supervisor generation read from `state.json`, as the CLI does.
+Notes are limited to 2000 characters (the request body to 16 KiB). Every command is also bound to the supervisor generation read from `state.json`, as the CLI does.
 
 **Legacy layout, exactly as the CLI.** The endpoint runs the CLI's fail-closed gate (`resolveControlTarget`) and queues through the same function (`src/engine/control-queue.ts`). While an older in-store supervisor directory exists, the widening verbs (`resume`, `retry`, `resolve`, `nudge`) are refused with `409 LEGACY_LAYOUT` (the message points to `crewplane migrate`), as the CLI exits 1. `pause`, `stop` and `cancel` are queued where the CLI queues them: the control directory, and also the legacy directory when an older-release supervisor is live there or liveness is ambiguous, each copy bound to that directory's own generation. The answer's `supervisor` and `warning` describe the directories actually used; an outcome recorded by a legacy supervisor is not visible in the dashboard's control log (the CLI's `--wait` cannot see it either).
 

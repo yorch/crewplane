@@ -19,6 +19,9 @@ import {
 
 export { isNarrowingAction, narrowingActions };
 
+/** Names the supervisor consumes from `commands/`; anything else is ignored. */
+export const queueFileName = /^[a-f0-9-]{36}\.json$/;
+
 /**
  * The one place a control command is written to the supervisor queue, shared
  * by the CLI and the dashboard so they cannot drift. The control directory

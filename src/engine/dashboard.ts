@@ -39,6 +39,7 @@ import {
   dashboardVerbs,
   fingerprint,
   isHalting,
+  maxCommandBytes,
   parseControlRequest,
   pendingDuplicate,
   pendingWidening,
@@ -229,10 +230,11 @@ export function createDashboard(
         const chunks: Buffer[] = [];
         for await (const chunk of request) {
           size += (chunk as Buffer).length;
-          if (size > 4096) {
-            response.writeHead(413).end("Too large");
-            return;
-          }
+          if (size > maxCommandBytes)
+            return reply(413, {
+              error: "The control request is too large.",
+              code: "BODY_TOO_LARGE",
+            });
           chunks.push(chunk as Buffer);
         }
         let body: unknown;
@@ -363,7 +365,7 @@ export function createDashboard(
               primaryRoot: identity.primary,
               gitCommon: identity.common,
             },
-            { narrowing: !wideningVerbs.has(value.action) },
+            { narrowing: halting },
           );
         const directory = join(controlDir, "commands");
         await mkdir(directory, { recursive: true, mode: 0o700 });

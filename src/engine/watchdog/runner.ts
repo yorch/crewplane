@@ -11,6 +11,7 @@ import {
   reviewersOf,
   validId,
 } from "../../project.ts";
+import { queueFileName } from "../control-queue.ts";
 import { schedulingFingerprint } from "../scheduling.ts";
 import { type Config, validateConfig } from "../supervisor.ts";
 import {
@@ -47,8 +48,6 @@ const pidValue = (value: unknown): number | null =>
 const fingerprint = (value: unknown): string | null =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : null;
 
-const operationFile =
-  /^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.json$/i;
 async function operations(
   control: string,
   now: number,
@@ -64,7 +63,7 @@ async function operations(
     )
       return undefined;
     const files = (await readdir(directory)).filter((name) =>
-      operationFile.test(name),
+      queueFileName.test(name),
     );
     // An arbitrary historical prefix is not evidence that no pending stop or
     // rollout exists. Signal unavailable if this bounded projection overflows.
