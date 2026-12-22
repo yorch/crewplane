@@ -63,7 +63,7 @@ export async function watchdogHealth(control: string, now = Date.now()) {
     ];
     return {
       state:
-        now - v.checkedAt > 365000
+        Math.abs(now - v.checkedAt) > 365000
           ? "stale"
           : codes.length
             ? "alert"

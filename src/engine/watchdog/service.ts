@@ -170,13 +170,12 @@ async function run(
       // Snapshot freshness is distinct from evaluation/scheduling time. Keep all
       // observed event timestamps intact, but never schedule from cached input.now.
       result = evaluateWatchdog({ ...input, now }, previous, options.settings);
-      if (
-        previous?.nextCheckAt !== null &&
-        previous?.nextCheckAt !== undefined &&
-        now < previous.nextCheckAt
-      ) {
+      // A schedule further ahead than one interval means the wall clock was
+      // set back; check now rather than sleep until it catches up.
+      const wait = (previous?.nextCheckAt ?? now) - now;
+      if (wait > 0 && wait <= options.settings.intervalMs) {
         if (once) return null;
-        await clock.sleep(previous.nextCheckAt - now, options.signal);
+        await clock.sleep(wait, options.signal);
         continue;
       }
       // Persist attempted effects before calling the controller. A crash never resets cooldown/backoff.

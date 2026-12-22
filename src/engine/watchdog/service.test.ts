@@ -231,6 +231,17 @@ describe("private watchdog service", () => {
     expect(await checkWatchdog(options)).not.toBeNull();
     await expect(stat(lease)).rejects.toMatchObject({ code: "ENOENT" });
   });
+  it("checks at once when the clock was set back past the schedule", async () => {
+    const { options } = await setup();
+    await checkWatchdog(options);
+    const clock = options.clock as { now(): number };
+    const later = clock.now();
+    // A day earlier than the persisted schedule.
+    const earlier = later - 600000;
+    options.clock = { now: () => earlier, sleep: async () => {} };
+    options.readInput = async () => snapshot(earlier);
+    expect(await checkWatchdog(options)).not.toBeNull();
+  });
   it("never automatically steals an unknown-owner lease", async () => {
     const { options } = await setup();
     const lease = join(options.directory, "lease");
