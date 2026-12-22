@@ -476,3 +476,78 @@ it("records why nothing is scheduled while the board is unreadable, and clears i
     await f.stop();
   }
 }, 25000);
+
+it("reads the board every intervalSeconds, and at once when something changed", async () => {
+  const f = await fixture(complete("waiting"), { intervalSeconds: 60 });
+  let reads = 0;
+  f.run({
+    readBoard: async (root) => {
+      reads++;
+      return snapshot(root);
+    },
+  });
+  /** Waits for a rescan well before the interval, then for the board to rest. */
+  const rescanned = async (since: number) => {
+    await eventually(() => expect(reads).toBeGreaterThan(since), 3000);
+    await settle(1500);
+    return reads;
+  };
+  try {
+    // Start: a first pass launches the coordinator; its end triggers another.
+    await eventually(async () => {
+      expect((await f.record()).status).toBe("idle");
+      expect(reads).toBeGreaterThanOrEqual(4);
+    });
+    let seen = await rescanned(reads - 1);
+    const before = await f.load();
+    await settle(2300);
+    expect(reads).toBe(seen);
+    // The heartbeat goes on while the queue rests.
+    const after = await f.load();
+    expect(Date.parse(after.checkedAt)).toBeGreaterThan(
+      Date.parse(before.checkedAt) + 900,
+    );
+    expect(after.queue?.evaluatedAt).toBe(before.queue?.evaluatedAt);
+    // A command is applied within a tick and is scheduled on straight away.
+    await f.command({ action: "pause", lane: "coordinator" });
+    seen = await rescanned(seen);
+    expect((await f.load()).held).toEqual(["coordinator"]);
+    // So is a reloaded configuration; an unchanged one is not.
+    await writeFile(
+      join(f.directory, "config.json"),
+      JSON.stringify({ ...f.config, allowedTasks: ["T1"] }),
+    );
+    seen = await rescanned(seen);
+    expect((await f.load()).scheduling?.allowedTasks).toEqual(["T1"]);
+    await settle(1200);
+    expect(reads).toBe(seen);
+    // A stop does not wait for the interval either.
+    const stopping = Date.now();
+    await f.stop();
+    expect(Date.now() - stopping).toBeLessThan(2000);
+  } finally {
+    await f.stop();
+  }
+}, 40000);
+
+it("notices a quiet board change after the interval", async () => {
+  const f = await fixture(complete("waiting"), {
+    intervalSeconds: 3,
+    lanes: { coordinator: { enabled: false } },
+  });
+  const reads: number[] = [];
+  f.run({
+    readBoard: async (root) => {
+      reads.push(performance.now());
+      return snapshot(root);
+    },
+  });
+  try {
+    await eventually(() => expect(reads.length).toBeGreaterThanOrEqual(4));
+    // Skip the start-up read that precedes the first pass.
+    for (const gap of reads.slice(2).map((at, i) => at - (reads[i + 1] ?? 0)))
+      expect(gap).toBeGreaterThan(2000);
+  } finally {
+    await f.stop();
+  }
+}, 25000);

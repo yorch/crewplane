@@ -741,6 +741,7 @@ export async function serve(
       }, options.cleanupGraceMs ?? 1000),
     );
   };
+  let rescan = true;
   const settling = new Map<string, Promise<void>>();
   let saving = Promise.resolve();
   const bumpLane = (name: string) => {
@@ -1018,6 +1019,14 @@ export async function serve(
     options.onStarted?.();
     let stopRecorded = false;
     let boardProblem = "";
+    // Commands, signals and the heartbeat are served every tick. The board is
+    // read and scheduled every intervalSeconds, or on the next tick after
+    // something that can change the outcome (`rescan`).
+    let nextScan = 0;
+    const tick = () =>
+      signal.aborted && children.size
+        ? new Promise<void>((resolve) => setTimeout(resolve, 100))
+        : idleWait(1000, signal);
     while (!state.draining || children.size) {
       if (signal.aborted && !stopRecorded) {
         stopRecorded = true;
@@ -1325,6 +1334,7 @@ export async function serve(
           }
         }
         await settleCommand(file, c, outcome, code, at);
+        if (outcome === "applied") rescan = true;
       }
       if (!state.draining) {
         let candidate: unknown = null;
@@ -1345,6 +1355,12 @@ export async function serve(
           errorCode: decision.errorCode,
           evaluatedAt: new Date().toISOString(),
         };
+        if (decision.outcome === "applied") rescan = true;
+      }
+      if (!state.draining && (rescan || performance.now() >= nextScan)) {
+        rescan = false;
+        // Half a tick of slack: a timer firing early must not cost a whole one.
+        nextScan = performance.now() + config.intervalSeconds * 1000 - 500;
         let board: Board;
         try {
           board = await readBoard(config.root);
@@ -1364,14 +1380,9 @@ export async function serve(
               `Board unavailable; retrying without launching lanes: ${detail}`,
             );
           boardProblem = detail;
+          rescan = true;
           await save();
-          if (signal.aborted && children.size)
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          else
-            await idleWait(
-              Math.min(1000, config.intervalSeconds * 1000),
-              signal,
-            );
+          await tick();
           continue;
         }
         compactHistory(
@@ -1408,13 +1419,7 @@ export async function serve(
             `Scheduling evaluation failed (${failure.code}); retrying without launching lanes`,
           );
           await save();
-          if (signal.aborted && children.size)
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          else
-            await idleWait(
-              Math.min(1000, config.intervalSeconds * 1000),
-              signal,
-            );
+          await tick();
           continue;
         }
         state.queue = evaluation.queue;
@@ -2070,6 +2075,7 @@ export async function serve(
               })
               .finally(() => {
                 children.delete(work.key);
+                rescan = true;
                 settling.delete(work.key);
                 clearCancelTimer(work.key);
               });
@@ -2111,10 +2117,7 @@ export async function serve(
       }
       await save();
       if (state.draining && !children.size) break;
-      if (signal.aborted && children.size)
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      else
-        await idleWait(Math.min(1000, config.intervalSeconds * 1000), signal);
+      await tick();
     }
   } catch (error) {
     state.draining = true;
