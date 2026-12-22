@@ -881,3 +881,20 @@ it("shows a focus ring on the enlarged targets in light and dark", async () => {
     await context.close();
   }
 }, 60000);
+
+it("keeps the agents table inside a touch tablet's screen", async () => {
+  const { page, context } = await open({ width: 768, height: 1024 });
+  await gotoRoute(page, "/agents");
+  await page.locator(".agents-table .agent-name").first().waitFor();
+  // Names and task ids may each be up to 64 characters.
+  await page
+    .locator(".agents-table :is(.agent-name, td > .mono)")
+    .evaluateAll((nodes) => {
+      for (const node of nodes)
+        node.textContent = "a-very-long-name-".repeat(4).slice(0, 64);
+    });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(768);
+  await context.close();
+});

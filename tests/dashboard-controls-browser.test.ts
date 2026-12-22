@@ -1006,6 +1006,45 @@ it("shows the request on a read-only dashboard, without buttons", async () => {
   });
 });
 
+it("opens a decision on a small screen at the agent's request, not below it", async () => {
+  await withRequest("May I run the migration? ".repeat(12), async () => {
+    const { page } = await openControls("/");
+    await page.setViewportSize({ width: 390, height: 420 });
+    await button(page, "Approve (CP-101)").click();
+    const dialog = page.locator("dialog.control-dialog");
+    // The dialog is taller than the screen, or this would prove nothing.
+    expect(
+      await dialog.evaluate((node) => node.scrollHeight > node.clientHeight),
+    ).toBe(true);
+    expect(await dialog.evaluate((node) => node.scrollTop)).toBe(0);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+      "control-title",
+    );
+    await page.keyboard.press("Tab");
+    expect(
+      await dialog.evaluate((node) => node.contains(document.activeElement)),
+    ).toBe(true);
+    await page.close();
+  });
+});
+
+it("keeps the confirm button of a dangerous control readable under the pointer", async () => {
+  const { page } = await openControls(agentHash("runner"));
+  await button(page, "Cancel run").click();
+  const confirm = page.locator(
+    ".control-dialog-actions .control-button.danger",
+  );
+  const colours = () =>
+    confirm.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.color, style.backgroundColor];
+    });
+  const before = await colours();
+  await confirm.hover();
+  expect(await colours()).toEqual(before);
+  await page.close();
+});
+
 it("cuts a very long request and says so, and says when there is none", async () => {
   await withRequest(`${"word ".repeat(1000)}end`, async () => {
     const { page } = await openControls("/");

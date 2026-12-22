@@ -985,14 +985,12 @@ details.info p {
 .agent-name {
   font-weight: 600;
 }
-.agents-table .agent-name,
-.agents-table td > .mono {
-  white-space: nowrap;
-}
-@media (pointer: fine) {
+/* One line per name in the table; the cards of a narrow screen wrap instead. */
+@media (min-width: 721px) {
   .agents-table .agent-name,
   .agents-table td > .mono {
     display: inline-block;
+    white-space: nowrap;
     max-width: 24ch;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1389,10 +1387,6 @@ details.info p {
 }
 
 @media (max-width: 720px) {
-  .agents-table .agent-name,
-  .agents-table td > .mono {
-    white-space: normal;
-  }
   .agents-table,
   .agents-table tbody,
   .agents-table tr,
@@ -2305,6 +2299,10 @@ a.control-button:hover {
 .control-dialog-actions .control-button.danger {
   background: var(--danger-solid);
   color: var(--on-accent);
+}
+.control-dialog-actions .control-button.danger:hover:not(:disabled) {
+  background: var(--danger-solid);
+  text-decoration: underline;
 }
 .instance-hold {
   display: flex;

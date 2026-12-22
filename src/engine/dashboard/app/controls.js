@@ -551,6 +551,13 @@ function openDialog(p, key, decision) {
   }
   d.showModal();
   (note ?? ack ?? typed ?? cancel).focus();
+  // On a small screen that field lies below what the operator is about to
+  // confirm, and focusing it scrolled the request away: start at the top.
+  if (d.scrollTop > 0) {
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    d.scrollTop = 0;
+  }
 }
 
 /** The control-log entry for a request id, or null when none is recorded (or unreadable). */
