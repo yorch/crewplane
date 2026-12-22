@@ -7,7 +7,7 @@ Releases are automated by [Release Please](https://github.com/googleapis/release
 3. Review it and merge with **rebase** or **squash** (never a merge commit). Merging creates tag `vX.Y.Z` and the GitHub release.
 4. In the same workflow run, Linux and macOS binaries are built and verified (`bun run verify`) from the tag, then attached with `.sha256` files. `install.sh` installs them.
 
-`--version` reads `package.json`, which Release Please updates. To force a version, add a `Release-As: x.y.z` footer to a commit. The release PR is created with `GITHUB_TOKEN`, so CI checks do not run on it; `main` is already verified, and the build job verifies again before publishing.
+`--version` reads `package.json`, which Release Please updates. To force a version, add a `Release-As: x.y.z` footer to a commit. The release PR is created with `GITHUB_TOKEN`, so CI checks do not run on it; `main` is already verified, and in the Release workflow the `verify` job runs the full gate on the tag and gates the build; the build job itself never runs tests.
 
 ## Release contract for installers and self-update
 
@@ -17,7 +17,7 @@ Releases are automated by [Release Please](https://github.com/googleapis/release
 - a sibling `<asset>.sha256` containing `<sha256>  <asset>` (the format `shasum -a 256` and `sha256sum` write)
 - once signing is enabled, a sibling `<asset>.sig`: one or more lines, each base64 of a raw 64-byte Ed25519 signature (optionally `<key id>:` first); see Release signing
 
-The packaging step builds with `bun run build:release`, which inlines `CREWPLANE_RELEASE_BUILD=1`; only that build self-updates, so never publish a plain `bun run build` binary and never upload a renamed or compressed file under the asset name. The tag `vX.Y.Z` must equal `v$(package.json version)`; the build job already enforces that. `install.sh` maps `uname -m` (`x86_64`/`amd64` → `x86_64`, `arm64`/`aarch64` → `arm64`) and `crewplane update` derives the same names from `process.platform`/`process.arch`. Adding a platform means publishing the asset, its `.sha256` and (when signing is enabled) its `.sig`; without them every installer refuses to install. The asset name is also the file the updater executes, so never upload a compressed or renamed file under that name.
+The packaging step builds with `bun run build:release`, which inlines `CREWPLANE_RELEASE_BUILD=1`; only that build self-updates, so never publish a plain `bun run build` binary and never upload a renamed or compressed file under the asset name. The tag `vX.Y.Z` must equal `v$(package.json version)`; the build job already enforces that. `install.sh` maps `uname -m` (`x86_64`/`amd64` → `x86_64`, `arm64`/`aarch64` → `arm64`) and `crewplane update` derives the same names from `process.platform`/`process.arch`. The release workflow currently publishes `linux-x86_64` and `macos-arm64` only. Adding a platform means updating the publish job's expected file set and publishing the asset, its `.sha256` and (when signing is enabled) its `.sig`; without them every installer refuses to install. The asset name is also the file the updater executes, so never upload a compressed or renamed file under that name.
 
 ## Release signing
 
@@ -62,7 +62,7 @@ If the overlap is too short, a binary that knows only the old key sees releases 
 
 **Immutable assets.** `gh release upload` no longer uses `--clobber`, so the workflow itself never overwrites a published asset: a re-run of a partially failed publish job fails on files that already exist. This only constrains the workflow. Anyone with `contents: write` can still delete an asset and upload another, so also enable GitHub's immutable releases setting for the repository, which blocks changing assets and tags after publication. To recover from a partial publish, delete the incomplete release assets by hand and re-run, or cut a new patch release. Never overwrite a published asset, because machines may already have trusted its hash.
 
-**The build and signing jobs.** Release binaries are built in a separate job from a fresh checkout of the tag with `bun install --frozen-lockfile --ignore-scripts`, which runs no tests, no browser install and no dependency lifecycle scripts, so the bytes that get signed were not produced in the workspace that ran the test suite. The signing step runs only in the publish job, which holds the secret and runs this repository's `scripts/sign-release.ts` at the tag.
+**The build and signing jobs.** Release binaries are built in a separate job from a fresh checkout of the tag with `bun install --frozen-lockfile --ignore-scripts`, which runs no tests, no browser install and no dependency lifecycle scripts, so the bytes that get signed were not produced in the workspace that ran the test suite. The build and publish jobs also set `no-cache` on `setup-bun`, so neither runs a Bun executable restored from a cache that a test job could have written. The publish job downloads the two build artifacts by exact name and fails unless they hold exactly the expected binaries and `.sha256` files for the tag. The signing step runs only in the publish job, which holds the secret and runs this repository's `scripts/sign-release.ts` at the tag.
 
 **Trust model.**
 
