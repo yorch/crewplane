@@ -360,6 +360,10 @@ async function faulted() {
     },
   });
   await running(f);
+  // The write that stores a new session id tolerates a failure, so let it pass.
+  await eventually(async () =>
+    expect((await f.record()).sessionId).toBeTruthy(),
+  );
   fail = true;
   await eventually(async () => {
     expect(fail).toBe(false);
