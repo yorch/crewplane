@@ -281,6 +281,35 @@ it("keeps the controls token out of the address bar, history and DOM", async () 
   await page.close();
 });
 
+it("asks again when the controls URL is opened while an answer is on its way", async () => {
+  const page = await browser.newPage({
+    viewport: { width: 1200, height: 900 },
+  });
+  let answer = () => {};
+  let asked = 0;
+  await page.route("**/api/controls", async (route) => {
+    asked += 1;
+    if (asked > 1) return route.fallback();
+    await new Promise<void>((done) => {
+      answer = done;
+    });
+    await route.fulfill({ json: { version: 1, enabled: false } });
+  });
+  await page.goto(`${on}#token=${session}`);
+  await page.locator("#loading").waitFor({ state: "hidden", timeout: 15000 });
+  await expect.poll(() => asked).toBe(1);
+  await page.evaluate((token) => {
+    window.location.hash = `#controls=${token}`;
+  }, controls.token);
+  await page.waitForFunction(() => !window.location.hash.includes("controls"));
+  answer();
+  await page
+    .locator(".sidebar-foot")
+    .getByText("Operator controls on")
+    .waitFor();
+  await page.close();
+});
+
 it("offers only the verbs that apply to each agent", async () => {
   const { page } = await open(
     on,

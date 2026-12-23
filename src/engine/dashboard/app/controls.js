@@ -22,12 +22,16 @@ import {
 import { decisionFor, pendingDecisions, requestBlock } from "./decisions.js";
 import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
+import { readJson } from "./resource.js";
 import { $, hooks, store } from "./store.js";
 import { date } from "./time.js";
 import { commandLine } from "./view-parts.js";
 
 const view = { enabled: false, data: null, signature: "", loading: false };
 let checked = false;
+// A forced read asked for while one was on its way: that one may have been
+// sent without the token just adopted, so its answer does not settle anything.
+let again = false;
 let currentRun = null;
 
 /** When an agent at its hourly run limit may start again, or null. */
@@ -63,15 +67,14 @@ function context(lane, task, runId) {
 /** Per-snapshot refresh; a server without controls is asked only once. */
 export const refreshControls = () => loadControls(false);
 export async function loadControls(force = false) {
-  if (view.loading || (checked && !view.enabled && !force)) return;
+  if (view.loading) {
+    again ||= force;
+    return;
+  }
+  if (checked && !view.enabled && !force) return;
   view.loading = true;
   try {
-    const response = await window.crewplaneFetch("/api/controls", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) throw new Error("controls unavailable");
-    const next = await response.json();
+    const next = await readJson("/api/controls");
     checked = true;
     view.enabled = next?.enabled === true && Array.isArray(next.lanes);
     view.data = view.enabled ? next : null;
@@ -80,6 +83,10 @@ export async function loadControls(force = false) {
     return;
   } finally {
     view.loading = false;
+    if (again) {
+      again = false;
+      loadControls(true);
+    }
   }
   const signature = JSON.stringify(view.data);
   const changed = signature !== view.signature;
@@ -658,12 +665,9 @@ function openDialog(p, key, decision) {
 /** The control-log entry for a request id, or null when none is recorded (or unreadable). */
 async function recordedEntry(id) {
   try {
-    const response = await window.crewplaneFetch("/api/control-log?limit=200", {
-      cache: "no-store",
+    const log = await readJson("/api/control-log?limit=200", {
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return null;
-    const log = await response.json();
     return log.entries.find((e) => e.id === id) ?? null;
   } catch {
     return null;
@@ -746,11 +750,9 @@ function expire(node, after) {
 /** Entries after `after`, or null when the log cannot be read. */
 async function logAfter(after) {
   try {
-    const response = await window.crewplaneFetch(
-      `/api/control-log?after=${after}&limit=200`,
-      { cache: "no-store", signal: AbortSignal.timeout(8000) },
-    );
-    return response.ok ? await response.json() : null;
+    return await readJson(`/api/control-log?after=${after}&limit=200`, {
+      signal: AbortSignal.timeout(8000),
+    });
   } catch {
     return null;
   }
