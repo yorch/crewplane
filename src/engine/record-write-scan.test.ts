@@ -47,6 +47,7 @@ const DYNAMIC_TARGETS = new Set([
   "state.notices",
   "state.noticeQueuedAt",
   "state.controlOutcome",
+  "state.retiredUsage",
   "retired",
 ]);
 const BANNED_CALLS = new Set([

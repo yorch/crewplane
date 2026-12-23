@@ -988,6 +988,31 @@ describe("capability block", () => {
     expect(verbs["CP-259"]).toBeDefined();
     expect(verbs["CP-200"]).toBeUndefined();
   });
+  it("offers only what can be applied to an agent whose supervisor is gone", () => {
+    const records = {
+      "builder:CP-101": record({
+        status: "running",
+        runId: run,
+        cancelRequested: true,
+      }),
+    };
+    const offered = (left?: object[], held: string[] = []) => {
+      const view = controlsView(
+        true,
+        state({ records, held }) as never,
+        { lanes: { builder: lane() } } as never,
+        { running: false, ...(left ? { left: left as never } : {}) },
+      ) as { lanes: Array<{ verbs: string[]; tasks: { verbs: string[] }[] }> };
+      return [view.lanes[0]?.verbs, view.lanes[0]?.tasks[0]?.verbs];
+    };
+    const left = { lane: "builder", runId: run, verified: true };
+    expect(offered()).toEqual([["nudge", "pause"], []]);
+    // Cancel ends it at once, also when a lost supervisor was asked before.
+    expect(offered([left])).toEqual([["pause"], ["cancel"]]);
+    expect(offered([left], ["builder"])).toEqual([[], ["cancel"]]);
+    expect(offered([{ ...left, verified: false }])).toEqual([["pause"], []]);
+    expect(offered([{ ...left, lane: "worker" }])[0]).toContain("nudge");
+  });
   it("marks a decision of a no-tools run, whose approval ends the review", () => {
     const records = {
       "reviewer:a": record({

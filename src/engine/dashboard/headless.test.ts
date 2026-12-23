@@ -640,3 +640,55 @@ it("says how the last run ended without a field for its private log", () => {
     lane({ ...ended, exitCode: 1, exitSignal: "<b>" })?.lastExit?.signal,
   ).toBeNull();
 });
+
+it("explains a lane by its entry that is in line, not by a blocked one", () => {
+  const entry = (task: string, reason: string, position: number | null) => ({
+    key: task,
+    lane: "B",
+    taskId: task,
+    reason,
+    position,
+  });
+  const value = {
+    ...state,
+    records: {},
+    queue: {
+      version: 1,
+      evaluatedAt: now,
+      selected: [],
+      queue: [
+        entry("P1-01", "DEPENDENCY_WAITING", null),
+        entry("P1-02", "COORDINATOR_RESERVED", 1),
+      ],
+    },
+  } as unknown as State;
+  expect(laneB(value)?.scheduling).toMatchObject({
+    code: "COORDINATOR_RESERVED",
+    position: 1,
+  });
+});
+
+it("tells a run the operator cancelled from one that failed", () => {
+  const lane = (extra: object) =>
+    laneB(
+      withRecords([
+        laneRecord("P1-01", 1, {
+          status: "paused",
+          pauseKind: "failure",
+          runId: "run-2",
+          ...extra,
+        }),
+      ]),
+    );
+  expect(lane({ cancelledRun: "run-2" })).toMatchObject({
+    pauseKind: "failure",
+    cancelled: true,
+    cleanupUnverified: false,
+  });
+  expect(lane({ cancelledRun: "run-1" })?.cancelled).toBe(false);
+  expect(lane({})?.cancelled).toBe(false);
+  expect(lane({ status: "idle", cancelledRun: "run-2" })?.cancelled).toBe(
+    false,
+  );
+  expect(lane({ cleanupUnverified: true })?.cleanupUnverified).toBe(true);
+});

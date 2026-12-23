@@ -412,7 +412,7 @@ it("explains the allowlist and shows an example when no task cards exist", async
     "",
     "",
     "",
-    "t1,t2",
+    "T1,T2",
     "",
     "",
     "",
@@ -429,8 +429,8 @@ it("explains the allowlist and shows an example when no task cards exist", async
   const shown = text.join("");
   expect(shown).toContain("No task cards were found in tasks/");
   expect(shown).toContain("Owner: implementer.");
-  expect(shown).toContain("Example: t1,t2");
-  expect(result.answers.allowedTasks).toEqual(["t1", "t2"]);
+  expect(shown).toContain("Example: T1,T2");
+  expect(result.answers.allowedTasks).toEqual(["T1", "T2"]);
 });
 
 it("renders invalid answers with the error style and uses color only when asked", async () => {
@@ -532,4 +532,16 @@ it("an undefined selection (menu does not fit) falls back to the typed menu", as
   await expect(runWizard(io, context())).rejects.toBeInstanceOf(SetupAborted);
   expect(text.join("")).toContain("1) codex");
   expect(asked[0]).toContain("Choice");
+});
+
+it("says what to do when no harness is on PATH", async () => {
+  const warned = async (detection: ReturnType<typeof context>["detection"]) => {
+    const { io, text } = scripted([]);
+    await runWizard(io, { ...context(), detection }).catch(() => {});
+    return text.join("").includes("None of codex, claude, opencode or pi");
+  };
+  expect(await warned({} as ReturnType<typeof context>["detection"])).toBe(
+    true,
+  );
+  expect(await warned(context().detection)).toBe(false);
 });

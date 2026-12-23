@@ -139,6 +139,27 @@ it("answers 503 instead of hanging when a control cannot be queued", async () =>
     renameSync(moved, directory);
   }
 });
+// Root writes everywhere.
+it.skipIf(process.getuid?.() === 0)(
+  "says why nothing was queued when storage refuses it, without a path",
+  async () => {
+    const directory = join(controlDirectory(realpathSync(root)), "commands");
+    chmodSync(directory, 0o500);
+    try {
+      const response = await post(
+        { action: "pause", lane: "builder" },
+        { ...origin() },
+      );
+      expect(response.status).toBe(503);
+      const { error } = (await response.json()) as { error: string };
+      expect(error).toContain("NOT queued");
+      expect(error).toContain("permission denied (EACCES)");
+      expect(error).not.toContain(directory);
+    } finally {
+      chmodSync(directory, 0o700);
+    }
+  },
+);
 it("names an unsafe control directory without giving its path", async () => {
   const directory = controlDirectory(realpathSync(root));
   chmodSync(directory, 0o777);

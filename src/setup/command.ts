@@ -11,6 +11,8 @@ import {
 } from "../doctor.ts";
 import { type Harness, instructionFileProblem } from "../engine/harness.ts";
 import {
+  assignCommand,
+  coordinatorOf,
   type ProjectPolicy,
   printablePath,
   validId,
@@ -449,6 +451,10 @@ export async function runSetup(
   );
   const prior = deps.prior ? await deps.prior() : noPrior;
   const notes: string[] = rejected.map(describeRejection);
+  if (prior.configUnreadable)
+    notes.push(
+      "the installed configuration cannot be read; installing sets that file aside in the control directory as config.json.unreadable-<time>. Its limits, allowed tasks and agents are not carried over: check the new ones",
+    );
 
   let answers: SetupAnswers;
   let template: Template | "custom";
@@ -673,6 +679,7 @@ function doneBlock(
     }
     steps.push(
       `Commit crewplane.json and ${tasksPath}/`,
+      `Assign each task to an agent, for example: \`${assignCommand(coordinatorOf(deps.policy), answers.allowedTasks[0] ?? "T1", answers.implementers[0] ?? defaultImplementerId)}\``,
       "Run `crewplane doctor` to check the setup",
       deps.standalone === false
         ? `Run start from the compiled executable: build it in your crewplane checkout (bun run build) and run \`<checkout>/dist/crewplane --project ${shellQuote(printablePath(deps.root))} start\`; start refuses to run from source`

@@ -437,3 +437,13 @@ export function discoverProject(
     ),
   };
 }
+
+export const defaultImplementerId = "implementer";
+
+/** The command that gives a committed task card to the lane that does it. */
+export const assignCommand = (
+  coordinator: string,
+  task: string,
+  owner: string,
+) =>
+  `crewplane agents assign --agent ${coordinator} --task ${task} --owner ${owner} --ref HEAD --text "Do what the task card says"`;

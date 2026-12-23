@@ -160,7 +160,7 @@ export function createLiveSession({
           typeof value.at === "string"
         ) {
           setMode("live");
-          markFresh(value.at);
+          markFresh(value.at, value.heartbeat);
         }
       }
       return "other";

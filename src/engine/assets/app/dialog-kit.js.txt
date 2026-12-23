@@ -92,6 +92,7 @@ export function createModal({ id, title, className = "", onClose }) {
         document.activeElement && document.activeElement !== document.body
           ? document.activeElement
           : null;
+      dialog.dataset.openedAt = window.location.hash;
       dialog.showModal();
       (focusTarget ?? heading).focus({ preventScroll: true });
     },

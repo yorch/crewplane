@@ -3,7 +3,15 @@ import { join } from "node:path";
 import type { Config, State } from "../contracts.ts";
 import { isProcessAlive } from "../liveness.ts";
 import { readBoundedJson } from "../migrate.ts";
-import { unsupervisedNotice, unsupervisedRunsIn } from "../run-ownership.ts";
+import { printablePath } from "../project.ts";
+import {
+  cleanupNotice,
+  leaseHolder,
+  liveAgents,
+  unconfirmedCleanups,
+  unsupervisedNotice,
+  unsupervisedRunsIn,
+} from "../run-ownership.ts";
 import { type Invocation, optional, output } from "./shared.ts";
 
 /** Controls no supervisor has consumed yet, oldest first. */
@@ -139,6 +147,11 @@ export async function statusCommand(invocation: Invocation) {
   const unsupervisedRuns = unsupervisedRunsIn(directory);
   const leftRunning = unsupervisedNotice(unsupervisedRuns);
   if (leftRunning) console.error(`crewplane: ${leftRunning}`);
+  if (leaseHolder(directory) === null)
+    for (const doubt of liveAgents(directory).doubts)
+      console.error(`crewplane: ${printablePath(doubt)}`);
+  const cleanups = unconfirmedCleanups(Object.values(state?.records ?? {}));
+  for (const run of cleanups) console.error(`crewplane: ${cleanupNotice(run)}`);
   const pending = await pendingControls(directory);
   let unverifiedLegacy: unknown;
   if (unverifiedLegacyDirectory)
@@ -155,6 +168,7 @@ export async function statusCommand(invocation: Invocation) {
     state,
     view: supervisorView(state, config, desired, pending),
     ...(unsupervisedRuns.length ? { unsupervisedRuns } : {}),
+    ...(cleanups.length ? { unconfirmedCleanups: cleanups } : {}),
     ...(unverifiedLegacy === undefined ? {} : { unverifiedLegacy }),
   });
 }

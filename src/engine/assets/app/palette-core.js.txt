@@ -6,6 +6,7 @@ import { VIEW_META } from "./config.js";
 import { phaseLabel, stateLabels } from "./labels.js";
 import { taskTitle } from "./links.js";
 import { hrefFor } from "./route.js";
+import { runOutcome } from "./run-core.js";
 
 const firstLine = (text, limit = 120) =>
   String(text ?? "")
@@ -162,9 +163,8 @@ export function entriesFromData({
       kind: "run",
       id: run.runId,
       title: `${run.lane} · ${run.task ?? "coordination"}`,
-      subtitle:
-        `Run · ${run.status ?? "unknown"} · ${run.harness ?? ""}`.trim(),
-      keys: [run.runId, run.harness, run.status],
+      subtitle: `Run · ${runOutcome(run)[0]} · ${run.harness ?? ""}`.trim(),
+      keys: [run.runId, run.harness, run.status, runOutcome(run)[0]],
       href: hrefFor("runs", { run: run.runId }),
     });
   for (const artifact of artifacts)

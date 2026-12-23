@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALERT_TARGETS,
   alertTarget,
+  arrivalFacts,
   CATEGORIES,
   createAlertState,
   DEFAULT_ALERT_PREFS,
@@ -725,5 +726,41 @@ describe("open questions beyond the 1,000 the snapshot lists", () => {
     expect(
       observe(state, factsFromSnapshot(snapshot(after, 1095), []), all),
     ).toEqual([]);
+  });
+});
+
+describe("what the page announces whatever the alert settings", () => {
+  const snapshot = (questions: string[], decisions: object[] = []) => ({
+    unanswered: questions.map((id) => ({ id })),
+    decisions,
+    tasks: [{ id: "T1", state: "blocked" }],
+    headless: { state: "running", lanes: [] },
+  });
+  it("is new questions and decisions, after a silent first read", () => {
+    const state = createAlertState();
+    const next = (data: object, boardRead = true) =>
+      describeAlerts(observe(state, arrivalFacts(data, { boardRead })))?.body ??
+      null;
+    const decision = { lane: "builder", pauseId: "p1" };
+    expect(next(snapshot(["q1"]))).toBeNull();
+    expect(next(snapshot(["q1", "q2"]))).toBe("1 new open question.");
+    expect(next(snapshot(["q1", "q2"], [decision]))).toBe("1 agent paused.");
+    expect(next(snapshot(["q1", "q2"], [decision]))).toBeNull();
+    // One nothing waits for is no news.
+    expect(
+      next(
+        snapshot(
+          ["q1", "q2"],
+          [decision, { lane: "worker", pauseId: "p2", accepted: true }],
+        ),
+      ),
+    ).toBeNull();
+  });
+  it("takes the first readable board as the start, not as news", () => {
+    const state = createAlertState();
+    expect(
+      observe(state, arrivalFacts({ decisions: [] }, { boardRead: false })),
+    ).toEqual([]);
+    expect(observe(state, arrivalFacts(snapshot(["q1"])))).toEqual([]);
   });
 });

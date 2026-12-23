@@ -104,7 +104,7 @@ it("reads the configuration through the supplied reader, and an unreadable one i
     {
       code: "CONFIG_INVALID",
       message:
-        "The installed configuration file cannot be read as JSON. Install it again with crewplane configure --file PATH",
+        "The installed configuration file cannot be read as JSON. Stop the supervisor, then install a new configuration: run `crewplane setup` and choose to install, or in scripts `crewplane setup --non-interactive true --template NAME --tasks ID,ID --confirm-stopped true --install true`, or `crewplane configure --file PATH` with your own file. The damaged file is set aside, not deleted",
     },
   ]);
 });

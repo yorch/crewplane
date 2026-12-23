@@ -43,6 +43,29 @@ export function timeEl(value, inLink = false) {
   node.append(el("span", relative(value), "time-relative"), exact);
   return node;
 }
+/** Shows a newer time in a node `timeEl` made. */
+function moveTime(node, value) {
+  node.dateTime = new Date(value).toISOString();
+  node.dataset.at = String(new Date(value).getTime());
+  node.querySelector(".time-exact").textContent = ` (${date(value)})`;
+}
+/**
+ * Marks a node that shows one of the supervisor's heartbeat times, which move
+ * on without the page being rendered again.
+ */
+export function heartbeatNode(node, name) {
+  node.dataset.heartbeat = name;
+  return node;
+}
+/** Moves the marked times on in place: selections, focus and scroll survive. */
+export function paintHeartbeat(beat) {
+  for (const node of document.querySelectorAll("[data-heartbeat]")) {
+    const value = beat[node.dataset.heartbeat];
+    if (!validTime(value)) continue;
+    if (node.tagName === "TIME") moveTime(node, value);
+    else if (node.textContent !== date(value)) node.textContent = date(value);
+  }
+}
 export function refreshRelativeTimes() {
   for (const node of document.querySelectorAll("time[data-at]")) {
     const target = node.querySelector(".time-relative");

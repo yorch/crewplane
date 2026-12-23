@@ -249,6 +249,23 @@ it("reports agents left by a killed supervisor and ends one from the page", asyn
       "crewplane start",
     ]);
     await shot(page, "system");
+    // Its own page says the same and offers only what somebody can apply.
+    await go(page, "#/agents?agent=runner");
+    const pane = page.locator("#agent-detail");
+    await pane.getByRole("button", { name: "Cancel run" }).waitFor();
+    expect(await pane.locator(".detail-tags").textContent()).toContain(
+      "Unsupervised",
+    );
+    const callout = await pane.locator(".agent-callout").textContent();
+    expect(callout).toContain(
+      `It is still running without a supervisor (PID ${pid}).`,
+    );
+    expect(callout).toContain("No time limit applies to it");
+    expect(callout).toContain("Cancel run ends it.");
+    expect(
+      await pane.locator(".control-actions button").allTextContents(),
+    ).toEqual(["Pause", "Cancel run"]);
+    await shot(page, "unsupervised-agent");
     await cancelRun(page);
     await page
       .locator("#control-feedback")
@@ -262,5 +279,52 @@ it("reports agents left by a killed supervisor and ends one from the page", asyn
       .not.toContain("without a supervisor");
   } finally {
     await page.close();
+  }
+}, 90000);
+
+it("counts a running agent once whether its supervisor froze or was just killed", async () => {
+  const pid = agent.pid as number;
+  const lease = join(dir, "watcher.lock");
+  // Frozen: it still holds its lease, but stopped reporting a while ago.
+  writeFileSync(lease, JSON.stringify({ pid: process.pid, token: "live" }));
+  saveState(
+    { checkedAt: new Date(Date.now() - 120000).toISOString() },
+    { pid, processGroupId: pid },
+  );
+  const page = await browser.newPage();
+  page.setDefaultTimeout(20000);
+  const metrics = () => page.locator("#metrics").textContent();
+  try {
+    await page.goto(url);
+    await page
+      .locator("#attention")
+      .getByText(
+        `runner is still running (PID ${pid}), but the supervisor is not reporting`,
+      )
+      .waitFor();
+    expect(await metrics()).toContain(
+      "1Running processes (1 not reported by the supervisor)",
+    );
+    // Killed this very second: the last heartbeat still looks current.
+    recordOwnedRun(dir, {
+      version: 1,
+      runId: run,
+      lane: "runner",
+      task: "T1",
+      pid,
+      identity: processIdentity(pid),
+      launchedAt: new Date().toISOString(),
+    });
+    rmSync(lease);
+    saveState({ pid: 2 ** 22 + 12345 }, { pid, processGroupId: pid });
+    await expect
+      .poll(metrics, { timeout: 20000 })
+      .toContain("1Running processes (1 unsupervised)");
+    expect(await page.locator("#attention").textContent()).toContain(
+      `runner on T1 (PID ${pid})`,
+    );
+  } finally {
+    await page.close();
+    rmSync(lease, { force: true });
   }
 }, 90000);

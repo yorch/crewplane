@@ -4,7 +4,11 @@ import {
   currentMonitorAlerts,
   holdPending,
   isCheckpointed,
+  runningNote,
+  runningProcesses,
+  staleText,
   tasksNotAllowed,
+  unsupervisedRun,
 } from "./attention-core.js";
 import { needsAttention } from "./audit-core.js";
 import { configResource, logResource } from "./aux.js";
@@ -22,12 +26,16 @@ import { stateLabels, stateTones, watchdogMessage } from "./labels.js";
 import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   openCount,
+  reviewNote,
+  settledRequest,
   unlistedOpen,
   unreadableOpen,
   unreadableOpenText,
+  waitingCount,
 } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
+import { unassignedRow } from "./task-next-core.js";
 import { date } from "./time.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -62,7 +70,7 @@ function attentionItems() {
       "danger",
       "Board",
       "The project board cannot be read",
-      "Agents may still be running. Restore access to it, or halt them from here or with crewplane cancel.",
+      "Agents may still be running. The message at the top says what is wrong and what to do; you can halt agents from here or with crewplane cancel.",
       system,
     );
   const left = unsupervisedText(headless);
@@ -177,16 +185,19 @@ function attentionItems() {
   // The decision block above the list asks these already.
   const deciding = new Set(pendingDecisions().map((d) => d.lane));
   for (const lane of headless?.lanes ?? []) {
-    if (lane.status === "stale")
+    // Listed above, with its PID, as an agent without a supervisor.
+    if (unsupervisedRun(headless, lane.lane)) continue;
+    if (lane.status === "stale") {
+      const { title, note } = staleText(lane);
       add(
         1,
         "danger",
         "Agent",
-        `${lane.lane} process is stale`,
-        firstLine(lane.reason, 120),
+        title,
+        note,
         hrefFor("agents", { agent: lane.lane }),
       );
-    else if (holdPending(lane))
+    } else if (holdPending(lane))
       add(
         2,
         "warning",
@@ -202,6 +213,15 @@ function attentionItems() {
         "Agent",
         `${lane.lane} has reached its hourly run limit`,
         `${lane.usage?.runsLastHour ?? "All"} runs in the last hour. It starts nothing before ${date(lane.scheduling.nextEligibleAt)}.`,
+        hrefFor("agents", { agent: lane.lane }),
+      );
+    else if (lane.pauseKind === "failure" && lane.cancelled)
+      add(
+        2,
+        "warning",
+        "Agent",
+        `The run of ${lane.lane} was cancelled`,
+        "It stays paused until you retry it.",
         hrefFor("agents", { agent: lane.lane }),
       );
     else if (["failure", "no-progress"].includes(lane.pauseKind))
@@ -247,7 +267,7 @@ function attentionItems() {
       "warning",
       "Not allowed",
       `${task.id} is assigned but no agent may run it`,
-      "It is not in allowedTasks. Stop the supervisor, add it to your configuration, run crewplane configure and start again.",
+      "It is not in allowedTasks. Stop the supervisor, rerun crewplane setup (or add it to your own configuration file and run crewplane configure), then start again.",
       hrefFor("tasks", { task: task.id }),
     );
   const hidden = unreadableOpen(store.data);
@@ -260,15 +280,18 @@ function attentionItems() {
       unreadableOpenText(store.data),
       hrefFor("messages", { filter: "open" }),
     ).count = hidden;
-  for (const message of store.data.unanswered)
+  for (const message of store.data.unanswered) {
+    // Nobody is going to answer it, and nobody needs to.
+    if (settledRequest(store.data, message.id)) continue;
     add(
       4,
       "warning",
       message.kind === "request" ? "Request" : "Question",
       `${message.from} → ${message.to}: ${firstLine(message.text, 120)}`,
-      message.task ?? "General",
+      reviewNote(store.data, message.id) ?? message.task ?? "General",
       hrefFor("messages", { filter: "open", thread: message.id }),
     );
+  }
   const unlisted = unlistedOpen(store.data);
   if (unlisted)
     add(
@@ -290,6 +313,16 @@ function attentionItems() {
         hrefFor("tasks", { task: task.id }),
       );
   }
+  const unassigned = unassignedRow(store.data);
+  if (unassigned)
+    add(
+      6,
+      "info",
+      "Not assigned",
+      unassigned.title,
+      unassigned.note,
+      hrefFor("tasks", { task: unassigned.task }),
+    ).count = unassigned.count;
   const config = configResource.state.data;
   if (config?.problems?.length)
     add(
@@ -375,14 +408,8 @@ const known = (count) => (store.partial ? "–" : count);
 function renderMetrics() {
   const states = (...names) =>
     store.data.tasks.filter((t) => names.includes(t.state)).length;
-  const lanes = store.data.headless?.lanes ?? [];
-  const supervised = lanes.filter((lane) => lane.status === "running").length;
-  const left = unsupervisedText(store.data.headless)?.count ?? 0;
-  // Nor can a state that cannot be read say that nothing runs.
-  const running =
-    store.data.headless?.state === "unavailable" && !left
-      ? "–"
-      : supervised + left;
+  const processes = runningProcesses(store.data.headless);
+  const doubt = runningNote(processes);
   // A zero read from a board that cannot be read would be a claim.
   $("metrics").replaceChildren(
     ...[
@@ -403,14 +430,15 @@ function renderMetrics() {
         hrefFor("tasks", { state: "completed" }),
       ],
       [
-        known(openCount(store.data)),
+        known(waitingCount(store.data)),
         "Open questions / requests",
         hrefFor("messages", { filter: "open" }),
       ],
       [
-        running,
-        left ? `Running processes (${left} unsupervised)` : "Running processes",
-        left ? hrefFor("system") : hrefFor("agents", { status: "running" }),
+        // Nor can a state that cannot be read say that nothing runs.
+        processes.count ?? "–",
+        doubt ? `Running processes (${doubt})` : "Running processes",
+        doubt ? hrefFor("system") : hrefFor("agents", { status: "running" }),
       ],
     ].map(([count, label, href]) => {
       const tile = link(href, undefined, "metric");
@@ -518,7 +546,7 @@ function renderShortcuts() {
   const links = [
     [
       "Open questions",
-      known(openCount(store.data)),
+      known(waitingCount(store.data)),
       hrefFor("messages", { filter: "open" }),
     ],
     [

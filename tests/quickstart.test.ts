@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { assignCommand } from "../src/project.ts";
 
 // The quick start in docs/USAGE.md is run as written, against a fake harness
 // that is never launched, so it cannot drift from what the commands accept.
@@ -20,12 +21,13 @@ afterEach(() => {
   for (const path of scratch.splice(0))
     rmSync(path, { recursive: true, force: true });
 });
-const quickstart = () => {
+const quickstart = (block = 0) => {
   const section = readFileSync(resolve("docs/USAGE.md"), "utf8")
     .split(/^## /m)
     .find((part) => part.startsWith("Quick start\n"));
-  const script = /```sh\n([\s\S]*?)```/.exec(section ?? "")?.[1] ?? "";
-  expect(script).toContain("crewplane init");
+  const blocks = [...(section ?? "").matchAll(/```sh\n([\s\S]*?)```/g)];
+  const script = blocks[block]?.[1] ?? "";
+  expect(script).toContain(block ? "agents accept" : "crewplane init");
   return script;
 };
 
@@ -47,6 +49,20 @@ it("takes a new repository to an assigned, allowed task", () => {
   const lines = quickstart().split("\n");
   // The two steps a script cannot take: the interactive wizard, answered here
   // with its flags, and the supervisor, which would launch the harness.
+  const init = spawnSync("sh", ["-e", "-c", "git init -q\ncrewplane init"], {
+    cwd: root,
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      HOME: base,
+      CREWPLANE_STATE_DIR: join(base, "state"),
+      CREWPLANE_CACHE_DIR: join(base, "cache"),
+      CREWPLANE_NO_AUTO_UPDATE: "1",
+    },
+    encoding: "utf8",
+  });
+  expect(JSON.parse(init.stdout).next).toContain(
+    assignCommand("coordinator", "T1", "implementer"),
+  );
   const script = lines
     .map((line) =>
       line === "crewplane setup"
@@ -57,6 +73,8 @@ it("takes a new repository to an assigned, allowed task", () => {
     )
     .join("\n");
   expect(script).not.toBe(lines.join("\n"));
+  // `init` and the wizard print the same command the guide runs.
+  expect(lines).toContain(assignCommand("coordinator", "T1", "implementer"));
   const env = {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: base,
@@ -84,4 +102,58 @@ it("takes a new repository to an assigned, allowed task", () => {
     // The guide says to add AGENTS.md; nothing else may be wrong.
     "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
   ]);
+
+  // What the implementer does on its own branch, without a harness.
+  const agent = spawnSync(
+    "sh",
+    [
+      "-e",
+      "-c",
+      `git worktree add -q -b headless/implementer-T1-0a1b2c3d ../work
+cd ../work
+crewplane agents claim --agent implementer --task T1
+echo "A small project." > README.md
+git add README.md
+git commit -qm "docs: describe the project"
+crewplane agents status --agent implementer --task T1 --state ready --commit HEAD --text done`,
+    ],
+    { cwd: root, env, encoding: "utf8", timeout: 60000 },
+  );
+  expect(agent.status, agent.stderr).toBe(0);
+  // Accepting before the merge says what to do first.
+  for (const commit of ["HEAD", "headless/implementer-T1-0a1b2c3d"]) {
+    const early = spawnSync(
+      "crewplane",
+      ["agents", "accept", "--agent", "coordinator", "--task", "T1"].concat([
+        "--commit",
+        commit,
+        "--text",
+        "too early",
+      ]),
+      { cwd: root, env, encoding: "utf8" },
+    );
+    expect(early.status).not.toBe(0);
+    expect(early.stderr).toMatch(
+      /Merge the submitted commit into your current branch first \(git merge --ff-only [0-9a-f]{40},.*--commit HEAD/,
+    );
+  }
+  const finish = spawnSync("sh", ["-e", "-c", quickstart(1)], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  expect(finish.status, finish.stderr).toBe(0);
+  expect(readFileSync(join(root, "README.md"), "utf8")).toBe(
+    "A small project.\n",
+  );
+  const board = spawnSync("crewplane", ["task", "list"], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  });
+  expect(JSON.parse(board.stdout).tasks[0].accepted).toMatchObject({
+    task: "T1",
+    strategy: "ff",
+  });
 }, 90000);

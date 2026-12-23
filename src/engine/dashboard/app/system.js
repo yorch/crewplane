@@ -8,7 +8,7 @@ import { watchdogMessage } from "./labels.js";
 import { agentLink } from "./links.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
-import { date, timeEl } from "./time.js";
+import { date, heartbeatNode, timeEl } from "./time.js";
 import { commandList } from "./view-parts.js";
 
 /** Live regions: rewriting one with the same state would announce it again. */
@@ -18,6 +18,16 @@ function showHealth(id, state) {
   node.dataset.state = state;
   node.replaceChildren(healthBadge(state));
 }
+function reloadText(reload) {
+  const node = el(
+    "span",
+    `${reload.outcome}${reload.errorCode ? ` (${reload.errorCode})` : ""} at `,
+  );
+  node.append(
+    heartbeatNode(el("span", date(reload.evaluatedAt)), "reloadEvaluatedAt"),
+  );
+  return node;
+}
 export function renderSystem() {
   const headless = store.data.headless;
   const left = unsupervisedText(headless);
@@ -25,7 +35,7 @@ export function renderSystem() {
   const reload = headless?.configReload;
   const rows = headless?.checkedAt
     ? [
-        ["Last check", timeEl(headless.checkedAt)],
+        ["Last check", heartbeatNode(timeEl(headless.checkedAt), "checkedAt")],
         [
           "Held agents",
           headless.instanceHeld
@@ -38,13 +48,7 @@ export function renderSystem() {
           headless.diskConfigAvailable ? "readable" : "unavailable",
         ],
         ["Loaded config", headless.configState, "unknown"],
-        [
-          "Reload",
-          reload
-            ? `${reload.outcome}${reload.errorCode ? ` (${reload.errorCode})` : ""} at ${date(reload.evaluatedAt)}`
-            : null,
-          "not reported",
-        ],
+        ["Reload", reload ? reloadText(reload) : null, "not reported"],
       ]
     : [];
   const attention = headless?.attention;

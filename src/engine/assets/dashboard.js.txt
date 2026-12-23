@@ -59,6 +59,14 @@ hooks.commitSnapshot = (firstLoad) => {
   // changing is the cue to look again (debounced and throttled).
   refreshAux();
 };
+// What is wrong with the setup (a file, a binary) can change on a quiet board.
+hooks.unchanged = () => {
+  if (["setup", "overview"].includes(store.route.view))
+    configResource.schedule();
+};
+let configShown = "";
+const configSignature = ({ status, data, error }) =>
+  JSON.stringify([status, data, error]);
 // Runs after the crewplane-graphs event, so the graph viewer has drawn and the
 // page has its final height before the saved scroll position is applied.
 hooks.afterGraphs = (firstLoad) => {
@@ -107,11 +115,21 @@ for (const [resource, views] of [
   resource.onChange((state) => {
     if (state.status === "loading" || !store.data) return;
     if (resource === logResource) checkAlerts();
+    if (resource === configResource) {
+      const signature = configSignature(state);
+      // Only Setup shows when it was read; elsewhere the same answer must not
+      // redraw the page, which would drop a text selection.
+      if (signature === configShown && store.route.view !== "setup") return;
+      configShown = signature;
+    }
     if (views === null || views.includes(store.route.view)) render();
   });
 for (const query of [compactLayout, stackedLayout])
   query.addEventListener("change", render);
-$("refresh").addEventListener("click", refresh);
+$("refresh").addEventListener("click", () => {
+  configResource.load({ force: true });
+  return refresh();
+});
 window.history.scrollRestoration = "manual";
 
 if (!store.route.valid)

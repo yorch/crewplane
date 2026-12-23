@@ -102,6 +102,17 @@ it("cancels a SIGTERM-ignoring run and preserves the lane", async () => {
     );
     const settled = Object.values((await f.load())?.records ?? {})[0];
     expect(settled?.cancelRequested).toBeUndefined();
+    await until(async () => {
+      const trace = await readFile(
+        join(
+          f.root,
+          ".crewplane-state/operational-traces",
+          `${record?.runId}.meta.json`,
+        ),
+        "utf8",
+      );
+      return JSON.parse(trace).outcome === "cancelled";
+    }, "the trace does not say that the run was cancelled");
     controller.abort();
     await running;
   } finally {

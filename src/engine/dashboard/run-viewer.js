@@ -13,6 +13,8 @@ import {
   formatSpan,
   kindCounts,
   MAX_EVENTS,
+  runAftermath,
+  runOutcome,
   toJson,
 } from "./app/run-core.js";
 
@@ -20,13 +22,6 @@ import {
   const get = (id) => document.getElementById(id);
   const RUN_ID =
     /^\d{13}-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-  const statusTones = {
-    running: "info",
-    succeeded: "success",
-    finished: "neutral",
-    paused: "warning",
-    failed: "danger",
-  };
   let selected = null;
   let cursor = 0;
   let before = null;
@@ -43,6 +38,8 @@ import {
   let filterKey = null;
   let urlRun = null;
   let revealRun = null;
+  // The one row of the list that Tab reaches; the arrow keys move it.
+  let tabRun = null;
   const buttons = new Map();
   const runs = new Map();
   // Timeline tools: type chips, text search, the run header for exports and
@@ -120,6 +117,7 @@ import {
     const signature = JSON.stringify([
       meta.runId,
       meta.status,
+      meta.outcome,
       meta.finalState,
     ]);
     if (summary.dataset.signature !== signature) {
@@ -130,14 +128,8 @@ import {
           ? anchor("tasks", { task: meta.task }, meta.task, "mono")
           : make("span", "coordination", "mono"),
         make("span", meta.harness, "badge tone-neutral"),
-        badge(meta.status, statusTones[meta.status] ?? "unknown"),
-        make(
-          "span",
-          meta.finalState
-            ? `reported ${meta.finalState}`
-            : "no final report yet",
-          "count",
-        ),
+        badge(...runOutcome(meta)),
+        make("span", runAftermath(meta), "count"),
       );
       // Evidence captured for this run's task (filtered gallery, with a count).
       const evidence = meta.task
@@ -319,7 +311,7 @@ import {
     for (const run of choices)
       select.add(
         new Option(
-          `${run.lane} · ${run.task ?? "coordination"} · ${run.status} · ${stamp(run.startedAt)}`,
+          `${run.lane} · ${run.task ?? "coordination"} · ${runOutcome(run)[0]} · ${stamp(run.startedAt)}`,
           run.runId,
         ),
       );
@@ -557,13 +549,16 @@ import {
     );
     const meta = make("span", undefined, "run-row-meta");
     meta.append(
-      badge(run.status, statusTones[run.status] ?? "unknown"),
+      badge(...runOutcome(run)),
       make("span", run.harness),
       timeNode(run.startedAt),
     );
     button.append(title, meta);
-    button.addEventListener("click", () => {
+    button.addEventListener("focus", () => setTabRun(run.runId));
+    button.addEventListener("click", (event) => {
       const nav = window.crewplane;
+      // Enter and Space click without a pointer: go on in the timeline.
+      revealAlways = event.detail === 0;
       if (run.runId === selected) return showTimeline();
       revealRun = run.runId;
       nav.navigate(
@@ -572,9 +567,33 @@ import {
     });
     return button;
   }
-  // On a narrow screen the timeline opens below the list, out of sight.
+  function setTabRun(id) {
+    tabRun = id;
+    const stop = buttons.has(id) ? id : [...buttons.keys()].sort().at(-1);
+    for (const [key, button] of buttons)
+      button.tabIndex = key === stop ? 0 : -1;
+  }
+  const MOVES = {
+    ArrowDown: (at) => at + 1,
+    ArrowUp: (at) => at - 1,
+    Home: () => 0,
+    End: (_, last) => last,
+  };
+  function moveInHistory(event) {
+    const move = MOVES[event.key];
+    if (!move || event.ctrlKey || event.metaKey || event.altKey) return;
+    const rows = [...get("run-history").querySelectorAll(".run-row")];
+    const at = rows.indexOf(document.activeElement);
+    if (at < 0) return;
+    event.preventDefault();
+    rows[move(at, rows.length - 1)]?.focus();
+  }
+  // On a narrow screen the timeline opens below the list, out of sight; from
+  // the keyboard it is always the next place to be.
+  let revealAlways = false;
   function showTimeline() {
-    if (!window.matchMedia("(max-width: 1100px)").matches) return;
+    if (!revealAlways && !window.matchMedia("(max-width: 1100px)").matches)
+      return;
     const heading = get("timeline-heading");
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "start" });
@@ -603,14 +622,16 @@ import {
         button = runRow(run);
         buttons.set(run.runId, button);
       } else {
+        const [label, tone] = runOutcome(run);
         const status = button.querySelector(".badge");
-        status.className = `badge tone-${statusTones[run.status] ?? "unknown"}`;
-        status.lastElementChild.textContent = run.status;
+        status.className = `badge tone-${tone}`;
+        text(status.lastElementChild, label);
       }
       button.setAttribute("aria-pressed", String(selected === run.runId));
       if (history.children[index] !== button)
         history.insertBefore(button, history.children[index] ?? null);
     });
+    setTabRun(tabRun ?? selected);
   }
   function resetTimeline() {
     generation++;
@@ -645,6 +666,7 @@ import {
   }
   function selectRun(id) {
     selected = id;
+    tabRun = id;
     resetTimeline();
     timelinePlaceholder("Loading run events…");
     renderHistory();
@@ -773,6 +795,7 @@ import {
       window.crewplane.setParams({ [key]: get(id).value, run: undefined });
     });
   get("run-more").addEventListener("click", () => refresh(true));
+  get("run-history").addEventListener("keydown", moveInHistory);
   get("run-follow").addEventListener("change", () => {
     if (get("run-follow").checked) {
       const list = get("run-events");

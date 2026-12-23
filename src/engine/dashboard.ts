@@ -9,6 +9,7 @@ import {
   ensureControlDirectory,
 } from "../control.ts";
 import { sha256Hex } from "../hash.ts";
+import { storageFault } from "../io.ts";
 import {
   type ControlTarget,
   isLive,
@@ -53,10 +54,13 @@ import {
   evidenceListDefaultLimit,
   evidenceListMaxLimit,
 } from "./dashboard/evidence-view.ts";
+import { leftRunning } from "./dashboard/headless.ts";
 import {
   createLiveHub,
+  heartbeatOf,
   type LiveTimers,
   type SseSink,
+  steadyContent,
 } from "./dashboard/live.ts";
 import {
   answersNotListed,
@@ -72,6 +76,7 @@ import {
 } from "./dashboard/message-window.ts";
 import { readRuntime } from "./dashboard/runtime-files.ts";
 import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
+import { taskSteps } from "./dashboard/task-steps.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { endUnsupervisedRuns } from "./end-runs.ts";
@@ -98,11 +103,10 @@ export async function dashboardView(
 ) {
   // The store comes from the board read itself: no second discovery.
   const { view, context } = await dashboardInput(root, options);
-  return dashboardSnapshot(
-    view,
-    context,
-    await listMessageFiles(context.store),
-  );
+  return {
+    ...dashboardSnapshot(view, context, await listMessageFiles(context.store)),
+    taskSteps: await taskSteps(root, view, context),
+  };
 }
 
 /**
@@ -219,12 +223,16 @@ export function createDashboard(
     const policy = policyError(root);
     if (policy)
       return `Control could not be queued: the project policy cannot be used. ${policy}. Fix crewplane.json, then try again.`;
+    const fault = storageFault(error);
+    if (fault)
+      return `Control was NOT queued: the control directory cannot be written: ${fault}. Free space or restore write access, then try again. crewplane doctor names the directory, and the same crewplane command in a terminal the agents that are alive.`;
     return "Control could not be queued. Retry; if it fails again, run the same crewplane command in a terminal to see why.";
   };
   let liveProblem = "";
   // One computation serves every event-stream client; it only runs while a
-  // client is connected. The hash ignores `updatedAt` so an unchanged board
-  // never produces a push.
+  // client is connected. The hash ignores the times that move by themselves
+  // (`updatedAt`, the supervisor's heartbeat), so an unchanged board never
+  // produces a push.
   const live = createLiveHub({
     ...options.live,
     get errorMessage() {
@@ -235,10 +243,10 @@ export function createDashboard(
         liveProblem = unreadable(error);
         throw error;
       });
-      const { updatedAt: _updatedAt, ...content } = full;
       return {
-        hash: sha256Hex(JSON.stringify(content)),
+        hash: sha256Hex(JSON.stringify(steadyContent(full))),
         data: JSON.stringify(full),
+        heartbeat: heartbeatOf(full),
       };
     },
   });
@@ -631,7 +639,12 @@ export function createDashboard(
             Number.isFinite(Date.parse(state.checkedAt)) &&
             Date.now() - Date.parse(state.checkedAt) <=
               ((config?.intervalSeconds ?? 10) * 2 + 5) * 1000;
-          return json(controlsView(true, state, config, { running: fresh }));
+          return json(
+            controlsView(true, state, config, {
+              running: fresh,
+              left: leftRunning(controlDirectory(root)),
+            }),
+          );
         }
         if (url.pathname === "/api/messages") {
           const query = parseMessagesQuery(url.searchParams, {

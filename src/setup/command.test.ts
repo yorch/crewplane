@@ -1007,6 +1007,10 @@ describe("interactive gate", () => {
     expect(shown).not.toContain('"lanes"');
     expect(shown).toContain("Next steps");
     expect(shown).toContain("crewplane start");
+    // Cards are assigned after they are committed, before the start.
+    expect(shown).toMatch(
+      /Commit crewplane\.json[\s\S]*crewplane agents assign --agent \S+ --task \S+ --owner \S+ --ref HEAD[\s\S]*crewplane start/,
+    );
   });
 
   it("says start needs the compiled executable when run from source", async () => {

@@ -171,7 +171,12 @@ const four = (f: F) => [
     expectRev: 99,
     issuer: "dashboard",
   }),
-  send(f, { action: "cancel", all: true, issuer: "cli" }),
+  send(f, {
+    action: "cancel",
+    lane: "coordinator",
+    run: "1794100000001-00000000-0000-4000-8000-000000000001",
+    issuer: "cli",
+  }),
 ];
 
 it("records applied, no-change, stale and refused outcomes in history, after the state and before the command file goes", async () => {

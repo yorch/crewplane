@@ -1,19 +1,33 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { bindControl, ensureControlDirectory } from "../control.ts";
 import {
   type Control,
+  closedDecision,
   control,
   isNarrowingAction,
 } from "../engine/control-policy.ts";
 import { queueControl } from "../engine/control-queue.ts";
 import { endedOutcome, endUnsupervisedRuns } from "../engine/end-runs.ts";
 import { commandHelp } from "../help.ts";
+import { storageFault } from "../io.ts";
 import { isProcessAlive } from "../liveness.ts";
 import { readBoundedJson } from "../migrate.ts";
 import { printablePath } from "../project.ts";
-import { unsupervisedNotice, unsupervisedRunsIn } from "../run-ownership.ts";
+import {
+  cleanupNotice,
+  cleanupsStillAlive,
+  describeRuns,
+  leaseHolder,
+  liveAgents,
+  type RunRecord,
+  unconfirmedCleanups,
+  unsupervisedNotice,
+  unsupervisedRunsIn,
+  usableState,
+} from "../run-ownership.ts";
 import {
   type Invocation,
   optional,
@@ -115,11 +129,10 @@ interface SupervisorState {
   held?: string[];
   records?: Record<
     string,
-    {
-      lane: string;
-      task: string | null;
+    RunRecord & {
       sessionId?: string;
-      runId?: string;
+      cleanupUnverified?: boolean;
+      pauseKind?: string;
     }
   >;
   controlLog?: Array<{ id: string; outcome: string; code: string }>;
@@ -241,8 +254,16 @@ async function endLeftRuns(id: string, value: Control, controlDir: string) {
       (run.lane === value.lane && run.runId === value.run),
     id,
     value,
+    onBlocked: (error) =>
+      console.error(
+        `crewplane: the agents of an ended supervisor could not be ended: ${storageFault(error) ?? (error instanceof Error ? error.message : "the supervisor lease is not free")}`,
+      ),
   });
   if (!result) return null;
+  if (result.unrecorded)
+    console.error(
+      `crewplane: this could not be recorded in ${printablePath(controlDir)}: ${result.unrecorded}. Once it can be written again, crewplane start pauses the ended runs as interrupted`,
+    );
   const left = unsupervisedNotice([...result.remaining, ...result.unproven]);
   if (left) {
     console.error(`crewplane: ${left}`);
@@ -263,7 +284,10 @@ async function awaitOutcome(
 ) {
   const deadline = Date.now() + seconds * 1000;
   while (Date.now() < deadline) {
-    const current = (await readState()) as SupervisorState | null;
+    // A damaged state is written anew by the supervisor's next save.
+    const current = (await readState().catch(
+      () => null,
+    )) as SupervisorState | null;
     const entry = current?.controlLog?.find((item) => item.id === id);
     if (entry) return { entry, held: current?.held };
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -277,8 +301,100 @@ const outcomeExit = (outcome: string) =>
       ? 2
       : 3;
 
+/** A command that storage refused: nothing is queued, so say what still runs. */
+function notQueued(
+  command: string,
+  controlDir: string,
+  fault: string,
+  /** The command file exists; only its directory could not be flushed. */
+  published: boolean,
+): Error {
+  const { runs, doubts } = liveAgents(controlDir);
+  const verified = runs.filter((run) => run.verified);
+  const supervisor = leaseHolder(controlDir);
+  const text = [
+    published
+      ? `${command} was queued, but may be lost if this computer stops now: ${printablePath(controlDir)} could not be flushed: ${fault}.`
+      : `${command} was NOT queued and has no effect: ${printablePath(controlDir)} cannot be written: ${fault}.`,
+    runs.length
+      ? `Alive now: ${describeRuns(runs)}.`
+      : "No live agent is on record.",
+    ...doubts.map((doubt) => `But ${printablePath(doubt)}.`),
+    ...cleanupNotices(controlDir).map((notice) => `${notice}.`),
+    `Free space there or make it writable again, then repeat the command.`,
+  ];
+  if (isNarrowingAction(command)) {
+    if (verified.length)
+      text.push(
+        `If you cannot, end ${verified.length === 1 ? "the agent" : "the agents"} yourself: \`kill -TERM -- ${verified.map((run) => `-${run.pid}`).join(" ")}\`.`,
+      );
+    if (supervisor !== null)
+      text.push(
+        `The supervisor is PID ${supervisor}: \`kill -TERM ${supervisor}\` makes it start nothing more and end after its live runs.`,
+      );
+  }
+  return new Error(text.join(" "));
+}
+/** Refuse to confirm a cleanup while a process of that run is found alive. */
+function checkCleanup(value: Control, state: SupervisorState | null) {
+  const records = Object.values(state?.records ?? {}).filter(
+    (r) =>
+      r.lane === value.lane &&
+      (value.task === undefined || r.task === value.task) &&
+      (value.expectRun === undefined || r.runId === value.expectRun),
+  );
+  const alive = cleanupsStillAlive(records);
+  if (alive.length)
+    throw new Error(
+      `Cleanup not confirmed; nothing was queued. ${alive.map(cleanupNotice).join(". ")}`,
+    );
+  for (const run of unconfirmedCleanups(records))
+    if (!run.searched) console.error(`crewplane: ${cleanupNotice(run)}`);
+}
+/** Runs that ended, but may have left processes behind. */
+const cleanupNotices = (controlDir: string) =>
+  unconfirmedCleanups(
+    Object.values(usableState(controlDir)?.records ?? {}),
+  ).map(cleanupNotice);
+/** Why a command has no supervisor to carry it out, with no false all-clear. */
+function unsupervisedText(command: string, controlDir: string): string {
+  if (command === "pause")
+    return "no supervisor is running; the pause applies when a supervisor starts";
+  if (!isNarrowingAction(command))
+    return `no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start. Run crewplane start, then run ${command} again`;
+  const { runs, doubts } = liveAgents(controlDir);
+  const cleanups = cleanupNotices(controlDir);
+  if (!runs.length && !doubts.length && !cleanups.length)
+    return `no supervisor and no agent is running; nothing to ${command}`;
+  return [
+    `no supervisor is running to carry out this ${command}, so it has no effect`,
+    ...(runs.length ? [] : ["No live agent was found"]),
+    ...doubts.map((doubt) => `But ${printablePath(doubt)}`),
+    ...(doubts.length
+      ? ["Look for agents with `ps -axo pid,pgid,lstart,command`"]
+      : []),
+    ...cleanups,
+  ].join(". ");
+}
+
 /** Every control verb: decode it, check its target, queue it, report. */
 export async function controlCommand(invocation: Invocation) {
+  const id = randomUUID();
+  try {
+    await queueCommand(invocation, id);
+  } catch (error) {
+    const fault = storageFault(error);
+    if (fault === null || invocation.directory !== invocation.controlDir)
+      throw error;
+    throw notQueued(
+      invocation.command,
+      invocation.controlDir,
+      fault,
+      existsSync(join(invocation.controlDir, "commands", `${id}.json`)),
+    );
+  }
+}
+async function queueCommand(invocation: Invocation, id: string) {
   const {
     also,
     bypassedPin,
@@ -312,13 +428,14 @@ export async function controlCommand(invocation: Invocation) {
     );
   const value = decodeControl(command, opts, state);
   if (value.lane) await checkAgent(value.lane, invocation, readIn);
+  if (value.action === "retry" && value.confirmCleanup)
+    checkCleanup(value, state);
   if (directory === controlDir) {
     await ensureControlDirectory(directory);
     await bindControl(store, directory, identity, {
       narrowing: isNarrowingAction(command),
     });
   }
-  const id = randomUUID();
   const endsRuns =
     command === "cancel" || (command === "stop" && value.cancelActive);
   if (endsRuns && directory === controlDir) {
@@ -338,19 +455,17 @@ export async function controlCommand(invocation: Invocation) {
   // A fresh heartbeat left by a killed supervisor is not a running one.
   const killed =
     state?.running === true && !isProcessAlive(state.pid) && !also.length;
-  const unsupervised = !anyRunning || killed;
+  // The lease outweighs a state that is damaged or names another process.
+  const holder = leaseHolder(controlDir);
+  const unsupervised = (!anyRunning || killed) && holder === null;
+  if ((!anyRunning || killed) && holder !== null)
+    console.error(
+      `crewplane: the supervisor state does not name a live supervisor, but PID ${holder} holds its lease; queued for it. Check with crewplane status that it is carried out`,
+    );
   // A pause still applies at the next start; every other verb goes stale.
   const willBeStale = unsupervised && command !== "pause";
   if (unsupervised)
-    console.error(
-      willBeStale
-        ? `crewplane: no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start. ${
-            isNarrowingAction(command)
-              ? "No supervisor needs it"
-              : `Run crewplane start, then run ${command} again`
-          }`
-        : "crewplane: no supervisor is running; the pause applies when a supervisor starts",
-    );
+    console.error(`crewplane: ${unsupervisedText(command, controlDir)}`);
   const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
   if (leftRunning) console.error(`crewplane: ${leftRunning}`);
   // `resume --all` lifts the instance hold only; say which agents stay held.
@@ -371,6 +486,8 @@ export async function controlCommand(invocation: Invocation) {
       readIn(join(directory, "state.json")),
     );
     noteHeld((settled ?? state)?.held);
+    if (settled?.entry.code === "DECISION_CLOSED")
+      console.error(`crewplane: ${closedDecision}`);
     process.exitCode = settled ? outcomeExit(settled.entry.outcome) : 124;
     return output(
       settled

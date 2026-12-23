@@ -391,6 +391,10 @@ export async function runWizard(
   );
   for (const rejection of context.rejected ?? [])
     io.write(`  ${style.warn(`! ${describeRejection(rejection)}`)}\n`);
+  if (!Object.values(detection).some(Boolean))
+    io.write(
+      `${style.warn("! None of codex, claude, opencode or pi was found on PATH. Install one and sign in to it first (Ctrl+C, then rerun `crewplane setup`), or go on and type its absolute path when asked.")}\n`,
+    );
   io.write(`\n${style.bold("Choose harnesses")}\n`);
   explain(
     "A template assigns a harness to each role. Pick custom to choose per role.",
@@ -576,9 +580,9 @@ export async function runWizard(
   } else {
     io.write(`\nNo task cards were found in ${tasksPath}/.\n`);
     explain(
-      `Allowed task IDs are an allowlist: only these tasks may ever run. Each needs a committed task card in ${tasksPath}/ (for example ${tasksPath}/t1.md) with a line like \`Owner: ${implementers[0]}.\`. The IDs can be placeholders you create cards for later.`,
+      `Allowed task IDs are an allowlist: only these tasks may ever run. Each needs a committed task card in ${tasksPath}/ (for example ${tasksPath}/T1.md) with a line like \`Owner: ${implementers[0]}.\`. The IDs can be placeholders you create cards for later.`,
     );
-    explain("Example: t1,t2");
+    explain("Example: T1,T2");
   }
   const allowedTasks = await ask(
     "Allowed task IDs (comma list; only these may ever run)",

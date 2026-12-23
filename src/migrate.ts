@@ -298,7 +298,9 @@ export function supervisorLiveness(
     supervisor: boolean,
   ) => {
     if (!validPid(pid) || options.ignorePids?.has(pid)) return;
-    const who = owner(pid);
+    let who = owner(pid);
+    // An agent's first process can end while the rest of its group works on.
+    if (who === "dead" && !supervisor) who = owner(-pid);
     if (who === "foreign")
       result.suspicious.push(`${label} PID ${pid} is not owned by you`);
     else if (who === "ours") {

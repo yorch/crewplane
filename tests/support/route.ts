@@ -108,6 +108,14 @@ export async function trackLoads(page: Page) {
         // biome-ignore lint/suspicious/noExplicitAny: wraps a union of readers
         (response as any)[method] = () => original().finally(release);
       }
+      // Evidence is read as a stream: its reader paints when it is done.
+      const { body } = response;
+      Object.defineProperty(response, "body", {
+        get: () => {
+          release();
+          return body;
+        },
+      });
       // A response nobody reads (an error path) must not hold the page busy.
       if (!response.ok) release();
       return response;
@@ -124,19 +132,24 @@ export async function trackLoads(page: Page) {
  * instead of a fixed sleep before measuring, marking or clicking.
  */
 export async function settleView(page: Page) {
-  await page.waitForFunction(
-    () =>
-      new Promise<boolean>((resolve) => {
-        const idle = () =>
-          !(window as unknown as { __loads?: { open: number } }).__loads
-            ?.open &&
-          !document.querySelector("#refresh[aria-busy=true]") &&
-          document
-            .getAnimations()
-            .every((animation) => animation.playState !== "running");
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => resolve(idle())),
-        );
-      }),
-  );
+  const settled = () =>
+    page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const idle = () =>
+            !(window as unknown as { __loads?: { open: number } }).__loads
+              ?.open &&
+            !document.querySelector("#refresh[aria-busy=true]") &&
+            document
+              .getAnimations()
+              .every((animation) => animation.playState !== "running");
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(idle())),
+          );
+        }),
+    );
+  // Not `waitForFunction`: it takes the promise itself for a true answer.
+  const deadline = Date.now() + 10000;
+  while (!(await settled()))
+    if (Date.now() > deadline) throw new Error("The view did not settle");
 }

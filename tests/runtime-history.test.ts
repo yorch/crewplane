@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import type { Config, RecordState, State } from "../src/contracts.ts";
+import { validState } from "../src/engine/control-policy.ts";
+import { usageView } from "../src/engine/dashboard/usage-view.ts";
 import { evaluateOrchestration } from "../src/engine/orchestration.ts";
 import { compactHistory } from "../src/engine/supervisor.ts";
 
@@ -100,4 +102,77 @@ it("preserves unresolved failures, cleanup flags, live ownership and null-task c
   for (const item of [unresolved, pid, group, cleanup, running, control])
     expect(value.records[item.key]).toEqual(item);
   expect(Object.keys(value.records)).toHaveLength(106);
+});
+
+it("keeps the token totals when it retires records, and says which costs are gone", () => {
+  const value = state();
+  // 130 finished runs of 1000 in / 100 out; every tenth reported no output,
+  // the 30 oldest are retired and the 5 oldest of all had reported a cost.
+  for (let run = 0; run < 130; run++) {
+    const item = {
+      ...record("worker", run),
+      inputTokens: 1000,
+      inputTokensKnown: true,
+      outputTokens: 100,
+      outputTokensKnown: run % 10 !== 0,
+      ...(run >= 125 ? { costKnown: true, reportedCostUsd: 0.5 } : {}),
+    };
+    value.records[item.key] = item;
+  }
+  const usage = () => usageView(value, null, null, now);
+  const before = usage();
+  expect(before.total.tokens).toMatchObject({ input: 130000, output: 11700 });
+  expect(before.lanes[0]?.cost.recent).toHaveLength(5);
+  compactHistory(value, new Set(), now);
+  expect(Object.keys(value.records)).toHaveLength(100);
+  const after = usage();
+  expect(after.total.tokens).toMatchObject({ input: 130000, output: 11700 });
+  expect(after.lanes[0]?.tokens).toMatchObject({
+    recordsReportingInput: 130,
+    recordsReportingOutput: 117,
+    retainedRecords: 100,
+    retiredRecords: 30,
+  });
+  expect(after.total.runsLastHour).toBe(130);
+  expect(after.lanes[0]?.cost).toMatchObject({ recent: [], retiredRecords: 5 });
+  // A second pass has nothing left to retire, a later one adds to the sums.
+  compactHistory(value, new Set(), now);
+  expect(usage().total.tokens).toEqual(after.total.tokens);
+  const late = {
+    ...record("worker", 500),
+    inputTokens: 7,
+    inputTokensKnown: true,
+  };
+  value.records[late.key] = late;
+  compactHistory(value, new Set(), now);
+  expect(value.retiredUsage?.worker).toEqual({
+    records: 31,
+    input: 30007,
+    inputRecords: 31,
+    output: 2700,
+    outputRecords: 27,
+    costRecords: 5,
+  });
+  expect(validState(value)).toBeTruthy();
+});
+
+it("never reports a retired counter nobody measured, and survives a damaged one", () => {
+  const value = state();
+  for (let run = 0; run < 101; run++) {
+    const item = record("quiet", run);
+    value.records[item.key] = item;
+  }
+  value.retiredUsage = [] as never;
+  expect(usageView(value, null, null, now).lanes).toHaveLength(1);
+  compactHistory(value, new Set(), now);
+  expect(usageView(value, null, null, now).lanes[0]?.tokens).toMatchObject({
+    input: null,
+    output: null,
+    retiredRecords: 1,
+  });
+  value.retiredUsage = { quiet: { records: -1, input: "x" } } as never;
+  expect(usageView(value, null, null, now).lanes[0]?.tokens).toMatchObject({
+    input: null,
+    retiredRecords: 0,
+  });
 });

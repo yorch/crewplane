@@ -10,6 +10,7 @@ import {
   writeFailureLog,
 } from "../failure-log.ts";
 import { type FinalResult, validFinal } from "../harness.ts";
+import type { RunOutcome } from "../operational-traces.ts";
 import {
   awaitsReply,
   evaluateTurnWait,
@@ -141,6 +142,15 @@ const isClean = (run: Run, v: Verdict): v is Verdict & { final: FinalResult } =>
   !v.deniedReady &&
   !v.budgetReached;
 
+/** How the run itself ended, whatever the lane does next. */
+function outcomeOf(run: Run, v: Verdict): RunOutcome {
+  if (v.cancelled) return "cancelled";
+  if (run.timedOut) return "timed-out";
+  if (v.budgetReached) return "budget";
+  if (!isClean(run, v)) return "failed";
+  return v.final.state === "needs_operator" ? "decision" : "finished";
+}
+
 /** Why the lane pauses after the run, for the operator; null when it does not. */
 function pauseReason(
   run: Run,
@@ -225,6 +235,7 @@ export async function settleRun(
   // completed turn and must wait for the operator.
   const cancelled = record.cancelRequested === true;
   delete record.cancelRequested;
+  if (cancelled && !forcedDrain) record.cancelledRun = run.runId;
   const verdict: Verdict = {
     code,
     final,
@@ -329,11 +340,13 @@ export async function settleRun(
     reason ? "paused" : "finished",
     final ? final.state : null,
     {
-      // Run failures trace as errors; decision/operator/budget pauses are not failures.
+      // Run failures trace as errors; decision/operator/budget pauses and cancels are not failures.
       failure:
         !!reason &&
         !verdict.budgetReached &&
+        (!cancelled || forcedDrain) &&
         (record.pauseKind === "failure" || record.pauseKind === "no-progress"),
+      outcome: outcomeOf(run, verdict),
     },
   );
   logFinished(run);
@@ -358,7 +371,7 @@ async function recordFindings(
   record.pauseId ??= randomUUID();
   transition(ctx.state, record, "paused", "decision");
   record.reason = `Advisory output recorded; operator review required. Approve: you take the findings over and this review is not run again. Deny: it runs once more with your note. Findings: ${final.summary.slice(0, 500)}`;
-  await trace.finish("finished", final.state);
+  await trace.finish("finished", final.state, { outcome: "decision" });
   logFinished(run);
   await save(ctx);
   await rotateLogs(run.logs);
@@ -374,6 +387,7 @@ export async function settleFault(ctx: Supervisor, run: Run, error: unknown) {
   transition(ctx.state, record, "paused", "failure");
   returnNotes(ctx.state, record);
   delete record.cancelRequested;
+  delete record.cancelledRun;
   record.reason =
     error instanceof GroupStuck
       ? `The agent's processes did not end${record.processGroupId ? ` (process group ${record.processGroupId})` : ""}. End them, then retry and confirm the cleanup`
@@ -382,7 +396,9 @@ export async function settleFault(ctx: Supervisor, run: Run, error: unknown) {
   if (!record.failureLog)
     await keepErrorOutput(ctx, run, "result handling failed");
   // Retain unverified group identity; retry must not overlap it.
-  await trace.finish("paused", null, { failure: true }).catch(() => {});
+  await trace
+    .finish("paused", null, { failure: true, outcome: "failed" })
+    .catch(() => {});
   await save(ctx);
 }
 

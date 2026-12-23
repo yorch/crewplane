@@ -70,6 +70,11 @@ export interface RecordState {
    */
   takenOver?: { requestId: string; runId: string };
   cancelRequested?: boolean;
+  /**
+   * The run the operator cancelled. Its pause stays a `failure`, which older
+   * versions know how to retry; it says something only while it is `runId`.
+   */
+  cancelledRun?: string;
   /** Operator notes the running turn was given; queued again unless it completes. */
   deliveredNotes?: string[];
   inputTokens: number;
@@ -85,6 +90,17 @@ export interface ControlLogEntry {
   code: string;
   at: string;
   issuer: string | null;
+}
+/** What the records retired from a lane had reported, so that totals never go down. */
+export interface RetiredUsage {
+  records: number;
+  input: number;
+  /** How many of the records reported it; the others are unknown, not zero. */
+  inputRecords: number;
+  output: number;
+  outputRecords: number;
+  /** Records that had reported a cost. The amounts are not kept. */
+  costRecords: number;
 }
 export interface State {
   version: 1 | 2;
@@ -107,6 +123,8 @@ export interface State {
   commands: string[];
   records: Record<string, RecordState>;
   retiredRuns?: Partial<Record<Lane, number[]>>;
+  /** Absent in states of earlier versions, which did not count what they retired. */
+  retiredUsage?: Partial<Record<Lane, RetiredUsage>>;
   notices: Partial<Record<Lane, string[]>>;
   instanceHeld?: boolean;
   laneRev?: Partial<Record<Lane, number>>;

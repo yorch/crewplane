@@ -174,7 +174,7 @@ function atomic(path: string, bytes: Uint8Array) {
     closeSync(dir);
   }
 }
-function mimeValid(mime: string, bytes: Uint8Array) {
+export function evidenceMimeValid(mime: string, bytes: Uint8Array) {
   const b = Buffer.from(bytes);
   if (mime === "image/png")
     return (
@@ -414,7 +414,7 @@ async function openStore(
     if (
       bytes.length !== a.bytes ||
       sha256Hex(bytes) !== a.sha256 ||
-      !mimeValid(a.mime, bytes)
+      !evidenceMimeValid(a.mime, bytes)
     )
       unreadable();
     return bytes;
@@ -529,7 +529,7 @@ async function openStore(
         !(contentBytes instanceof Uint8Array) ||
         contentBytes.length === 0 ||
         contentBytes.length > limits.maxArtifactBytes ||
-        !mimeValid(input.mime, contentBytes)
+        !evidenceMimeValid(input.mime, contentBytes)
       )
         fail();
       const runs = load(true);

@@ -40,6 +40,8 @@ export const store = {
 export const hooks = {
   render: () => {},
   commitSnapshot: (_firstLoad) => {},
+  /** The server was heard, but the snapshot is the same. */
+  unchanged: () => {},
   afterGraphs: (_firstLoad) => {},
 };
 export const compactLayout = window.matchMedia("(max-width: 860px)");

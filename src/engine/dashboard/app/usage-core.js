@@ -83,23 +83,39 @@ export function durationRows(lane) {
 
 /** Input/output counters, labelled as reported counters, with how many records reported each. */
 export function tokenFacts(tokens) {
-  const line = (value, reporting, retained) => ({
+  const count = (value) => (known(value) ? value : null);
+  const retained = count(tokens?.retainedRecords);
+  const retired = count(tokens?.retiredRecords) ?? 0;
+  const line = (value, reporting) => ({
     value: formatCount(value),
     coverage:
       reporting === null || retained === null
         ? null
-        : `${reporting} of ${retained} retained ${retained === 1 ? "record" : "records"} reported it`,
+        : retired
+          ? `${formatCount(reporting)} of ${formatCount(retained + retired)} records reported it`
+          : `${reporting} of ${retained} retained ${retained === 1 ? "record" : "records"} reported it`,
   });
-  const count = (value) => (known(value) ? value : null);
-  const retained = count(tokens?.retainedRecords);
   return {
-    input: line(tokens?.input, count(tokens?.recordsReportingInput), retained),
-    output: line(
-      tokens?.output,
-      count(tokens?.recordsReportingOutput),
-      retained,
-    ),
+    input: line(tokens?.input, count(tokens?.recordsReportingInput)),
+    output: line(tokens?.output, count(tokens?.recordsReportingOutput)),
   };
+}
+
+/** What the token sums cover, in words that stand beside them. */
+export function totalsNote(counters) {
+  const sums =
+    "Token figures are what providers reported, not billing totals. A missing figure means no record reported it.";
+  if (counters?.state !== "available") return sums;
+  const retained = counters.retainedRecords;
+  const retired = known(counters.retiredRecords) ? counters.retiredRecords : 0;
+  return `${sums} They cover ${known(retained) ? formatCount(retained) : "an unknown number of"} ${retained === 1 ? "record" : "records"} the supervisor still holds${retired ? ` and ${formatCount(retired)} older finished ${retired === 1 ? "one" : "ones"} it has retired` : ""}. Records retired by a version that did not add them up are missing, so these are not lifetime totals.`;
+}
+
+/** Costs that are no longer listed, or null. */
+export function retiredCostNote(cost) {
+  const count = known(cost?.retiredRecords) ? cost.retiredRecords : 0;
+  if (!count) return null;
+  return `${formatCount(count)} older finished ${count === 1 ? "record" : "records"} also reported a cost. ${count === 1 ? "It is" : "They are"} no longer listed, and the ${count === 1 ? "amount is" : "amounts are"} not kept.`;
 }
 
 /** Claude cost observations against maxCostUsdPerRun. */
@@ -295,7 +311,7 @@ export function coverageNotes(coverage, windowSize = 24) {
         ? "The supervisor has not run in this project yet, so there are no counters."
         : counters?.state === "unavailable"
           ? "The supervisor state could not be read, so no counters are available."
-          : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Finished records are compacted away, so these are not lifetime totals and not billing totals.`,
+          : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Older finished records are retired: their token counters stay in the sums, their costs do not. Records retired by a version that did not add them up are missing, so these are not lifetime totals and not billing totals.`,
   });
   const series = coverage?.series;
   let seriesText;

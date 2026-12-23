@@ -7,6 +7,7 @@
 import { logResource } from "./aux.js";
 import {
   alertTarget,
+  arrivalFacts,
   createAlertState,
   describeAlerts,
   factsFromSnapshot,
@@ -24,7 +25,7 @@ import {
   writeAlerts,
 } from "./prefs-core.js";
 import { hrefFor } from "./route.js";
-import { store } from "./store.js";
+import { $, store } from "./store.js";
 import { setUnseen, unseenCount } from "./title.js";
 
 const state = createAlertState();
@@ -105,9 +106,35 @@ function show(events) {
     setUnseen(unseenCount() + events.length);
   }
 }
+// What the page itself says to a screen reader, whatever the alert settings.
+let arrivals = createAlertState();
+let announcing = null;
+function announceArrivals() {
+  // The first snapshot after an outage is a new starting point, like a load:
+  // the connection still says "disconnected" while it is being applied.
+  if ($("connection-wrap").dataset.state === "disconnected") {
+    arrivals = createAlertState();
+  }
+  const events = observe(
+    arrivals,
+    arrivalFacts(store.data, {
+      boardRead: !store.partial && !store.data.boardUnavailable,
+    }),
+  );
+  const message = describeAlerts(events);
+  if (!message) return;
+  // Emptied first, so the same words are read again for the next arrival.
+  const region = $("arrival-status");
+  region.textContent = "";
+  clearTimeout(announcing);
+  announcing = setTimeout(() => {
+    region.textContent = message.body;
+  }, 100);
+}
 /** Compare the current snapshot (and control log, once read) with the last. */
 export function checkAlerts() {
   if (!store.data) return;
+  announceArrivals();
   const facts = factsFromSnapshot(
     store.data,
     logResource.state.data?.entries ?? undefined,

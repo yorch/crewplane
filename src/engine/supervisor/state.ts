@@ -1,5 +1,11 @@
-import type { Lane, RecordState, State } from "../../contracts.ts";
+import type {
+  Lane,
+  RecordState,
+  RetiredUsage,
+  State,
+} from "../../contracts.ts";
 import { publishJson } from "../../io.ts";
+import { addTokens } from "../harness.ts";
 import type { Supervisor } from "./context.ts";
 
 /** The state of a supervisor that has never run. */
@@ -73,12 +79,58 @@ export const save = (ctx: Supervisor) => {
   return ctx.saving;
 };
 
-/** Retire terminal task identities while preserving hourly budget evidence. */
+const counter = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+/** What a lane's retired records had reported; null when none is recorded. */
+export function retiredUsage(state: State | null, lane: string) {
+  const all: unknown = state?.retiredUsage;
+  if (!all || typeof all !== "object" || !Object.hasOwn(all, lane)) return null;
+  const kept = (all as Record<string, Partial<RetiredUsage> | null>)[lane];
+  return counter(kept?.records) &&
+    counter(kept.input) &&
+    counter(kept.inputRecords) &&
+    counter(kept.output) &&
+    counter(kept.outputRecords) &&
+    counter(kept.costRecords)
+    ? (kept as RetiredUsage)
+    : null;
+}
+/** More agents than a project can configure; a bound, not a policy. */
+const maxRetiredLanes = 256;
+function retireUsage(state: State, record: RecordState) {
+  state.retiredUsage ??= {};
+  const kept = retiredUsage(state, record.lane);
+  if (!kept && Object.keys(state.retiredUsage).length >= maxRetiredLanes)
+    return;
+  const input = record.inputTokensKnown === true && counter(record.inputTokens);
+  const output =
+    record.outputTokensKnown === true && counter(record.outputTokens);
+  state.retiredUsage[record.lane] = {
+    records: addTokens(kept?.records ?? 0, 1),
+    input: addTokens(kept?.input ?? 0, input ? record.inputTokens : 0),
+    inputRecords: addTokens(kept?.inputRecords ?? 0, Number(input)),
+    output: addTokens(kept?.output ?? 0, output ? record.outputTokens : 0),
+    outputRecords: addTokens(kept?.outputRecords ?? 0, Number(output)),
+    costRecords: addTokens(
+      kept?.costRecords ?? 0,
+      Number(record.costKnown === true && record.reportedCostUsd !== undefined),
+    ),
+  };
+}
+
+/** Retire terminal task identities while preserving hourly budget evidence and token sums. */
 export function compactHistory(
   state: State,
   liveTasks: ReadonlySet<string>,
   now = Date.now(),
 ) {
+  if (
+    state.retiredUsage !== undefined &&
+    (!state.retiredUsage ||
+      typeof state.retiredUsage !== "object" ||
+      Array.isArray(state.retiredUsage))
+  )
+    delete state.retiredUsage;
   const recent = (at: number) => at <= now && now - at < 3600000;
   const retired = state.retiredRuns ?? {};
   for (const [lane, runs] of Object.entries(retired)) {
@@ -102,6 +154,7 @@ export function compactHistory(
       ...(retired[record.lane] ?? []),
       ...record.runs.filter(recent),
     ];
+    retireUsage(state, record);
     delete state.records[record.key];
   }
   // At most 60 runs can authorize a lane in one hour. Keep the latest 60

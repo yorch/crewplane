@@ -1,7 +1,8 @@
-import type { Config, Lane, State } from "../contracts.ts";
+import type { Config, Lane, RecordState, State } from "../contracts.ts";
 import { sha256Hex } from "../hash.ts";
 import { coordinatorOf } from "../project.ts";
 import type { ScheduleReason } from "./fair-scheduler.ts";
+import { isAdvisoryRun } from "./harness.ts";
 
 export interface LoadedScheduling {
   fingerprint: string;
@@ -54,12 +55,12 @@ const labels: Record<ScheduleReason, string | null> = {
   REVISION_PENDING: "Required author correction takes precedence",
   COORDINATOR_RESERVED: "Waiting for capacity reserved for coordination",
   CAPACITY: "Waiting for model capacity",
-  LANE_SELECTED: "Another task in this lane was selected",
-  LANE_ACTIVE: "Lane has another recorded native task/control run",
-  LANE_HELD: "Lane is explicitly held",
-  LANE_DISABLED: "Lane disabled in loaded configuration",
+  LANE_SELECTED: "Its agent does another task first",
+  LANE_ACTIVE: "Its agent is running something else",
+  LANE_HELD: "Its agent is on hold",
+  LANE_DISABLED: "Its agent is disabled in the loaded configuration",
   FAILURE_PAUSED:
-    "Lane is paused by another task's run; retry or resolve that run first",
+    "Its agent is paused by another task's run; retry or resolve that run first",
   UNAUTHORIZED: "Task excluded by loaded allowlist",
   PHASE_DISALLOWED: "Task phase is not allowed yet",
   OWNERSHIP_INVALID: "Task needs a safe checkpoint or ownership correction",
@@ -71,7 +72,8 @@ const labels: Record<ScheduleReason, string | null> = {
   TASK_FROZEN: "Submission is frozen pending disposition",
   RESUME_NOT_BLOCKED: "Task is no longer blocked; nothing to resume",
   REVISION_NOT_READY: "Correction needs a frozen ready submission",
-  REVIEW_PIN_INVALID: "Review SHA is not the current frozen submission",
+  REVIEW_PIN_INVALID:
+    "The review is pinned to a commit that is not the current submission",
 };
 /** The checks after the queue lookup say more about these; the label is the fallback. */
 const explainedBelow = new Set<ScheduleReason>([
@@ -97,16 +99,97 @@ export function taskAllowed(
 }
 /** Tasks assigned to an enabled agent that will never run as things stand. */
 export const notAllowedNotice = (ids: string[]) =>
-  `${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} not in allowedTasks, so no agent will run ${ids.length === 1 ? "it" : "them"}. To allow ${ids.length === 1 ? "it" : "them"}, stop the supervisor, add ${ids.length === 1 ? "it" : "them"} to allowedTasks in your configuration, run \`crewplane configure --file PATH\` and start again.`;
+  `${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} not in allowedTasks, so no agent will run ${ids.length === 1 ? "it" : "them"}. To allow ${ids.length === 1 ? "it" : "them"}, stop the supervisor and rerun \`crewplane setup\` (it offers the task cards it finds) or, if you keep your own configuration file, add ${ids.length === 1 ? "it" : "them"} to allowedTasks there and run \`crewplane configure --file PATH\`. Then start again.`;
 export interface SchedulingTask {
   id: string;
   owner: string;
   state: string;
   live?: {
+    assignment?: { id?: string; at?: string };
     accepted?: unknown;
     status?: { checkpointed?: boolean } | null;
   } | null;
 }
+type Reason = { code: string; label: string };
+/** Whether the record is this assignment's, not an earlier one of the same task. */
+function currentRecord(task: SchedulingTask, record: RecordState) {
+  if (record.lane !== task.owner || record.task !== task.id) return false;
+  const prefix = `${task.owner}:${task.id}:`;
+  const assignment = task.live?.assignment;
+  const id = assignment?.id ?? assignment?.at;
+  return (
+    !id ||
+    typeof record.key !== "string" ||
+    !record.key.startsWith(prefix) ||
+    record.key.startsWith(prefix + id)
+  );
+}
+/**
+ * What stopped the task's agent until somebody acts, or null. It stays true
+ * while the supervisor is stopped, so it is said before that.
+ */
+function agentStopped(task: SchedulingTask, state: State): Reason | null {
+  const { owner } = task;
+  const records = Object.values(state.records).filter((r) =>
+    currentRecord(task, r),
+  );
+  if (records.some((r) => r.status === "running")) return null;
+  const paused = records.filter((r) => r.status === "paused");
+  const decision = paused.find((r) => r.pauseKind === "decision");
+  if (decision)
+    return {
+      code: "agent-decision",
+      label: `${owner} stopped and waits for your decision`,
+    };
+  const stopped = paused.find((r) => r.pauseKind !== "operator");
+  if (stopped)
+    return stopped.pauseKind === "no-progress"
+      ? {
+          code: "agent-no-progress",
+          label: `${owner} stopped: its runs made no progress. It starts again after a retry`,
+        }
+      : stopped.runId && stopped.cancelledRun === stopped.runId
+        ? {
+            code: "agent-cancelled",
+            label: `The run of ${owner} was cancelled. It starts again after a retry`,
+          }
+        : {
+            code: "agent-failed",
+            label: `${owner} stopped after a failure. It starts again after a retry`,
+          };
+  return null;
+}
+/** Why the agent may not start although nothing is wrong with it, or null. */
+function agentHeld(task: SchedulingTask, state: State): Reason | null {
+  const { owner } = task;
+  const records = Object.values(state.records).filter((r) =>
+    currentRecord(task, r),
+  );
+  if (records.some((r) => r.status === "running")) return null;
+  if (state.instanceHeld === true)
+    return {
+      code: "paused",
+      label: "All agents are on hold; nothing starts until the hold is lifted",
+    };
+  if (
+    state.held.includes(owner as Lane) ||
+    records.some((r) => r.status === "paused")
+  )
+    return {
+      code: "paused",
+      label: `${owner} is on hold; it starts nothing until the hold is lifted`,
+    };
+  return null;
+}
+/** A no-tools reviewer whose findings on the submission wait for the operator. */
+const findingsWaiting = (task: SchedulingTask, state: State | null) =>
+  Object.values(state?.records ?? {}).find(
+    (r) =>
+      r.task === task.id &&
+      r.status === "paused" &&
+      r.pauseKind === "decision" &&
+      isAdvisoryRun(r),
+  );
 export function schedulingReason(
   task: SchedulingTask,
   state: State | null,
@@ -123,11 +206,17 @@ export function schedulingReason(
     );
   if (task.state === "completed")
     return result("accepted", "Accepted task slice; not a process observation");
-  if (task.state === "review")
+  if (task.state === "review") {
+    const findings = findingsWaiting(task, state);
     return result(
       "coordinator-disposition",
-      "Submitted; coordinator review/integration disposition is pending",
+      `Submitted. ${coordinatorOf(config)} must now check it, merge it and accept it${findings ? `. The review findings of ${findings.lane} wait for your decision` : ""}`,
     );
+  }
+  if (task.state === "todo" && !task.live)
+    return result("unassigned", "Not assigned yet, so no agent works on it");
+  const stopped = state && agentStopped(task, state);
+  if (stopped) return stopped;
   if (task.state === "blocked" && task.live?.status?.checkpointed)
     return result(
       "checkpointed",
@@ -143,6 +232,13 @@ export function schedulingReason(
       "coordinator-owned",
       "The coordinator does this task itself; the supervisor starts no separate run for it",
     );
+  const held = state && agentHeld(task, state);
+  if (held) return held;
+  if (state && !state.running)
+    return result(
+      "draining",
+      "The supervisor is not running, so no agent works on this",
+    );
   const freshness = Math.max(
     45000,
     (state?.scheduling?.intervalSeconds ?? 0) * 3000,
@@ -152,9 +248,17 @@ export function schedulingReason(
     !Number.isFinite(Date.parse(state.checkedAt)) ||
     now - Date.parse(state.checkedAt) > freshness
   )
-    return result("unknown", "Scheduling observation unavailable or stale");
-  if (state.draining || !state.running)
-    return result("draining", "Supervisor is draining or stopped");
+    return result(
+      "unknown",
+      state
+        ? "The supervisor has stopped reporting, so what the agent does is unknown"
+        : "No supervisor state can be read, so what the agent does is unknown",
+    );
+  if (state.draining)
+    return result(
+      "draining",
+      "The supervisor is stopping; it starts nothing more",
+    );
   const queue = state.queue;
   let observed: ReturnType<typeof result> | null = null;
   const entry = queue?.queue.find((entry) => entry.taskId === task.id);
@@ -182,11 +286,6 @@ export function schedulingReason(
       "scheduled",
       "Native process reported running; productive work is not inferred",
     );
-  if (
-    state.held.includes(task.owner as Lane) ||
-    records.some((r) => r.task === task.id && r.status === "paused")
-  )
-    return result("paused", "Lane/task is explicitly held or paused");
   const loaded = state.scheduling;
   if (!loaded)
     return result(
@@ -211,14 +310,11 @@ export function schedulingReason(
         ? "reload-required"
         : "disabled",
       changed && config?.lanes[task.owner as Lane]?.enabled
-        ? "Lane enabled on disk but not loaded; safe supervisor reload required"
-        : "Lane disabled in loaded configuration",
+        ? "Its agent is enabled on disk but not loaded; safe supervisor reload required"
+        : "Its agent is disabled in the loaded configuration",
     );
   if (current)
-    return result(
-      "lane-busy",
-      "Lane has another recorded native task/control run",
-    );
+    return result("lane-busy", "Its agent is running something else");
   if (
     Number.isFinite(loaded.maxParallel) &&
     Object.values(state.records).filter((r) => r.status === "running").length >=

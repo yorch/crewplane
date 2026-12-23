@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, Lane, State } from "../../contracts.ts";
 import { validId, validTaskId } from "../../project.ts";
+import type { UnsupervisedRun } from "../../run-ownership.ts";
 import { type Control, control, controlSubject } from "../control-policy.ts";
 import { isNarrowingAction, queueFileName } from "../control-queue.ts";
 import { isAdvisoryRun } from "../harness.ts";
@@ -354,7 +355,7 @@ export function controlsView(
   enabled: boolean,
   state: State | null,
   config: Config | null,
-  supervisor: { running: boolean },
+  supervisor: { running: boolean; left?: UnsupervisedRun[] },
 ) {
   if (!enabled) return { version: 1, enabled: false };
   const heldLanes = new Set(Array.isArray(state?.held) ? state.held : []);
@@ -372,16 +373,21 @@ export function controlsView(
     .slice(0, 100);
   const live = (r: (typeof records)[number]) =>
     r.status === "running" || !!r.pid || !!r.processGroupId;
+  // Runs a dead supervisor left. Cancel ends one itself, when it is proven;
+  // what a supervisor would have to apply has nobody to apply it, and a pinned
+  // command would be out of date for the next one.
+  const left = supervisor.left ?? [];
   const lanes = names.map((lane) => {
+    const unsupervised = left.some((run) => run.lane === lane);
     const configured = config === null || Object.hasOwn(config.lanes, lane);
     const laneRecords = records.filter((r) => r.lane === lane);
     const held = heldLanes.has(lane);
     const blocked = laneRecords.some((r) => live(r) || r.cleanupUnverified);
     const verbs = new Set<string>();
     if (configured) {
-      verbs.add("nudge");
+      if (!unsupervised) verbs.add("nudge");
       if (!held && !instanceHeld) verbs.add("pause");
-      if (held) verbs.add("resume");
+      if (held && !unsupervised) verbs.add("resume");
       if (
         !held &&
         !instanceHeld &&
@@ -424,7 +430,9 @@ export function controlsView(
           r.status === "running" &&
           !r.finishedAt &&
           runId &&
-          !r.cancelRequested
+          (unsupervised
+            ? left.some((run) => run.runId === runId && run.verified)
+            : !r.cancelRequested)
         )
           recordVerbs.push("cancel");
         if (

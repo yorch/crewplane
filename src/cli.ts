@@ -352,7 +352,7 @@ async function openProject(
         const { code } = error as NodeJS.ErrnoException;
         if (error instanceof ProjectVersionError || !code) throw error;
         at = place(found);
-        boardProblem = `the project board ${printablePath(found.store)} cannot be used (${code})`;
+        boardProblem = `the project board ${printablePath(found.store)} cannot be used (${code === "RECORD_UNREADABLE" ? (error as Error).message : code})`;
         if (!gates.reportsProblems)
           console.error(
             `crewplane: ${boardProblem}; running ${command} without it. Run crewplane doctor`,

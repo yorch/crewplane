@@ -1,5 +1,6 @@
 import type { State } from "../../contracts.ts";
 import { validTaskId } from "../../project.ts";
+import { isAdvisoryRun } from "../harness.ts";
 import { cutText, detach } from "./message-window.ts";
 
 /** The longest request text the dashboard shows, in characters. */
@@ -23,6 +24,10 @@ export interface PendingDecision {
   accepted: boolean;
   /** The task is another agent's work now, so nothing waits here either. */
   moved: boolean;
+  /** Findings of a no-tools review: answering them accepts nothing. */
+  advisory?: true;
+  /** That review's request is closed, so a denial does not run it again. */
+  outdated?: true;
 }
 
 /**
@@ -34,33 +39,58 @@ export function pendingDecisions(
   state: State | null,
   acceptedTasks: ReadonlySet<string> = new Set(),
   moved: (lane: string, task: string) => boolean = () => false,
+  /** Ids of the board's open requests; null when the board was not read. */
+  openRequests: ReadonlySet<string> | null = null,
 ): PendingDecision[] {
-  return Object.values(state?.records ?? {})
-    .filter(
-      (r) =>
-        r.status === "paused" &&
-        r.pauseKind === "decision" &&
-        typeof r.lane === "string",
-    )
-    .slice(0, maxDecisions)
-    .map((r) => {
-      const text =
-        typeof r.summary === "string"
-          ? r.summary.replace(hidden, "").trim()
-          : "";
-      // detach also replaces unpaired surrogates.
-      const question = detach(cutText(text, maxQuestionChars));
-      return {
-        lane: r.lane.slice(0, 128),
-        task: typeof r.task === "string" && validTaskId(r.task) ? r.task : null,
-        pauseId:
-          typeof r.pauseId === "string" && uuid.test(r.pauseId)
-            ? r.pauseId
-            : null,
-        question: question || null,
-        questionTruncated: question.length < text.length,
-        accepted: typeof r.task === "string" && acceptedTasks.has(r.task),
-        moved: typeof r.task === "string" && moved(r.lane, r.task),
-      };
-    });
+  const settled = (r: { lane: string; task: string | null }) =>
+    typeof r.task === "string" &&
+    (acceptedTasks.has(r.task) || moved(r.lane, r.task));
+  const outdated = (seen: unknown) =>
+    openRequests !== null &&
+    Array.isArray(seen) &&
+    !seen.some(
+      (event) =>
+        typeof event === "string" &&
+        event.startsWith("review:") &&
+        openRequests.has(event.slice("review:".length)),
+    );
+  return (
+    Object.values(state?.records ?? {})
+      .filter(
+        (r) =>
+          r.status === "paused" &&
+          r.pauseKind === "decision" &&
+          typeof r.lane === "string",
+      )
+      // The list is bounded: what still waits for an answer comes first.
+      .sort((a, b) => Number(settled(a)) - Number(settled(b)))
+      .slice(0, maxDecisions)
+      .map((r) => {
+        const text =
+          typeof r.summary === "string"
+            ? r.summary.replace(hidden, "").trim()
+            : "";
+        // detach also replaces unpaired surrogates.
+        const question = detach(cutText(text, maxQuestionChars));
+        return {
+          lane: r.lane.slice(0, 128),
+          task:
+            typeof r.task === "string" && validTaskId(r.task) ? r.task : null,
+          pauseId:
+            typeof r.pauseId === "string" && uuid.test(r.pauseId)
+              ? r.pauseId
+              : null,
+          question: question || null,
+          questionTruncated: question.length < text.length,
+          accepted: typeof r.task === "string" && acceptedTasks.has(r.task),
+          moved: typeof r.task === "string" && moved(r.lane, r.task),
+          ...(isAdvisoryRun(r)
+            ? {
+                advisory: true as const,
+                ...(outdated(r.seen) ? { outdated: true as const } : {}),
+              }
+            : {}),
+        };
+      })
+  );
 }

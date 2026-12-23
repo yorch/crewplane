@@ -1,5 +1,6 @@
 import type { Config, RecordState, State } from "../../contracts.ts";
 import { validTaskId } from "../../project.ts";
+import { retiredUsage } from "../supervisor/state.ts";
 import type { MissingFiles } from "./runtime-files.ts";
 import { amount, clean, count, instant } from "./sanitize.ts";
 
@@ -72,6 +73,7 @@ export function usageView(
       ...Object.keys(config?.lanes ?? {}),
       ...records.map((r) => r.lane),
       ...Object.keys(state?.retiredRuns ?? {}),
+      ...Object.keys(state?.retiredUsage ?? {}),
     ]),
   ]
     .filter((lane) => typeof lane === "string" && lane.length > 0)
@@ -146,6 +148,7 @@ export function usageView(
     const output = own.filter(
       (r) => r.outputTokensKnown === true && count(r.outputTokens) !== null,
     );
+    const retired = retiredUsage(state, lane);
     const costCap = amount(laneConfig?.maxCostUsdPerRun);
     const costs = own
       .flatMap((r) => {
@@ -179,11 +182,19 @@ export function usageView(
       },
       tokens: {
         semantics: "reported-counters-not-billing-totals",
-        input: sum(input.map((r) => count(r.inputTokens))),
-        output: sum(output.map((r) => count(r.outputTokens))),
-        recordsReportingInput: input.length,
-        recordsReportingOutput: output.length,
+        input: sum([
+          ...input.map((r) => count(r.inputTokens)),
+          retired?.inputRecords ? retired.input : null,
+        ]),
+        output: sum([
+          ...output.map((r) => count(r.outputTokens)),
+          retired?.outputRecords ? retired.output : null,
+        ]),
+        recordsReportingInput: input.length + (retired?.inputRecords ?? 0),
+        recordsReportingOutput: output.length + (retired?.outputRecords ?? 0),
         retainedRecords: own.length,
+        // Finished records no longer held one by one; the sums include them.
+        retiredRecords: retired?.records ?? 0,
       },
       cost: {
         semantics: "reported-per-invocation-observations-not-billing-totals",
@@ -196,6 +207,8 @@ export function usageView(
           costCap === null || !costs.length
             ? null
             : costs.some((c) => c.overCap === true),
+        // They had reported a cost too, but the amount is no longer held.
+        retiredRecords: retired?.costRecords ?? 0,
       },
       series: seriesFor(lane),
     };
@@ -246,7 +259,11 @@ export function usageView(
         source: "supervisor state records",
         state: state ? "available" : missing.state ? "missing" : "unavailable",
         retainedRecords: records.length,
-        note: "Token counters and costs exist only for retained records whose provider reported them; terminal records are compacted away by the supervisor, so these are not lifetime totals.",
+        retiredRecords: laneViews.reduce(
+          (n, l) => n + l.tokens.retiredRecords,
+          0,
+        ),
+        note: "Token counters and costs exist only for records whose provider reported them. The supervisor retires old finished records: their token counters stay in the sums (from the version that began to keep them), their costs do not. These are not lifetime totals.",
       },
       durations: {
         source: "supervisor state records (latest run of each record)",

@@ -166,7 +166,10 @@ const pidOnlyHint = (owner: LockOwner, path: string) =>
   typeof owner.identity === "string"
     ? ""
     : `; the lock records only that PID, so after a crash or restart it may belong to another program. Check it with \`ps -o lstart,command -p ${owner.pid}\`: only if it is not Crewplane, remove ${path} and retry`;
-export async function acquire(directory: string) {
+export async function acquire(
+  directory: string,
+  held = (pid: number) => `Watcher already owns this store (PID ${pid})`,
+) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, "watcher.lock");
   const owner = lockOwner();
@@ -199,7 +202,7 @@ export async function acquire(directory: string) {
         if (current?.token !== lock.token) continue;
         if (probeOwner(current) !== "dead")
           throw new Error(
-            `Watcher already owns this store (PID ${current.pid})${ownPidHint(current.pid, path) || pidOnlyHint(current, path)}`,
+            `${held(current.pid)}${ownPidHint(current.pid, path) || pidOnlyHint(current, path)}`,
           );
         // Never reclaim a live owner on a heartbeat timeout.
         await unlink(path);

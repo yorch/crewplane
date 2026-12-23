@@ -75,3 +75,27 @@ it("names a lane without echoing values it was not asked for", async () => {
   ]);
   expect(JSON.stringify(result)).not.toContain("SYNTHETIC-SECRET");
 });
+
+it("gives the warnings of crewplane doctor", async () => {
+  await install(
+    JSON.stringify({
+      version: 1,
+      root,
+      binary: "/bin/sh",
+      allowedTasks: ["T-MISSING"],
+      maxParallel: 1,
+      intervalSeconds: 60,
+      maxRunMinutes: 10,
+      maxRunsPerHour: 10,
+      confirmedStoppedAt: "2026-01-01T00:00:00.000Z",
+      lanes: { builder: { enabled: true, harness: "codex" } },
+    }),
+  );
+  const { warnings } = await view();
+  expect(warnings.map((w) => w.code)).toEqual(
+    expect.arrayContaining(["TASK_CARDS_MISSING", "POLICY_MISSING"]),
+  );
+  expect(
+    warnings.find((w) => w.code === "TASK_CARDS_MISSING")?.message,
+  ).toContain("T-MISSING");
+});

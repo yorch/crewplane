@@ -12,7 +12,9 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   isProcessAlive,
+  isZombie,
   onlyZombies,
+  probeAgent,
   probeDetail,
   probeProcess,
   validPid,
@@ -109,6 +111,64 @@ it.runIf(process.platform === "linux")(
     mkdirSync(join(proc, "501"));
     expect(onlyZombies(500, proc)).toBe(false);
     rmSync(proc, { recursive: true, force: true });
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "counts one process as gone only when /proc proves that it is an exited zombie",
+  () => {
+    const check = (
+      processes: Array<[number, string, number, number]>,
+      self?: number,
+    ) => {
+      const proc = fakeProc(processes, self);
+      try {
+        return isZombie(500, proc);
+      } finally {
+        rmSync(proc, { recursive: true, force: true });
+      }
+    };
+    expect(check([[500, "Z", 7, 1]])).toBe(true);
+    expect(check([[500, "S", 7, 1]])).toBe(false);
+    // An exited main thread reads as Z while other threads still run.
+    expect(check([[500, "Z", 7, 2]])).toBe(false);
+    // Hidden, or described by another PID namespace: no proof.
+    expect(check([[1, "S", 1, 1]])).toBe(false);
+    expect(check([[500, "Z", 7, 1]], 424242)).toBe(false);
+  },
+);
+
+it("judges an agent by its whole group once its first process is gone", () => {
+  const probe = (alive: number[]) => (pid: number) =>
+    alive.includes(pid) ? ("alive" as const) : ("dead" as const);
+  expect(probeAgent(500, probe([500, -500]))).toBe("alive");
+  expect(probeAgent(500, probe([-500]))).toBe("alive");
+  expect(probeAgent(500, probe([]))).toBe("dead");
+});
+
+it.runIf(process.platform === "linux")(
+  "reports a real killed process that its parent never reaps as dead",
+  async () => {
+    const parent = spawn("sh", ["-c", "sleep 30 & echo $!; exec sleep 30"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    try {
+      const pid = await new Promise<number>((resolve) =>
+        parent.stdout?.once("data", (text) => resolve(Number(text))),
+      );
+      expect(isProcessAlive(pid)).toBe(true);
+      await vi.waitFor(() =>
+        expect(readFileSync(`/proc/${parent.pid}/comm`, "utf8")).toBe(
+          "sleep\n",
+        ),
+      );
+      process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false), 5000);
+      // It is still in the process table: signal 0 alone cannot tell.
+      expect(probeDetail(pid).state).toBe("alive");
+    } finally {
+      parent.kill("SIGKILL");
+    }
   },
 );
 

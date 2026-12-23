@@ -51,6 +51,12 @@ Usage: crewplane [--project PATH] COMMAND
   evidence create --input FILE  Start a run from a metadata JSON file
   evidence append --run ID --input FILE --file PATH
                                Add one artifact and its metadata to a run
+                               --input takes route (alias, not a URL), scenario (initial,
+                               interaction, pending, error, success, responsive, finding,
+                               recheck), step (0-999), browser (chromium, chrome), viewport
+                               ({width,height}), mime (image/png, image/jpeg, image/webp,
+                               video/webm), outcome (captured, finding, recheck),
+                               findingIds (array) and recheckOf (artifact ID or null)
   evidence manifest --run ID    Show one run and its artifacts
   monitor [--once|--status] [--interval SECONDS] [--stale-minutes N]
         [--unanswered-minutes N]

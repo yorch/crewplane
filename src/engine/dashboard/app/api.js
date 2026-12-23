@@ -1,7 +1,12 @@
+import {
+  applyHeartbeat,
+  contentSignature,
+  heartbeatOf,
+} from "./heartbeat-core.js";
 import { retainOpen, retainSlidOut } from "./messages-core.js";
 import { failureText, readErrorMessage } from "./resource.js";
 import { $, hooks, store } from "./store.js";
-import { clock, date, refreshRelativeTimes } from "./time.js";
+import { clock, date, paintHeartbeat, refreshRelativeTimes } from "./time.js";
 
 // Per-launch session: the printed URL carries `#token=…` (a fragment, so no
 // server, log or Referer ever sees it). Keep it in sessionStorage (scoped to
@@ -113,9 +118,11 @@ async function snapshotError(response) {
  * halted. A board shown earlier stays on the page as the last one received.
  */
 function applySupervision(supervision) {
-  const { updatedAt: _updatedAt, ...content } = supervision;
-  const signature = JSON.stringify(["supervision", content]);
-  if (signature === store.fingerprint) return;
+  const signature = `supervision:${contentSignature(supervision)}`;
+  if (signature === store.fingerprint) {
+    beat(heartbeatOf(supervision));
+    return;
+  }
   const firstLoad = !store.data;
   store.partial = firstLoad || store.partial;
   store.data = store.partial
@@ -130,6 +137,10 @@ function applySupervision(supervision) {
   // Never equal to a real snapshot's, so the next one is always rendered.
   store.fingerprint = signature;
   hooks.commitSnapshot(firstLoad);
+}
+/** The supervisor is still there: its newer times show without a render. */
+function beat(heartbeat) {
+  if (applyHeartbeat(store.data, heartbeat)) paintHeartbeat(heartbeat);
 }
 function setConnection(state, text) {
   $("connection-wrap").dataset.state = state;
@@ -155,7 +166,7 @@ export function setMode(mode) {
   if ($("connection-wrap").dataset.state === "live") paintChecked();
 }
 // A stream heartbeat proves the retained snapshot is still current.
-export function markFresh(at) {
+export function markFresh(at, heartbeat) {
   if (!store.data) return;
   const ms = Date.parse(at);
   if (Number.isFinite(ms)) {
@@ -163,6 +174,8 @@ export function markFresh(at) {
     store.appliedAt = ms;
   }
   store.lastSuccess = Date.now();
+  beat(heartbeat);
+  hooks.unchanged();
   // A quiet board sends only heartbeats; its "5m ago" texts must still age.
   refreshRelativeTimes();
   setConnection("live", "Live");
@@ -185,8 +198,7 @@ export function applySnapshot(next, { stream = false } = {}) {
     store.data = undefined;
     store.partial = false;
   }
-  const { updatedAt, ...content } = next;
-  const signature = JSON.stringify(content);
+  const signature = contentSignature(next);
   const firstLoad = !store.data;
   const previous = store.data;
   if (signature !== store.fingerprint) {
@@ -224,12 +236,15 @@ export function applySnapshot(next, { stream = false } = {}) {
     // The graph viewer (a separate module) draws synchronously in the event
     // above, so anything that depends on final page height belongs here.
     hooks.afterGraphs?.(firstLoad);
+  } else {
+    beat(heartbeatOf(next));
+    hooks.unchanged();
   }
   if (Number.isFinite(at)) store.appliedAt = Math.max(store.appliedAt, at);
   store.lastSuccess = Date.now();
   refreshRelativeTimes();
   setConnection("live", "Live");
-  checkedAt = clock(updatedAt);
+  checkedAt = clock(next.updatedAt);
   paintChecked();
   $("error").hidden = true;
   return true;

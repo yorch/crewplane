@@ -4,6 +4,9 @@ import {
   currentMonitorAlerts,
   holdPending,
   isCheckpointed,
+  runningNote,
+  runningProcesses,
+  staleText,
   tasksNotAllowed,
 } from "./attention-core.js";
 
@@ -77,4 +80,80 @@ it("names a hold only while the agent still runs, and a checkpoint only when sav
   expect(isCheckpointed(task("blocked"))).toBe(false);
   expect(isCheckpointed(task("working", true))).toBe(false);
   expect(isCheckpointed(undefined)).toBe(false);
+});
+
+const lane = (id: string, pid: number | null, alive: boolean | null) => ({
+  lane: id,
+  pid,
+  processAlive: alive,
+  reportedProcessStatus: pid ? "running" : "idle",
+});
+const left = (id: string, pid: number) => ({ lane: id, pid });
+
+it("counts every live agent process once, whoever watches it", () => {
+  const of = (headless: object | undefined) => {
+    const found = runningProcesses(headless);
+    return [found.count, runningNote(found)];
+  };
+  const lanes = [
+    lane("a", 11, true),
+    lane("b", 12, true),
+    lane("c", null, null),
+  ];
+  expect(of({ state: "running", lanes })).toEqual([2, ""]);
+  // Frozen: it holds its lease, so nothing is listed as unsupervised.
+  expect(of({ state: "stale", lanes, unsupervisedRuns: [] })).toEqual([
+    2,
+    "2 not reported by the supervisor",
+  ]);
+  // Just killed: the heartbeat still looks fresh and both lists name them.
+  const unsupervisedRuns = [left("a", 11), left("b", 12)];
+  expect(of({ state: "running", lanes, unsupervisedRuns })).toEqual([
+    2,
+    "2 unsupervised",
+  ]);
+  expect(of({ state: "stale", lanes, unsupervisedRuns })).toEqual([
+    2,
+    "2 unsupervised",
+  ]);
+  expect(
+    of({ state: "stale", lanes, unsupervisedRuns: [left("a", 11)] }),
+  ).toEqual([2, "1 unsupervised, 1 not reported by the supervisor"]);
+  expect(of({ state: "stopped", lanes: [lane("a", 11, false)] })).toEqual([
+    0,
+    "",
+  ]);
+});
+
+it("never turns an unknown process into a zero", () => {
+  const count = (headless: object | undefined) =>
+    runningProcesses(headless).count;
+  expect(count(undefined)).toBeNull();
+  expect(count({ state: "unavailable", lanes: [] })).toBeNull();
+  expect(count({ state: "running", lanes: [lane("a", 11, null)] })).toBeNull();
+  expect(
+    count({
+      state: "unavailable",
+      lanes: [],
+      unsupervisedRuns: [left("a", 11)],
+    }),
+  ).toBe(1);
+  const mixed = runningProcesses({
+    state: "running",
+    lanes: [lane("a", 11, null), lane("b", 12, true)],
+  });
+  expect(mixed.count).toBe(1);
+  expect(runningNote(mixed)).toBe("1 cannot be checked");
+});
+
+it("names the agent and its process when a stale agent still runs", () => {
+  expect(staleText(lane("builder", 41, true)).title).toBe(
+    "builder is still running (PID 41), but the supervisor is not reporting",
+  );
+  expect(staleText(lane("builder", 41, false)).title).toBe(
+    "builder process is stale",
+  );
+  expect(staleText(lane("builder", 41, null)).title).toBe(
+    "builder may still be running (PID 41)",
+  );
 });

@@ -45,7 +45,7 @@ export const COMMANDS = {
   doctor: {
     command: "crewplane doctor",
     label: "Check the setup",
-    why: "Runs the same checks as this page from the terminal, without starting any agent.",
+    why: "Runs these checks and more (the board, the supervisor's files, updates) from the terminal, without starting any agent.",
   },
 };
 
@@ -117,7 +117,7 @@ const PROBLEMS = {
   },
   CONFIG_INVALID: {
     title: "Configuration invalid",
-    next: ["doctor", "configure"],
+    next: ["doctor", "setup", "configure"],
   },
   BINARY_MISSING: {
     title: "Harness binary not found",
@@ -217,7 +217,8 @@ export function stopFirst(commands, supervisor) {
 }
 function plannedSteps(config, supervisor) {
   if (!config) return [];
-  if (config.state === "invalid") return [COMMANDS.doctor, COMMANDS.configure];
+  if (config.state === "invalid")
+    return [COMMANDS.doctor, COMMANDS.setup, COMMANDS.configure];
   if (config.state === "not-configured")
     return [COMMANDS.setup, COMMANDS.configure, COMMANDS.doctor];
   const steps = [];

@@ -13,6 +13,8 @@ export interface PriorLane {
 export interface Prior {
   config: Record<string, PriorLane>;
   records: Record<string, PriorLane>;
+  /** The installed configuration cannot be read: installing sets it aside. */
+  configUnreadable?: boolean;
 }
 export const noPrior: Prior = { config: {}, records: {} };
 
@@ -39,13 +41,20 @@ async function readOptional(path: string): Promise<unknown> {
 }
 
 /**
- * Read-only view of the installed `config.json` and `state.json`. Unreadable
- * files fail closed (the supervisor would refuse them too); lanes with an
- * unknown harness are ignored because nothing can be compared against them.
+ * Read-only view of the installed `config.json` and `state.json`. An unreadable
+ * state fails closed (the supervisor would refuse it too). An unreadable
+ * configuration is only reported: setup is the way to replace it, and what the
+ * supervisor compares a lane with is its state record. Lanes with an unknown
+ * harness are ignored because nothing can be compared against them.
  */
 export async function loadPrior(directory: string): Promise<Prior> {
   const prior: Prior = { config: {}, records: {} };
-  const config = object(await readOptional(join(directory, "config.json")));
+  const config = object(
+    await readOptional(join(directory, "config.json")).catch(() => {
+      prior.configUnreadable = true;
+      return null;
+    }),
+  );
   for (const [id, raw] of Object.entries(object(config?.lanes) ?? {})) {
     const lane = object(raw);
     const harness = lane ? harnessOf(lane.harness) : null;

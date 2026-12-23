@@ -571,3 +571,25 @@ it("never blocks on a FIFO planted as a trace file", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 15_000);
+
+it("keeps how a run ended, and reads traces that do not say it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "crewplane-trace-outcome-"));
+  try {
+    const store = await createTraceStore(root);
+    const id = (n: number) =>
+      `179410000000${n}-00000000-0000-4000-8000-000000000001`;
+    const begin = (n: number) =>
+      store.begin({ runId: id(n), lane: "a", task: null, harness: "codex" });
+    await (await begin(1)).finish("paused", null, { outcome: "cancelled" });
+    await (await begin(2)).finish("paused", null);
+    const file = join(root, `${id(2)}.meta.json`);
+    const old = JSON.parse(await readFile(file, "utf8"));
+    expect(old).not.toHaveProperty("outcome");
+    expect((await store.tail(id(2))).meta).not.toHaveProperty("outcome");
+    await writeFile(file, JSON.stringify({ ...old, outcome: "<script>" }));
+    const { runs } = await store.list();
+    expect(runs.map((run) => run.outcome)).toEqual([undefined, "cancelled"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

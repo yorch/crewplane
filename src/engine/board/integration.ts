@@ -25,11 +25,14 @@ import {
 import { scopeWarnings } from "./scope.ts";
 import { ensure, oneOf } from "./values.ts";
 
+/** What to do about work that is not in the integration branch yet. */
+const mergeFirst = (submitted: string) =>
+  `Merge the submitted commit into your current branch first (git merge --ff-only ${submitted}, or rebase or squash and pass --strategy), then run accept again with --commit HEAD`;
 function verifyFastForward(ctx: Context, range: Integration) {
   const { assignedBase, submitted, integrationBase, commit } = range;
   ensure(
     isAncestor(submitted, commit, ctx.root),
-    "Integration HEAD does not contain the ready handoff",
+    `Integration HEAD does not contain the ready handoff. ${mergeFirst(submitted)}`,
   );
   // A base that already holds the submission would leave the merge check
   // before this nothing to look at. Only an empty submission may look like that.
@@ -113,7 +116,7 @@ export async function accept({ ctx, o, agent, id, assignment }: AssignedCall) {
   );
   ensure(
     commit === git(["rev-parse", "HEAD"], ctx.root),
-    "Accept current integration HEAD only",
+    `Accept current integration HEAD only. ${mergeFirst(String(status.commit))}`,
   );
   const strategy = o.strategy || "ff";
   ensure(

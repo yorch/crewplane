@@ -223,6 +223,10 @@ export const noteAppliesTo = (
   return task === null || work.lane === coordinator || task === work.task;
 };
 
+/** What a refused answer to a decision means, for the terminal. */
+export const closedDecision =
+  "that decision is closed: its task was accepted or given to another agent. Your answer was not applied and no agent was told";
+
 /** How many operator notes can wait for one lane. */
 export const maxNotes = 100;
 const validNotes = (notes: unknown) =>

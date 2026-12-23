@@ -5,6 +5,7 @@ import type {
   State,
 } from "../../contracts.ts";
 import { coordinatorOf } from "../../project.ts";
+import { cleanupNotice, cleanupsStillAlive } from "../../run-ownership.ts";
 import {
   type Control,
   type ControlAction,
@@ -14,8 +15,8 @@ import {
 } from "../control-policy.ts";
 import { harnessName, isAdvisoryRun } from "../harness.ts";
 import { isWatchdogNote } from "../watchdog/policy.ts";
-import type { Supervisor } from "./context.ts";
-import { boundNotes } from "./notes.ts";
+import type { Board, Supervisor } from "./context.ts";
+import { boundNotes, undeliverable } from "./notes.ts";
 import { cancelRuns, cancelTargets } from "./processes.ts";
 import { bumpLane, transition, unverified } from "./state.ts";
 
@@ -34,6 +35,8 @@ interface Order {
   laneRecords: RecordState[];
   /** False when an intentional stop stands against it. */
   allowed: boolean;
+  /** Read for an answer to a decision; absent when the board is unreadable. */
+  board: Board | undefined;
 }
 const applied = (code: string): Result => ({ outcome: "applied", code });
 const noop = (code: string): Result => ({ outcome: "noop", code });
@@ -60,6 +63,7 @@ export function perform(
   c: Control,
   at: string,
   allowed: boolean,
+  board?: Board,
 ): Result {
   const { state } = ctx;
   if (
@@ -78,7 +82,7 @@ export function perform(
       laneRecords.length > 0 ||
       state.held.includes(c.lane));
   const lane = known ? c.lane : undefined;
-  return verbs[c.action]({ ctx, c, at, lane, laneRecords, allowed });
+  return verbs[c.action]({ ctx, c, at, lane, laneRecords, allowed, board });
 }
 
 const queueNote = (
@@ -99,6 +103,7 @@ const queueNote = (
 const release = (state: State, record: RecordState) => {
   const changed = transition(state, record, "idle", null, false);
   record.noProgress = 0;
+  delete record.cancelledRun;
   return changed;
 };
 const held = (record: RecordState) =>
@@ -151,9 +156,18 @@ function rollout({ ctx, allowed }: Order) {
 }
 
 function cancel({ ctx, c }: Order) {
-  return cancelRuns(ctx, cancelTargets(c))
-    ? applied("CANCEL_REQUESTED")
-    : refused("RUN_NOT_ACTIVE");
+  return cancelled(ctx, cancelRuns(ctx, cancelTargets(c)), c);
+}
+/**
+ * Ending every run is done when there is none; a named one was not found. A run
+ * that ended without proof that its processes did is not nothing.
+ */
+export function cancelled({ state }: Supervisor, count: number, c: Control) {
+  if (count) return applied("CANCEL_REQUESTED");
+  if (!c.all) return refused("RUN_NOT_ACTIVE");
+  return Object.values(state.records).some(unverified)
+    ? refused("CLEANUP_UNVERIFIED")
+    : noop("RUN_NOT_ACTIVE");
 }
 
 function retry(order: Order) {
@@ -238,6 +252,15 @@ function retryConfirmed({ ctx, c, at, laneRecords }: Order, lane: Lane) {
   const matches = target ? [target] : laneRecords;
   if (matches.some(owned)) return invalid("LIVE_OWNERSHIP");
   if (!matches.length) return invalid("NOTHING_TO_RECOVER");
+  // A process that is positively there outweighs the confirmation.
+  const alive = cleanupsStillAlive(matches);
+  if (alive.length) {
+    for (const record of matches) {
+      const run = alive.find((r) => r.runId === record.runId);
+      if (run) record.reason = cleanupNotice(run);
+    }
+    return refused("PROCESSES_ALIVE");
+  }
   for (const record of matches) {
     delete record.cleanupUnverified;
     if (
@@ -253,7 +276,7 @@ function retryConfirmed({ ctx, c, at, laneRecords }: Order, lane: Lane) {
   return applied("CLEANUP_ACKNOWLEDGED");
 }
 
-function resolve({ ctx, c, at, lane, laneRecords }: Order) {
+function resolve({ ctx, c, at, lane, laneRecords, board }: Order) {
   const { state } = ctx;
   const matches = laneRecords.filter((r) => r.task === (c.task ?? null));
   if (!lane || !matches.length) return invalid("UNKNOWN_TARGET");
@@ -266,10 +289,19 @@ function resolve({ ctx, c, at, lane, laneRecords }: Order) {
       r.pauseId === c.pauseId,
   );
   if (!target) return invalid("DECISION_NEEDS_RESOLVE");
+  const takesOver = c.resolution === "approve" && isAdvisoryRun(target);
+  // No run would ever read this answer. The pause blocks nothing once the task
+  // is gone, so it stays: should the task come back, the question stands again.
+  if (
+    !takesOver &&
+    board &&
+    undeliverable(operatorNote("", c.task), lane, board, ctx.config)
+  )
+    return refused("DECISION_CLOSED");
   release(state, target);
   delete target.pauseId;
   bumpLane(state, lane);
-  if (c.resolution === "approve" && isAdvisoryRun(target)) {
+  if (takesOver) {
     // The reviewer cannot act on an approval: its request is served.
     // Older releases understand waitingForEvent alone.
     const requestId = target.seen

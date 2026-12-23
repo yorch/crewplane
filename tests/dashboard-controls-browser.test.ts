@@ -570,7 +570,12 @@ it("explains stale and refused outcomes in plain language", async () => {
     .locator("#control-error")
     .getByText("Type runner to confirm")
     .waitFor();
-  await page.locator("#control-typed").fill("runner");
+  // A phone keyboard must neither capitalise nor correct the word, and one
+  // that did is still understood.
+  const typed = page.locator("#control-typed");
+  expect(await typed.getAttribute("autocapitalize")).toBe("none");
+  expect(await typed.getAttribute("autocorrect")).toBe("off");
+  await typed.fill(" Runner ");
   await dialog.getByRole("button", { name: "Cancel run" }).click();
   await page
     .locator("#control-feedback")
@@ -1118,6 +1123,10 @@ it("helps to check a cleanup, and drops a complaint once it is met", async () =>
     await button(page, "Confirm cleanup and retry").click();
     const dialog = page.locator("dialog.control-dialog");
     await dialog.getByText("crewplane status", { exact: true }).waitFor();
+    // Only Linux can find the processes, so the page promises no more.
+    expect(await dialog.textContent()).toContain(
+      "On Linux it names processes this run started that are still alive, with their process IDs; on macOS it cannot find them, so look for them yourself with ps.",
+    );
     expect(await dialog.locator(".control-facts").textContent()).toContain(
       `Worktree${root}`,
     );
@@ -1257,3 +1266,33 @@ it("says why an agent is paused above the controls, and keeps the table readable
     save({ ...load(), records: before.records });
   }
 });
+
+it("goes on at the timeline once the cancelled run is gone", async () => {
+  save(state());
+  nextOutcome = { outcome: "applied", code: "CANCEL_REQUESTED" };
+  const { page } = await open(
+    on,
+    `token=${session}&controls=${controls.token}`,
+    `/runs?run=${run}`,
+  );
+  const cancel = page
+    .locator("#run-actions")
+    .getByRole("button", { name: "Cancel run" });
+  await cancel.waitFor({ timeout: 15000 });
+  await cancel.click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("#control-typed").fill("runner");
+  await dialog.getByRole("button", { name: "Cancel run" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const current = load();
+  const record = current.records["runner:CP-301"];
+  record.status = "paused";
+  delete (record as { pid?: number }).pid;
+  save(current);
+  await cancel.waitFor({ state: "detached" });
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    "timeline-heading",
+  );
+  save(state());
+  await page.close();
+}, 40000);

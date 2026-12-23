@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, State } from "../../contracts.ts";
 import { checkControlDirectory } from "../../control.ts";
-import { probeProcess } from "../../liveness.ts";
+import { probeAgent } from "../../liveness.ts";
 import { reviewersOf } from "../../project.ts";
 import { unsupervisedRunsIn } from "../../run-ownership.ts";
 import { readJsonStrict } from "./sanitize.ts";
@@ -175,6 +175,9 @@ export function projectHeadless(
         : null,
     held: value?.held ?? [],
     instanceHeld: value?.instanceHeld === true,
+    // Moves with every recorded command outcome, so that the page reads the
+    // control log again although nothing else changed (a refusal).
+    controlSeq: count(value?.controlSeq),
     budgets,
     lanes: [
       ...new Set([
@@ -215,7 +218,12 @@ export function projectHeadless(
         .concat(value?.retiredRuns?.[lane] ?? [])
         .filter((at) => at <= now && at > now - 3600000)
         .sort((a, b) => a - b);
-      const entry = value?.queue?.queue.find((q) => q.lane === lane);
+      // Of several entries the one in line says why it waits, not a blocked one.
+      const entries = (value?.queue?.queue ?? []).filter(
+        (q) => q.lane === lane,
+      );
+      const entry =
+        entries.find((q) => typeof q.position === "number") ?? entries[0];
       const code =
         entry?.reason && /^[A-Z_]{1,64}$/.test(entry.reason)
           ? entry.reason
@@ -254,6 +262,11 @@ export function projectHeadless(
               : ((["decision", "no-progress", "operator"] as const).find(
                   (kind) => kind === r?.pauseKind,
                 ) ?? "failure"),
+        // The operator ended its last run: nothing went wrong.
+        cancelled:
+          status === "paused" && !!r?.runId && r.cancelledRun === r.runId,
+        // Its last run's processes were never proven gone.
+        cleanupUnverified: r?.cleanupUnverified === true,
         scheduling: {
           code: !value?.running
             ? "STOPPED"
@@ -363,7 +376,8 @@ export async function readIntentionalStop(
   }
 }
 
-const leftRunning = (control: string) => {
+/** What a dead supervisor left running, also when its state is damaged. */
+export const leftRunning = (control: string) => {
   try {
     return checkControlDirectory(control) ? unsupervisedRunsIn(control) : [];
   } catch {
@@ -397,7 +411,7 @@ export async function readHeadless(
         normalizeState(state),
         Date.now(),
         (pid) => {
-          const state = probeProcess(pid);
+          const state = probeAgent(pid);
           return state === "unknown" ? null : state === "alive";
         },
         knownAgents,
