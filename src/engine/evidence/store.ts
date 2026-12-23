@@ -51,7 +51,8 @@ const validEvidenceId = (value: unknown, prefix: string): value is string =>
   typeof value === "string" &&
   new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value);
 const keys = (value: object, allowed: string[]) => {
-  if (Object.keys(value).some((k) => !allowed.includes(k))) fail();
+  // Callers pass parsed input, so null can arrive where an object is typed.
+  if (!value || Object.keys(value).some((k) => !allowed.includes(k))) fail();
 };
 const runKeys = ["task", "lane", "testedCommit"];
 const captureKeys = [

@@ -99,6 +99,10 @@ it("rejects untrusted metadata, paths, MIME and overlarge bytes without manifest
       store.append(m.runId, { ...capture, route } as EvidenceCaptureInput, png),
     ).rejects.toThrow("Evidence rejected");
   await expect(store.append("../secret", capture, png)).rejects.toThrow();
+  // Refused input, not damaged storage.
+  await expect(store.createRun(null as never)).rejects.toThrow(
+    "Evidence rejected",
+  );
   await expect(
     store.append(m.runId, { ...capture, mime: "video/webm" }, png),
   ).rejects.toThrow();
