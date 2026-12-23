@@ -91,6 +91,7 @@ const lineOf = (entry: ControlLogEntry) =>
     code: entry.code,
     at: entry.at,
     issuer: entry.issuer,
+    ...(entry.lane === undefined ? {} : { lane: entry.lane }),
   })}\n`;
 
 type Handle = Awaited<ReturnType<typeof open>>;

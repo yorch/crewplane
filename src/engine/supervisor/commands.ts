@@ -7,31 +7,102 @@ import {
   control,
   recordOutcome,
 } from "../control-policy.ts";
+import {
+  type DecisionRecord,
+  keptText,
+  readDecision,
+} from "../decision-history.ts";
+import { isAdvisoryRun } from "../harness.ts";
 import type { Supervisor } from "./context.ts";
 import { recordStart, recordStop, stopRecorded } from "./intent.ts";
 import { save } from "./state.ts";
-import { perform, type Result } from "./verbs.ts";
+import { type Asked, perform, type Result } from "./verbs.ts";
+
+const queuedFiles = async (commandsDir: string) =>
+  (await readdir(commandsDir)).filter((f) => /^[a-f0-9-]{36}\.json$/.test(f));
+const readCommand = (commandsDir: string, file: string) =>
+  readFile(join(commandsDir, file), "utf8")
+    .then((text) => control(JSON.parse(text)))
+    .catch(() => ({ action: "invalid" }) as Control);
+
+/** What the decision history keeps of an applied answer. */
+function decisionRecord(
+  id: string,
+  c: Control,
+  code: string,
+  at: string,
+  asked: Asked | null,
+): DecisionRecord {
+  return {
+    version: 1,
+    id,
+    at,
+    issuer: c.issuer ?? null,
+    lane: c.lane ?? "",
+    task: c.task ?? null,
+    runId: asked?.runId ?? null,
+    pauseId: c.pauseId ?? null,
+    resolution: c.resolution === "approve" ? "approve" : "deny",
+    code,
+    ...(asked && isAdvisoryRun(asked) ? { advisory: true as const } : {}),
+    question: asked ? keptText(asked.summary ?? "") : null,
+    note: keptText(c.text ?? ""),
+  };
+}
+
+/**
+ * Keeps the decision whose outcome a crash separated from its record. Its
+ * command file is the proof: it goes only after the record, and `at` ties it to
+ * the logged command. The pause's summary is still the question unless it has
+ * run since; with several pauses for one task it is not known which it was.
+ */
+async function keepLateDecision(ctx: Supervisor, file: string) {
+  const id = file.replace(/\.json$/, "");
+  const entry = ctx.state.controlLog?.find((e) => e.id === id);
+  if (entry?.action !== "resolve" || entry.outcome !== "applied") return;
+  const c = await readCommand(ctx.commandsDir, file);
+  if (c.action !== "resolve" || c.at !== entry.at) return;
+  if ((await readDecision(ctx.directory, id)).status !== "absent") return;
+  const records = Object.values(ctx.state.records).filter(
+    (r) => r.lane === c.lane && r.task === (c.task ?? null),
+  );
+  const [only] = records.length === 1 ? records : [];
+  const unchanged = Date.parse(only?.startedAt ?? "") <= Date.parse(entry.at);
+  await ctx.decisions.keep(
+    decisionRecord(
+      id,
+      c,
+      entry.code,
+      entry.at,
+      only && unchanged ? only : null,
+    ),
+  );
+}
+
+/**
+ * Removes command files whose id is already recorded: a writer that raced the
+ * unlink (an exclusive create after consumption) must not leave a file that is
+ * never read again. Also covers a crash between recording the id and removing
+ * the file. Only while every recorded id is persisted, so not after a fault.
+ */
+async function dropConsumed(ctx: Supervisor) {
+  const consumed = new Set(ctx.state.commands);
+  for (const file of await queuedFiles(ctx.commandsDir))
+    if (consumed.has(file)) {
+      await keepLateDecision(ctx, file);
+      await unlink(join(ctx.commandsDir, file)).catch(() => {});
+    }
+}
 
 /** Commands not consumed yet, oldest first. */
 export async function readCommands({ commandsDir, state }: Supervisor) {
-  const queuedFiles = (await readdir(commandsDir)).filter((f) =>
-    /^[a-f0-9-]{36}\.json$/.test(f),
-  );
-  // A command file whose id is already recorded was consumed: a writer
-  // that raced the unlink (an exclusive create after consumption) must
-  // not leave a file that is never read again. Also covers a crash
-  // between recording the id and removing the file.
   const consumed = new Set(state.commands);
-  for (const f of queuedFiles)
-    if (consumed.has(f)) await unlink(join(commandsDir, f)).catch(() => {});
   const pending = await Promise.all(
-    queuedFiles
+    (await queuedFiles(commandsDir))
       .filter((f) => !consumed.has(f))
       .map(async (file) => ({
         file,
-        value: await readFile(join(commandsDir, file), "utf8")
-          .then((text) => control(JSON.parse(text)))
-          .catch(() => ({ action: "invalid" }) as Control),
+        value: await readCommand(commandsDir, file),
       })),
   );
   return pending.sort(
@@ -65,11 +136,16 @@ export async function settleCommand(
   outcome: ControlLogEntry["outcome"],
   code: string,
   at: string,
+  asked?: Asked,
 ) {
   recordOutcome(ctx.state, file, c, outcome, code, at);
   await save(ctx);
-  // The outcome is persisted; copy it to the history file (best effort,
-  // never throws) and only then consume the command.
+  // The outcome is persisted; copy it to the histories (best effort, never
+  // throws) and only then consume the command.
+  if (asked)
+    await ctx.decisions.keep(
+      decisionRecord(file.replace(/\.json$/, ""), c, code, at, asked),
+    );
   await ctx.history.sync(ctx.state.controlLog ?? []);
   await unlink(join(ctx.commandsDir, file)).catch(() => {});
 }
@@ -86,6 +162,7 @@ async function writeIntent({ directory }: Supervisor, c: Control, at: string) {
 
 /** Carries out every waiting command, one after another. */
 export async function serveCommands(ctx: Supervisor) {
+  await dropConsumed(ctx);
   for (const { file, value: c } of await readCommands(ctx)) {
     const at = c.at ?? new Date().toISOString();
     // Whether anybody still waits for the answer. An unreadable board must not
@@ -103,8 +180,8 @@ export async function serveCommands(ctx: Supervisor) {
     }
     if (result.code === "DECISION_CLOSED")
       console.error(`crewplane: ${closedDecision}`);
-    const { outcome, code } = result;
-    await settleCommand(ctx, file, c, outcome, code, at);
+    const { outcome, code, asked } = result;
+    await settleCommand(ctx, file, c, outcome, code, at, asked);
     if (outcome === "applied") ctx.rescan = true;
   }
 }

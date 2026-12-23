@@ -90,6 +90,8 @@ export interface ControlLogEntry {
   code: string;
   at: string;
   issuer: string | null;
+  /** The agent of a task-scoped command; absent in entries of older releases. */
+  lane?: string;
 }
 /** What the records retired from a lane had reported, so that totals never go down. */
 export interface RetiredUsage {
@@ -135,6 +137,12 @@ export interface State {
     failures: number;
     /** Entries too long for a history line, never written (absent in older states). */
     skipped?: number;
+    lastFailureAt: string;
+    lastCode: string;
+  };
+  /** Decision history failures since this supervisor started; absent when none. */
+  decisionHistory?: {
+    failures: number;
     lastFailureAt: string;
     lastCode: string;
   };

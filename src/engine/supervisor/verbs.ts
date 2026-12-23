@@ -23,7 +23,10 @@ import { bumpLane, transition, unverified } from "./state.ts";
 export interface Result {
   outcome: ControlLogEntry["outcome"];
   code: string;
+  /** For an applied answer: the record as it was asked, for the decision history. */
+  asked?: Asked;
 }
+export type Asked = Pick<RecordState, "summary" | "runId" | "harness">;
 /** One command that is current, with what it is about. */
 interface Order {
   ctx: Supervisor;
@@ -298,6 +301,7 @@ function resolve({ ctx, c, at, lane, laneRecords, board }: Order) {
     undeliverable(operatorNote("", c.task), lane, board, ctx.config)
   )
     return refused("DECISION_CLOSED");
+  const asked: Asked = { ...target };
   release(state, target);
   delete target.pauseId;
   bumpLane(state, lane);
@@ -319,7 +323,7 @@ function resolve({ ctx, c, at, lane, laneRecords, board }: Order) {
       `The operator took over the findings of ${lane}'s no-tools review${c.task ? ` of ${c.task}` : ""}${requestId ? ` (request ${requestId})` : ""}. ${lane} will not answer that request: if it is still open, do not wait for a reply and decide the next step from the operator's note. The note: ${c.text ?? ""}`,
       c.task,
     );
-    return applied("FINDINGS_TAKEN_OVER");
+    return { ...applied("FINDINGS_TAKEN_OVER"), asked };
   }
   const approved = c.resolution === "approve";
   queueNote(
@@ -329,7 +333,7 @@ function resolve({ ctx, c, at, lane, laneRecords, board }: Order) {
     `${approved ? "Approved" : "Denied"}: ${c.text ?? ""}`,
     c.task,
   );
-  return applied(approved ? "APPROVED" : "DENIED");
+  return { ...applied(approved ? "APPROVED" : "DENIED"), asked };
 }
 
 function nudge({ ctx: { state }, c, at, lane, laneRecords }: Order) {

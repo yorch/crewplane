@@ -7,6 +7,7 @@ import { storageFault } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
 import { registerSupervisor } from "../update.ts";
 import { createHistoryWriter } from "./control-history.ts";
+import { createDecisionWriter } from "./decision-history.ts";
 import { evaluateOrchestration } from "./orchestration.ts";
 import { validateConfig } from "./supervisor/config.ts";
 import type { Board, ServeOptions, Supervisor } from "./supervisor/context.ts";
@@ -103,6 +104,9 @@ export async function serve(
   // control-history.ts). Never throws; a failure is counted into the state.
   const history = createHistoryWriter(directory, options.controlHistory);
   await history.start(state.controlLog ?? [], state.controlSeq ?? 0);
+  // Also best effort: what was asked and answered (see decision-history.ts).
+  const decisions = createDecisionWriter(directory, options.decisionHistory);
+  await decisions.start();
   const ctx: Supervisor = {
     directory,
     store,
@@ -114,6 +118,7 @@ export async function serve(
     probe,
     readBoard,
     history,
+    decisions,
     state,
     config,
     previousGeneration: undefined,
@@ -153,6 +158,7 @@ export async function serve(
     // An abandoned (timed-out) history append must not outlive the lease; the
     // wait is bounded and never blocks shutdown beyond it.
     await history.settled();
+    await decisions.settled();
     await release();
   }
 }

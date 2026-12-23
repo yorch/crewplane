@@ -460,6 +460,7 @@ export function recordOutcome(
       code,
       at,
       issuer: c.issuer ?? null,
+      ...(scope === "task" && c.lane ? { lane: c.lane } : {}),
     },
   ].slice(-200);
   if (c.lane) {

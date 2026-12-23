@@ -67,11 +67,14 @@ export const transition = (
  * and a failed one does not stop the next.
  */
 export const save = (ctx: Supervisor) => {
-  const { state, history, options, statePath } = ctx;
+  const { state, history, decisions, options, statePath } = ctx;
   state.checkedAt = new Date().toISOString();
   const historyStats = history.stats();
   if (historyStats) state.controlHistory = historyStats;
   else delete state.controlHistory;
+  const decisionStats = decisions.stats();
+  if (decisionStats) state.decisionHistory = decisionStats;
+  else delete state.decisionHistory;
   const copy = structuredClone(state);
   ctx.saving = ctx.saving
     .catch(() => {})
