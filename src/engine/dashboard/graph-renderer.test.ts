@@ -105,7 +105,7 @@ test("synthetic graph: bounded fanout, cycles, hostile text, missing references,
     );
     await expectText(
       page.locator(".relay-graph-detail"),
-      "Missing-reference relationships: 1",
+      "Lead to a name that has no node here: 1 relationship.",
     );
     // The filter input is linked to the static detail, which is not a live region.
     const describedBy = await page
@@ -255,7 +255,7 @@ test("synthetic graph: bounded fanout, cycles, hostile text, missing references,
     expect(await page.locator("tbody tr").count()).toBe(100);
     await expectText(
       page.locator(".relay-graph-detail"),
-      "Truncated: 5 nodes, 5 edges",
+      "Not drawn because there are too many: 5 nodes, 5 relationships.",
     );
     expect(await page.locator('[role="status"]').textContent()).toBe(
       "50 nodes, 100 relationships",

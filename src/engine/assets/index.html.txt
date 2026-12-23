@@ -301,15 +301,14 @@
                 <button id="graph-next" class="text-button" type="button" disabled>Next 50</button>
               </div>
             </fieldset>
-            <section class="panel" aria-labelledby="coverage-heading">
-              <div class="panel-head">
-                <h2 id="coverage-heading">Coverage</h2>
-                <span id="graph-state"></span>
-              </div>
-              <dl id="graph-coverage" class="fields fields-inline"></dl>
-              <p id="graph-note" class="note">Waiting for bounded graph data.</p>
-              <p class="note">Full task board remains available. Display data grants no execution authority.</p>
-            </section>
+            <div class="view-meta graph-meta">
+              <p id="graph-note" class="note">Waiting for graph data.</p>
+              <details class="info" data-key="info-graph-coverage">
+                <summary>How complete is this graph?</summary>
+                <dl id="graph-coverage" class="fields fields-inline"></dl>
+                <p>Only what is recorded on the board is drawn: messages between agents, and the dependencies a task's schedule lists. A dependency that is only described in a task's text is not shown. Tasks and Messages list everything.</p>
+              </details>
+            </div>
             <div id="graph-host"></div>
           </section>
 

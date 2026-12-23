@@ -132,7 +132,11 @@ function update(value) {
     const status = pages > 1 ? `Page ${page + 1} of ${pages}` : "";
     if (pageState.textContent !== status) pageState.textContent = status;
   } else scaleBar.hidden = true;
-  note.textContent = `Explicit recorded relationships only. Process status is an observation, not productive work. ${value.coverage?.messagesIncluded ?? 0} of ${value.coverage?.messagesTotal ?? 0} events supplied. Task dependency metadata: ${value.coverage?.dependencyMetadata ?? "unknown"}.${scaleText ? ` ${scaleText}` : ""}`;
+  const noteText =
+    value.coverage?.state === "unavailable"
+      ? "The graph cannot be drawn from what the board holds. Tasks and Messages still list everything."
+      : `Lines are relationships recorded on the board. A running agent is not proof of progress.${scaleText ? ` ${scaleText}` : ""}`;
+  if (note.textContent !== noteText) note.textContent = noteText;
   if (renderer) renderer.update(drawn);
   else
     renderer = renderGraph(document, host, drawn, {

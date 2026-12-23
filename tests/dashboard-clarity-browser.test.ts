@@ -558,3 +558,22 @@ it("a link to an agent nobody knows says so, not that a task names it", async ()
     .waitFor();
   await close(page);
 });
+
+it("the graph says how complete it is on request, in words and without zeros", async () => {
+  const page = await open("#/relationships");
+  await page.locator(".relay-graph-nodes button").first().waitFor();
+  const coverage = page.locator("#graph-coverage");
+  expect(await coverage.isVisible()).toBe(false);
+  await page.getByText("How complete is this graph?").click();
+  expect(await coverage.textContent()).toMatch(
+    /^Agents included\d+ of \d+Messages included\d+ of \d+$/,
+  );
+  const view = page.locator("#view-relationships");
+  expect(await view.textContent()).not.toMatch(
+    /Missing reference|: 0 nodes|metadata|Archived\/hidden/,
+  );
+  await page.locator("#graph-view").selectOption("dependencies");
+  await coverage.getByText("Assigned tasks included").waitFor();
+  expect(await coverage.isVisible()).toBe(true);
+  await close(page);
+});
