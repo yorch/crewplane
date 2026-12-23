@@ -587,11 +587,11 @@ it("names a task whose reported status is invalid, and the one longest reported 
 }, 25000);
 
 it.each([
-  ["watchdog", watchdogNote, "no-progress"],
-  ["operator", "Synthetic", undefined],
+  ["watchdog", watchdogNote],
+  ["operator", "Synthetic"],
 ])(
-  "a %s note leaves the no-progress count as it should",
-  async (_who, text, pauseKind) => {
+  "one look prompted by a %s note does not pause the coordinator for lack of progress",
+  async (_who, text) => {
     const f = await fixture();
     f.run();
     try {
@@ -606,7 +606,8 @@ it.each([
         const record = await f.record();
         expect(record.runs).toHaveLength(2);
         expect(record.status).not.toBe("running");
-        expect(record.pauseKind).toBe(pauseKind);
+        expect(record.pauseKind).toBeUndefined();
+        expect(record.noProgress).toBe(1);
       });
     } finally {
       await f.stop();

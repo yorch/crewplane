@@ -5,7 +5,7 @@ import { isWatchdogNote } from "../watchdog/policy.ts";
 import type { Board } from "./context.ts";
 
 /** The watchdog's own note is no sign that someone answered or steered. */
-export const fromOperator = (note: string) => !isWatchdogNote(note);
+const fromOperator = (note: string) => !isWatchdogNote(note);
 
 /** Sets the notes that wait for a lane. */
 export const keepNotes = (state: State, lane: Lane, notes: string[]) => {

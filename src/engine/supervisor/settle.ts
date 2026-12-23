@@ -16,7 +16,7 @@ import {
   takenOverRequests,
 } from "../wait-policy.ts";
 import type { Board, Supervisor } from "./context.ts";
-import { fromOperator, returnNotes } from "./notes.ts";
+import { returnNotes } from "./notes.ts";
 import { groupTarget, signalGroup } from "./processes.ts";
 import { progress } from "./progress.ts";
 import type { Run } from "./run.ts";
@@ -247,9 +247,12 @@ export async function settleRun(
     run.location,
   );
   const wait = evaluateTurnWait({
+    // A note is a new reason to run, the watchdog's too: it is sent once per
+    // problem, so it cannot keep an idle coordinator going, and one look at a
+    // problem that needs nothing must not pause it.
     previousNoProgress:
       work.lane === coordinatorOf(ctx.config) &&
-      (run.notes.some(fromOperator) ||
+      (run.notes.length > 0 ||
         work.events.some((e) => !record.seen.includes(e)))
         ? 0
         : record.noProgress,
