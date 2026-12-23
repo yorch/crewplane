@@ -14,7 +14,6 @@ export const faultCodes: ReadonlySet<string> = new Set([
   "pause-unknown",
   "operation-stalled",
   "orphan-or-unknown-child",
-  "task-failed",
   "review-stalled",
   "eligible-stalled",
 ]);
@@ -45,7 +44,6 @@ export interface WatchdogInput {
       | "hold"
       | "config"
       | "paused"
-      | "failed"
       | "review";
     since: number | null;
     lastProgressAt: number | null;
@@ -188,7 +186,6 @@ export function evaluateWatchdog(
             "hold",
             "config",
             "paused",
-            "failed",
             "review",
           ].includes(q.state) ||
           !nullableTime(q.since) ||
@@ -325,9 +322,8 @@ export function evaluateWatchdog(
       // Waiting starts at the later of the last run and the enqueue.
       const waited = Math.max(q.lastProgressAt ?? -1, q.since ?? -1);
       const waitingSince = waited < 0 ? null : waited;
-      if (!["eligible", "review", "failed"].includes(q.state))
+      if (!["eligible", "review"].includes(q.state))
         add(`wait-${q.state}`, q.id, q.since);
-      else if (q.state === "failed") add("task-failed", q.id, q.since);
       else if (
         old(waitingSince) &&
         (q.state === "review" ||

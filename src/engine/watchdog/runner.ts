@@ -245,8 +245,8 @@ export async function readHealth(
   // Bounded details prioritize actionable waits, not a benign historical prefix.
   projected.sort(
     (a, b) =>
-      Number(!["eligible", "review", "failed"].includes(a.state)) -
-      Number(!["eligible", "review", "failed"].includes(b.state)),
+      Number(!["eligible", "review"].includes(a.state)) -
+      Number(!["eligible", "review"].includes(b.state)),
   );
   if (
     planningSince !== null &&

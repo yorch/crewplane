@@ -117,20 +117,13 @@ describe("watchdog independent expectations", () => {
     queued.lastProgressAt = 890000;
     expect(codes(input)).toEqual([]);
   });
-  it("coalesces review, steering, turn, failure and operation warnings without exposing subjects in notices", () => {
+  it("coalesces review, steering, turn and operation warnings without exposing subjects in notices", () => {
     const input = fixture();
     input.queue = [
       {
         id: "review-1",
         lane: "reviewer",
         state: "review",
-        since: 0,
-        lastProgressAt: null,
-      },
-      {
-        id: "failure-1",
-        lane: "B",
-        state: "failed",
         since: 0,
         lastProgressAt: null,
       },
@@ -144,7 +137,6 @@ describe("watchdog independent expectations", () => {
       "operation-stalled",
       "review-stalled",
       "steering-stalled",
-      "task-failed",
     ]);
   });
   it("dedupes every tick through cooldown, including changed failure sets", () => {
@@ -258,7 +250,7 @@ describe("watchdog independent expectations", () => {
     input.queue = Array.from({ length: 64 }, (_, i) => ({
       id: `job-${i}`,
       lane: "B",
-      state: "failed",
+      state: "review",
       since: 0,
       lastProgressAt: null,
     }));
@@ -269,7 +261,7 @@ describe("watchdog independent expectations", () => {
     input.queue.push({
       id: "overflow",
       lane: "B",
-      state: "failed",
+      state: "review",
       since: 0,
       lastProgressAt: null,
     });
