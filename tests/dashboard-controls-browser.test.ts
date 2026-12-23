@@ -1252,10 +1252,14 @@ it("says why an agent is paused above the controls, and keeps the table readable
       .getByText("1,234,567", { exact: true })
       .waitFor();
     // Names and task ids stay on one line next to the open pane.
-    for (const cell of await page
+    // In one step: a live update may redraw the rows between two reads.
+    const heights = await page
       .locator(".agents-table td[data-label=Agent] a, .agents-table td a.mono")
-      .all())
-      expect((await cell.boundingBox())?.height).toBeLessThan(24);
+      .evaluateAll((cells) =>
+        cells.map((cell) => cell.getBoundingClientRect().height),
+      );
+    expect(heights.length).toBeGreaterThan(0);
+    for (const height of heights) expect(height).toBeLessThan(24);
     expect(
       await page.locator(".agents-table th[data-label=Model]").isVisible(),
     ).toBe(false);
