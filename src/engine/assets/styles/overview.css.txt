@@ -1,0 +1,221 @@
+/* Overview */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.metric {
+  display: block;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.metric:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.metric strong {
+  display: block;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.metric span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.overview-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.attention-list {
+  display: grid;
+}
+.attention-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 4px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+.attention-list li:first-child .attention-link {
+  border-top: 0;
+}
+.attention-link:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.attention-body {
+  display: grid;
+  min-width: 0;
+}
+.attention-title {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.attention-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.health-list {
+  display: grid;
+  gap: 8px;
+}
+.health-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shortcuts {
+  display: grid;
+  gap: 2px;
+}
+.shortcut {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px;
+}
+.stack {
+  display: flex;
+  height: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.stack-segment {
+  display: block;
+  min-width: 4px;
+}
+.stack-segment + .stack-segment {
+  border-left: 1px solid var(--surface);
+}
+.stack-segment.tone-neutral {
+  border: 1px solid var(--seg-neutral-edge);
+  background: var(--seg-neutral);
+}
+.stack-segment.tone-neutral + .stack-segment,
+.stack-segment + .stack-segment.tone-neutral {
+  border-left: 1px solid var(--seg-neutral-edge);
+}
+.stack-segment.tone-info {
+  background: var(--seg-info);
+}
+.stack-segment.tone-success {
+  background: var(--seg-success);
+}
+.stack-segment.tone-warning {
+  background: var(--seg-warning);
+}
+.stack-segment.tone-danger {
+  background: var(--seg-danger);
+}
+.legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 12px;
+}
+.legend-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 2px;
+  color: var(--text);
+}
+.agent-glance {
+  display: grid;
+  gap: 8px;
+}
+.agent-glance li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 96px);
+  align-items: center;
+  gap: 8px;
+}
+.agent-glance-name,
+.agent-glance-task {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 860px) {
+  /* The menu lists the same views; here the panel would only push the page down. */
+  .shortcuts-panel {
+    display: none;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (forced-colors: active) {
+  .metric {
+    border: 1px solid CanvasText;
+  }
+  .stack .stack-segment,
+  .stack .stack-segment + .stack-segment,
+  .stack .stack-segment.tone-neutral + .stack-segment,
+  .stack .stack-segment + .stack-segment.tone-neutral {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+}
+@media (pointer: coarse) {
+  /*
+   * A link that truncates with an ellipsis keeps a block box (text-overflow
+   * paints nothing inside a flex container) and gets its height from the line
+   * box instead, which also centres the single line. The extra class beats
+   * the older link rules at the end of the file (a.mono and others).
+   */
+  .agent-glance a.agent-glance-name,
+  .agent-glance a.agent-glance-task {
+    display: block;
+    line-height: 44px;
+  }
+  .shortcut,
+  .legend-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .shortcut,
+  .legend-link {
+    display: flex;
+  }
+}
+.legend-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 3px;
+}
+@media (forced-colors: active) {
+  .legend-swatch {
+    border-color: CanvasText;
+  }
+}

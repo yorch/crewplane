@@ -2,7 +2,9 @@ import { renderAgents } from "./agents.js";
 import { runningProcesses } from "./attention-core.js";
 import { openAudit, renderAudit } from "./audit.js";
 import { configResource } from "./aux.js";
-import { el } from "./dom.js";
+import { healthBadge } from "./badges.js";
+import { pendingDecisions } from "./decisions.js";
+import { el, link } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
 import { leaveMessages, renderMessages } from "./messages.js";
 import {
@@ -13,13 +15,53 @@ import {
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
 import { applyLateScroll } from "./reload-state.js";
+import { hrefFor } from "./route.js";
 import { openSetup, renderSetup } from "./setup.js";
-import { store } from "./store.js";
+import { $, store } from "./store.js";
 import { renderSystem } from "./system.js";
 import { renderTasks } from "./tasks.js";
 import { captureUi, restoreUi } from "./ui-state.js";
 import { openUsage, renderUsage } from "./usage.js";
 
+/** What runs and what waits for a person, in the header of every view. */
+function renderFleet() {
+  const { headless } = store.data;
+  const item = (label, value, href, calling = false) => {
+    const node = link(
+      href,
+      undefined,
+      `fleet-item${calling ? " is-calling" : ""}`,
+    );
+    node.dataset.focusKey = `fleet:${label}`;
+    node.append(el("span", label), value);
+    return node;
+  };
+  const running = runningProcesses(headless).count;
+  const cap = headless?.budgets?.maxParallel;
+  const waiting = pendingDecisions().length;
+  $("fleet").replaceChildren(
+    item(
+      "Supervisor",
+      healthBadge(headless?.state ?? "unknown"),
+      hrefFor("system"),
+    ),
+    item(
+      "Running",
+      el("strong", `${running ?? "–"}${cap ? ` of ${cap}` : ""}`),
+      hrefFor("agents", { status: "running" }),
+    ),
+    ...(waiting
+      ? [
+          item(
+            waiting === 1 ? "Decision waiting" : "Decisions waiting",
+            el("strong", String(waiting)),
+            hrefFor("messages", { filter: "open" }),
+            true,
+          ),
+        ]
+      : []),
+  );
+}
 function renderChrome() {
   const setCount = (view, count, label, tone, extra = 0) => {
     const node = document.querySelector(`[data-count="${view}"]`);
@@ -59,6 +101,7 @@ function renderChrome() {
     "running",
     "",
   );
+  renderFleet();
   const problems = configResource.state.data?.problems?.length ?? 0;
   setCount("setup", problems, "problems", "danger");
 }

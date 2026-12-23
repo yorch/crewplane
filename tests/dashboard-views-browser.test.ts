@@ -248,7 +248,7 @@ it("adds blob: to img-src and media-src only", async () => {
   const response = await fetch(fixture.base);
   const policy = response.headers.get("content-security-policy") ?? "";
   expect(policy).toBe(
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   );
   const directives = Object.fromEntries(
     policy.split("; ").map((part) => {

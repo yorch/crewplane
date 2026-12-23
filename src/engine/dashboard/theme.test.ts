@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -6,6 +6,9 @@ import { expect, it } from "vitest";
 const dir = dirname(fileURLToPath(import.meta.url));
 const read = (name: string) => readFileSync(join(dir, name), "utf8");
 const theme = read("theme.css");
+const viewStyles = readdirSync(join(dir, "styles")).map(
+  (name) => `styles/${name}`,
+);
 
 /** The declarations inside the block that starts with `opener`. */
 function block(css: string, opener: string) {
@@ -176,7 +179,7 @@ it("uses only defined tokens and no raw colours outside theme.css", () => {
     "--radius-sm",
     "--topbar-height",
   ]);
-  for (const name of ["dashboard.css", "graph-renderer.css"]) {
+  for (const name of ["dashboard.css", "graph-renderer.css", ...viewStyles]) {
     const css = read(name);
     const used = [...css.matchAll(/var\((--[a-z0-9-]+)/g)].map(
       (m) => m[1] as string,
@@ -229,8 +232,14 @@ it("prints light whatever the theme: a print block that mirrors the light tokens
 });
 
 it("print styles hide the chrome and keep tables", () => {
-  const css = read("dashboard.css");
+  const css = read("styles/print.css");
   const print = css.slice(css.lastIndexOf("@media print"));
+  // Loaded last, so that no view's own rule can win over it on paper.
+  const sheets = [
+    ...read("index.html").matchAll(/rel="stylesheet" href="\/([^"]+)"/g),
+  ].map((m) => m[1]);
+  expect(sheets.at(-1)).toBe("styles/print.css");
+  expect(sheets).toEqual(expect.arrayContaining(viewStyles));
   for (const selector of [".skip-link", ".sidebar", "dialog", ".toolbar"])
     expect(print).toContain(selector);
   expect(print).toMatch(/display:\s*none/);
@@ -247,7 +256,7 @@ it("sets text field borders and placeholders from tokens the ratios above cover"
   expect(block(css, "\ninput,\nselect {\n  width")).toContain(
     "var(--input-border)",
   );
-  expect(block(css, ".control-field textarea")).toContain(
-    "var(--input-border)",
-  );
+  expect(
+    block(read("styles/controls.css"), ".control-field textarea"),
+  ).toContain("var(--input-border)");
 });

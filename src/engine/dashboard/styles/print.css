@@ -1,0 +1,118 @@
+/* Printing: a plain, light page of the current view. Controls, the sidebar and
+   dialogs are not content; tables, headings and text are kept and may break
+   across pages without cutting a row in half. Colours are the light tokens
+   from theme.css whatever the screen theme is. */
+@media print {
+  .skip-link,
+  .sidebar,
+  .toolbar,
+  .toolbar-actions,
+  .nav-toggle,
+  .icon-button,
+  .text-button,
+  .banner,
+  body dialog[open],
+  body .modal[open],
+  body .lightbox[open] {
+    display: none;
+  }
+  html,
+  body {
+    background: var(--bg);
+    color: var(--text);
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .app {
+    display: block;
+    min-height: 0;
+  }
+  .workspace {
+    max-width: none;
+    padding: 0;
+  }
+  main,
+  .view,
+  .panel {
+    overflow: visible;
+  }
+  .compare-scroll,
+  [role="region"] {
+    max-height: none;
+    overflow: visible;
+  }
+  [role="region"][tabindex] {
+    outline: none;
+  }
+  .timeline,
+  .run-events {
+    max-height: none;
+    overflow: visible;
+  }
+  table {
+    border-collapse: collapse;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  .panel,
+  .timeline-row {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  a {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  /* Nothing to press is printed (run history rows and graph nodes are
+     buttons, but they are content), no list stays in a scroll box, and times
+     are the exact ones: "2m ago" means nothing on paper. */
+  #main button:not(.run-row, .relay-graph *),
+  input,
+  select,
+  textarea,
+  #main label:has(input),
+  .view-meta details {
+    display: none;
+  }
+  .run-history,
+  .timeline,
+  .run-events,
+  .detail-pane,
+  .board,
+  .agents-table.is-scrollable,
+  .compare-scroll,
+  .relay-graph-canvas,
+  .relay-graph-table,
+  #milestones,
+  details.disclosure pre,
+  .agent-request .agent-request-text {
+    max-height: none;
+    overflow: visible;
+  }
+  .detail-pane {
+    position: static;
+  }
+  .evidence-card,
+  .evidence-media {
+    overflow: visible;
+  }
+  .time-relative {
+    display: none;
+  }
+  .time-exact {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+}

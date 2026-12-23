@@ -67,13 +67,26 @@ import asset64 from "./assets/app/usage.js.txt" with { type: "text" };
 import asset65 from "./assets/app/view-parts.js.txt" with { type: "text" };
 import asset66 from "./assets/dashboard.css.txt" with { type: "text" };
 import asset67 from "./assets/dashboard.js.txt" with { type: "text" };
-import asset68 from "./assets/graph-renderer.css.txt" with { type: "text" };
-import asset69 from "./assets/graph-renderer.js.txt" with { type: "text" };
-import asset70 from "./assets/graph-viewer.js.txt" with { type: "text" };
-import asset71 from "./assets/index.html.txt" with { type: "text" };
-import asset72 from "./assets/run-viewer.js.txt" with { type: "text" };
-import asset73 from "./assets/theme-boot.js.txt" with { type: "text" };
-import asset74 from "./assets/theme.css.txt" with { type: "text" };
+import asset68 from "./assets/fonts.css.txt" with { type: "text" };
+import asset69 from "./assets/graph-renderer.css.txt" with { type: "text" };
+import asset70 from "./assets/graph-renderer.js.txt" with { type: "text" };
+import asset71 from "./assets/graph-viewer.js.txt" with { type: "text" };
+import asset72 from "./assets/index.html.txt" with { type: "text" };
+import asset73 from "./assets/run-viewer.js.txt" with { type: "text" };
+import asset74 from "./assets/styles/agents.css.txt" with { type: "text" };
+import asset75 from "./assets/styles/audit.css.txt" with { type: "text" };
+import asset76 from "./assets/styles/controls.css.txt" with { type: "text" };
+import asset77 from "./assets/styles/dialogs.css.txt" with { type: "text" };
+import asset78 from "./assets/styles/evidence.css.txt" with { type: "text" };
+import asset79 from "./assets/styles/messages.css.txt" with { type: "text" };
+import asset80 from "./assets/styles/overview.css.txt" with { type: "text" };
+import asset81 from "./assets/styles/print.css.txt" with { type: "text" };
+import asset82 from "./assets/styles/runs.css.txt" with { type: "text" };
+import asset83 from "./assets/styles/setup.css.txt" with { type: "text" };
+import asset84 from "./assets/styles/tasks.css.txt" with { type: "text" };
+import asset85 from "./assets/styles/usage.css.txt" with { type: "text" };
+import asset86 from "./assets/theme-boot.js.txt" with { type: "text" };
+import asset87 from "./assets/theme.css.txt" with { type: "text" };
 export const embeddedAssets: Record<string, string> = {
   "app/agents.js": asset0,
   "app/answer-core.js": asset1,
@@ -143,11 +156,24 @@ export const embeddedAssets: Record<string, string> = {
   "app/view-parts.js": asset65,
   "dashboard.css": asset66,
   "dashboard.js": asset67,
-  "graph-renderer.css": asset68,
-  "graph-renderer.js": asset69,
-  "graph-viewer.js": asset70,
-  "index.html": asset71,
-  "run-viewer.js": asset72,
-  "theme-boot.js": asset73,
-  "theme.css": asset74,
+  "fonts.css": asset68,
+  "graph-renderer.css": asset69,
+  "graph-renderer.js": asset70,
+  "graph-viewer.js": asset71,
+  "index.html": asset72,
+  "run-viewer.js": asset73,
+  "styles/agents.css": asset74,
+  "styles/audit.css": asset75,
+  "styles/controls.css": asset76,
+  "styles/dialogs.css": asset77,
+  "styles/evidence.css": asset78,
+  "styles/messages.css": asset79,
+  "styles/overview.css": asset80,
+  "styles/print.css": asset81,
+  "styles/runs.css": asset82,
+  "styles/setup.css": asset83,
+  "styles/tasks.css": asset84,
+  "styles/usage.css": asset85,
+  "theme-boot.js": asset86,
+  "theme.css": asset87,
 };

@@ -1009,7 +1009,7 @@ it("print: light colours even in the dark theme, chrome hidden, tables kept", as
     };
   });
   expect(screenBg).not.toBe(state.bg);
-  expect(state.bg).toBe("rgb(244, 245, 248)");
+  expect(state.bg).toBe("rgb(247, 248, 247)");
   expect(state.scheme).toBe("light");
   expect(state.sidebar).toBe("none");
   expect(state.skip).toBe("none");

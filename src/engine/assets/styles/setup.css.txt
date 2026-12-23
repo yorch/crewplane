@@ -1,0 +1,145 @@
+/* System */
+.system-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.system-wide {
+  grid-column: 1 / -1;
+}
+/* Eight columns do not fit beside a tablet's edges: stack this table sooner. */
+@media (min-width: 721px) and (max-width: 900px) {
+  .lanes-table tbody,
+  .lanes-table tr {
+    display: block;
+  }
+  .lanes-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .lanes-table tr {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+  }
+  .lanes-table tbody tr:first-child {
+    border-top: 0;
+  }
+  .lanes-table td {
+    display: grid;
+    grid-template-columns: 140px minmax(0, 1fr);
+    gap: 8px;
+    padding: 3px 0;
+    border: 0;
+  }
+  .lanes-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .lanes-table td > .badge {
+    justify-self: start;
+  }
+}
+.setup-headline {
+  font-size: 15px;
+  font-weight: 600;
+}
+#setup-body {
+  display: grid;
+  gap: 14px;
+}
+.command-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.command-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.command-body {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 3px;
+  min-width: 0;
+}
+.problem-run .command-text {
+  display: inline;
+  padding: 0 5px;
+}
+.problem-list {
+  display: grid;
+  gap: 10px;
+}
+.problem-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--danger-edge);
+  border-radius: var(--radius-sm);
+}
+.problem-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.problem-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.problem-message {
+  overflow-wrap: anywhere;
+}
+.problem-run {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.binary-status {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.binary-detail {
+  overflow-wrap: anywhere;
+}
+.binary-detail {
+  color: var(--muted);
+  font-size: 12px;
+}
+.coverage-list {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  max-width: 70ch;
+  font-size: 12px;
+}
+.coverage-list dt {
+  margin-top: 8px;
+  font-weight: 650;
+}
+.coverage-list dd {
+  color: var(--muted);
+}
+.lanes-table td[data-label="Role"] {
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .problem-item,
+  .command-item {
+    border: 2px solid CanvasText;
+  }
+}

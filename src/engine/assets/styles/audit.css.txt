@@ -1,0 +1,49 @@
+.audit-table td[data-label="Issued by"],
+.audit-table td[data-label="Action"],
+.audit-table td[data-label="Command"],
+.audit-table td[data-label="Time"] {
+  white-space: nowrap;
+}
+/* Control log */
+.audit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+}
+.audit-summary .legend-link {
+  gap: 6px;
+}
+.audit-table tr.is-attention td:first-child {
+  box-shadow: inset 4px 0 0 var(--danger-edge);
+}
+.audit-table tr.is-attention {
+  background: var(--danger-row);
+}
+.target-cell {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+}
+.reason-text {
+  font-size: 12px;
+}
+.target-name {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .audit-table tr.is-attention {
+    border-left: 4px solid var(--danger-edge);
+  }
+  .audit-table tr.is-attention td:first-child {
+    box-shadow: none;
+  }
+}
+@media (forced-colors: active) {
+  .audit-table tr.is-attention {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

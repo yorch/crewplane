@@ -2,6 +2,25 @@
 
 The dashboard is a read-only operations cockpit (with opt-in operator controls, see "Operator controls") for one Crewplane project. The redesign changes presentation, navigation and client-side state only. HTTP routes, the shared read model, polling endpoints and contracts are unchanged by the redesign itself (later hardening added a per-launch session header on `/api/*`; see docs/USAGE.md), and its original views display data from `/api/snapshot` and `/api/runs`. The transport and read-only data routes added afterwards are described under Transport; the views that use them (Setup & config, Usage & cost, Evidence, Control log) are described under "Data views".
 
+## Visual language
+
+The reader is an engineer who runs several coding agents and keeps this page open for hours, mostly glancing. They want to know in two seconds whether anything needs them, then act or go back to work. The look is taken from the flight progress strips of air traffic control: ruled rows, fixed columns, one mark per state, very little decoration.
+
+1. **Colour means state, nothing else.** Buttons, selection and headings are ink. Blue text is a link. Orange (`--warn-*`) means someone has to look; red (`--danger-*`) means something is wrong; green means running or done. Never use a colour for decoration or to tell sections apart.
+2. **Shape repeats what colour says.** `badge()` draws a mark and a word: ring for waiting, half disc for under way, disc for good, diamond for needs a look, square for wrong, dashed ring for not known. There are no filled pills.
+3. **Rules, not boxes.** A section is a heading on a 1px ink rule (`.panel-head`) with its content below on the page background. Rows are separated by `--border` hairlines. A filled or framed box is kept for the one thing that asks for an action (a waiting decision, a dialog, a warning). Never nest boxes. No shadows except on dialogs, no gradients, radii of 3 to 4px.
+4. **Say it once.** Do not repeat a state that the column, the heading or the neighbouring field already gives. When a configured and an observed value agree, show one. Explanations go behind a disclosure; facts stay on the page.
+5. **Density with alignment.** 13px text, 12px for secondary text, never below 11px. Rows align in columns; numbers are tabular; identifiers, commits and commands are in `.mono`. Only two weights exist (400 and 700): bold is for the name of a thing and for a state that needs attention.
+6. **Words are sentence case**, plain and short. No all-caps labels, no icons next to words that already say it, no exclamation marks.
+7. **One primary action per place**, in ink (`--accent-solid`). The rest are outlined buttons or links.
+8. **Both themes, both pointers, all widths.** Colours come only from `theme.css` tokens. Every control is at least 44px on a coarse pointer. Nothing scrolls sideways at 320px.
+
+B612 and B612 Mono are embedded (`fonts.css`); they were commissioned by Airbus for cockpit displays, so they stay legible at small sizes and keep `0/O` and `1/l/I` apart.
+
+Style sheets: `fonts.css`, `theme.css` (tokens), `dashboard.css` (page, shell, shared components), one `styles/<area>.css` per view or area, `graph-renderer.css`, and `styles/print.css` last. A view changes only its own sheet; a rule that two views need belongs in `dashboard.css`.
+
+`bun scripts/dashboard-demo.ts` serves the real dashboard over an invented project; with `--shots DIR` it photographs every view as WebP.
+
 ## Information architecture
 
 Each destination is a separate view inside a responsive shell, addressed by URL hash.

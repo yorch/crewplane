@@ -208,7 +208,7 @@ it("serves each embedded file with its content type, nosniff and the strict poli
     // Only img-src and media-src admit blob: (the evidence gallery shows
     // fetched artifacts from object URLs); everything else is unchanged.
     expect(response.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
     );
     expect(await response.text(), path).toBe(embeddedAssets[name]);
   }

@@ -1,0 +1,146 @@
+/* Tasks */
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(216px, 1fr);
+  gap: 10px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.board.is-list {
+  display: block;
+  overflow: visible;
+}
+.column {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.is-list .column {
+  margin-bottom: 12px;
+}
+.column-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.column-empty {
+  padding: 10px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.card {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.card:hover {
+  border-color: var(--border-strong);
+}
+.card.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.card-id {
+  color: var(--muted);
+  font-size: 12px;
+}
+.card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.card-link {
+  color: var(--text);
+}
+@supports selector(:has(*)) {
+  .card:has(.card-link:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .card-link:focus-visible {
+    outline: none;
+  }
+}
+.card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+.card-goal,
+.card-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted);
+  font-size: 12px;
+}
+.card-note {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.card-owner {
+  position: relative;
+  z-index: 1;
+  overflow-wrap: anywhere;
+}
+.is-list .card {
+  grid-template-columns: minmax(90px, 130px) minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: start;
+}
+.is-list .card-head {
+  display: grid;
+  justify-content: start;
+}
+.is-list .card-foot {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .is-list .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .is-list .card-head {
+    display: flex;
+    justify-content: space-between;
+  }
+  .is-list .card-foot {
+    justify-content: space-between;
+  }
+}
+@media (forced-colors: active) {
+  .card.is-selected {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}

@@ -1,0 +1,227 @@
+/* Runs */
+.runs-split {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.run-history {
+  /* A column, not a grid: a grid's rows shrink to the capped height and cut
+     each row to the button's minimum while its content (lane, task, status,
+     time) needs about twice that. */
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+  max-height: min(58vh, 560px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+.run-row {
+  display: grid;
+  flex: none;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.run-row[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.run-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.run-row-lane {
+  font-weight: 600;
+}
+.run-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#run-more {
+  width: 100%;
+  margin-top: 8px;
+}
+.run-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.run-summary {
+  margin-bottom: 8px;
+}
+.timeline {
+  max-height: min(60vh, 620px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.timeline-row {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+}
+.timeline-row:first-child {
+  border-top: 0;
+}
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.timeline-seq,
+.timeline-channel {
+  color: var(--muted);
+}
+.timeline-kind {
+  font-weight: 650;
+}
+.kind-error .timeline-kind {
+  color: var(--danger-text);
+}
+.timeline-message {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.timeline-details {
+  margin-top: 2px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.timeline-empty {
+  padding: 18px 12px;
+  color: var(--muted);
+  text-align: center;
+}
+@media (max-width: 1100px) {
+  .runs-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-history {
+    max-height: 280px;
+  }
+}
+@media (forced-colors: active) {
+  .run-row[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+}
+.run-actions:not(:empty) {
+  margin: 8px 0;
+}
+/* Run timeline tools */
+.run-tools {
+  margin-bottom: 6px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+.chips:empty {
+  display: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.chip-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  font-weight: 650;
+}
+.chip[aria-pressed="true"]::before {
+  content: "\2713";
+}
+.timeline-row.is-target {
+  box-shadow: inset 4px 0 0 var(--accent);
+  background: var(--accent-weak);
+}
+.timeline-row:focus-visible {
+  outline-offset: -2px;
+}
+.run-compare {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.run-compare h3:focus:not(:focus-visible) {
+  outline: none;
+}
+.compare-scroll {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.compare-table caption {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-weight: 650;
+  text-align: left;
+}
+.compare-cell {
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compare-table thead .compare-cell {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.compare-table .is-different .compare-cell {
+  background: var(--warn-soft-bg);
+}
+.compare-table .is-different .compare-cell:last-child::after {
+  content: " (differs)";
+  color: var(--warn-soft-text);
+}
+@media (pointer: coarse) {
+  .chip {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .chip[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+  .timeline-row.is-target {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

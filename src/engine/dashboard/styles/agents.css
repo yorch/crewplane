@@ -1,0 +1,52 @@
+.agent-name {
+  font-weight: 600;
+}
+/* One line per name in the table; the cards of a narrow screen wrap instead. */
+@media (min-width: 721px) {
+  .agents-table .agent-name {
+    display: inline-block;
+    white-space: nowrap;
+    max-width: min(24ch, 13vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+  .split.has-detail .agents-table .agent-name {
+    max-width: 100%;
+  }
+}
+.pair {
+  display: grid;
+  gap: 2px;
+}
+.pair-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.pair-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pair-value {
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  a.agent-name {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+.agent-callout {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-soft-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.agent-callout-reason {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
