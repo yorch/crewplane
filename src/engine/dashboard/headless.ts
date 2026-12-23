@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Config, State } from "../../contracts.ts";
 import { checkControlDirectory } from "../../control.ts";
 import { probeProcess } from "../../liveness.ts";
+import { reviewersOf } from "../../project.ts";
 import { unsupervisedRunsIn } from "../../run-ownership.ts";
 import { readJsonStrict } from "./sanitize.ts";
 
@@ -79,7 +80,17 @@ export function projectHeadless(
   alive: (pid: number) => boolean | null = () => null,
   knownAgents: string[] = [],
   acceptedTasks: ReadonlySet<string> = new Set(),
+  /** Owner of every task still open on the board; null when it was not read. */
+  taskOwners: ReadonlyMap<string, string> | null = null,
 ) {
+  // A pause waits for an operator only while its task is still this lane's
+  // work, as the scheduler decides it: reviewers never own what they review.
+  const reviewers = reviewersOf(config);
+  const settled = (lane: string, task: string) =>
+    taskOwners === null
+      ? acceptedTasks.has(task)
+      : !taskOwners.has(task) ||
+        (!reviewers.includes(lane) && taskOwners.get(task) !== lane);
   const fresh =
     value &&
     Number.isFinite(Date.parse(value.checkedAt)) &&
@@ -170,15 +181,16 @@ export function projectHeadless(
       );
       // What the lane is doing now, else what still needs an operator (any
       // paused record, as the controls view counts it), else its last run. A
-      // pause left on an accepted task needs nobody, unless its processes may
-      // still be alive (which blocks the lane, as in the controls view).
+      // pause left on a task that was accepted or moved to another lane needs
+      // nobody, unless its processes may still be alive (which blocks the lane,
+      // as in the controls view).
       const paused = (r: (typeof records)[number]) =>
         r.status === "paused" &&
         (r.cleanupUnverified === true ||
           !!r.pid ||
           !!r.processGroupId ||
           !r.task ||
-          !acceptedTasks.has(r.task));
+          !settled(lane, r.task));
       const r =
         records.find((r) => r.status === "running") ??
         records.find(paused) ??
@@ -352,6 +364,7 @@ export async function readHeadless(
   control: string,
   knownAgents: string[] = [],
   acceptedTasks: ReadonlySet<string> = new Set(),
+  taskOwners: ReadonlyMap<string, string> | null = null,
 ) {
   async function read<T>(file: string): Promise<T | null> {
     try {
@@ -379,6 +392,7 @@ export async function readHeadless(
         },
         knownAgents,
         acceptedTasks,
+        taskOwners,
       ),
       intentionalStop: await readIntentionalStop(control),
     };
