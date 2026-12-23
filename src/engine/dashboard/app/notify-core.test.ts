@@ -171,6 +171,43 @@ describe("diffing snapshots", () => {
       observe(state, facts({ questions: ["q1", "q2"] }), all),
     ).toHaveLength(1);
   });
+  it("does not announce older commands the person loads", () => {
+    const state = createAlertState();
+    const read = (from: number, to: number) =>
+      factsFromSnapshot(
+        {},
+        Array.from({ length: to - from + 1 }, (_, i) => ({
+          seq: from + i,
+          outcome: "refused",
+        })),
+      );
+    expect(observe(state, read(500, 600), all)).toEqual([]);
+    // "Show older commands" puts 300 entries in front: more than the memory.
+    expect(observe(state, read(200, 600), all)).toEqual([]);
+    expect(observe(state, read(200, 601), all)).toEqual([
+      { category: "control", id: "601" },
+    ]);
+    // Past the bound on ids, the newest are the ones that count.
+    observe(state, read(1, 5000), all);
+    expect(observe(state, read(1, 5001), all)).toEqual([
+      { category: "control", id: "5001" },
+    ]);
+  });
+  it("announces refused commands of a log that started again", () => {
+    const state = createAlertState();
+    const read = (...seqs: number[]) =>
+      factsFromSnapshot(
+        {},
+        seqs.map((seq) => ({ seq, outcome: "refused" })),
+      );
+    observe(state, read(2, 40), all);
+    expect(observe(state, read(2), all)).toEqual([
+      { category: "control", id: "2" },
+    ]);
+    // An empty answer is not a reset.
+    observe(state, read(), all);
+    expect(observe(state, read(2), all)).toEqual([]);
+  });
   it("treats a control log that has not been read as unknown, not empty", () => {
     const state = createAlertState();
     observe(state, facts({ control: null }), all);
