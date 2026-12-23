@@ -353,15 +353,43 @@ html {
 .fleet-item.is-calling > span:first-child {
   color: inherit;
 }
+/* One line: what is wrong, what still holds, and at most one thing to press.
+   The mark is the same as a state's: square = wrong, diamond = needs a look. */
 .banner {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
   margin-bottom: 14px;
-  padding: 9px 14px;
+  padding: 7px 12px;
   border: 1px solid var(--danger-border);
-  border-left: 4px solid var(--danger-edge);
   border-radius: var(--radius-sm);
   background: var(--danger-bg);
   color: var(--danger-text-strong);
   overflow-wrap: anywhere;
+}
+.banner::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  flex: none;
+  align-self: start;
+  margin-top: 11px;
+  border-radius: 1px;
+  background: var(--danger-edge);
+}
+.banner > :first-child:not(button) {
+  flex: 1;
+  min-width: 0;
+}
+.banner > button {
+  flex: none;
+  margin-left: auto;
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+}
+.banner > button:hover:not(:disabled) {
+  background: var(--surface);
 }
 .loading {
   padding: 40px 0;
@@ -744,6 +772,10 @@ details.info p {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+.agents-table .is-number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 /* Beside an open detail pane the table is narrow, and the pane repeats both. */
 .split.has-detail .agents-table [data-label="Model"],
 .split.has-detail .agents-table [data-label="Harness"] {
@@ -779,16 +811,6 @@ details.info p {
 .check input {
   width: auto;
   min-height: 0;
-}
-#milestones {
-  max-height: 480px;
-  overflow: auto;
-  padding: 10px 12px;
-  border-left: 2px solid var(--border-strong);
-  background: var(--surface-2);
-  font: 12px / 1.6 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 #view-relationships .panel {
   margin-bottom: 12px;
@@ -905,7 +927,11 @@ details.info p {
   }
   .fleet {
     flex-basis: 100%;
-    margin: 6px 0 0;
+    gap: 0 12px;
+    margin: 0;
+  }
+  .fleet-item {
+    gap: 5px;
   }
   .toolbar-actions {
     flex: 1 1 100%;
@@ -940,7 +966,8 @@ details.info p {
   .agents-table td {
     display: grid;
     grid-template-columns: 100px minmax(0, 1fr);
-    gap: 8px;
+    align-items: baseline;
+    gap: 0 8px;
     padding: 3px 0;
     border: 0;
   }
@@ -948,6 +975,9 @@ details.info p {
     content: attr(data-label);
     color: var(--muted);
     font-size: 12px;
+  }
+  .agents-table td.is-number {
+    text-align: left;
   }
   /* A badge is as wide as its text, not as its grid cell. */
   .agents-table td > .badge {
@@ -995,6 +1025,10 @@ details.info p {
   }
   .connection-dot {
     border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+  .banner::before {
+    background: CanvasText;
     forced-color-adjust: none;
   }
 }
@@ -1151,14 +1185,14 @@ details.info p {
   left: -9999px;
 }
 .banner-inline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
   border-color: var(--warn-soft-border);
   background: var(--warn-soft-bg);
   color: var(--warn-soft-text);
-  font-size: 13px;
+}
+.banner-inline::before {
+  border-radius: 0;
+  background: var(--warn-edge);
+  transform: rotate(45deg) scale(0.84);
 }
 .loading-note {
   padding: 24px 12px;
@@ -1167,11 +1201,6 @@ details.info p {
 }
 .is-error {
   color: var(--danger-text-strong);
-}
-.subheading {
-  margin-top: 14px;
-  font-size: 13px;
-  font-weight: 700;
 }
 #usage-body {
   display: grid;

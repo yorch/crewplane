@@ -398,21 +398,6 @@
   font: 12px / 1.6 var(--font-mono);
 }
 
-/* Used by the notes on how complete a view's data is. */
-.coverage-list {
-  display: grid;
-  gap: 2px;
-  margin-top: 6px;
-  max-width: 70ch;
-  font-size: 12px;
-}
-.coverage-list dt {
-  margin-top: 8px;
-  font-weight: 700;
-}
-.coverage-list dd {
-  color: var(--muted);
-}
 @media (forced-colors: active) {
   .process .watch-alert::before {
     background: CanvasText;

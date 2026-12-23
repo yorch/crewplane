@@ -966,7 +966,8 @@ details.info p {
   .agents-table td {
     display: grid;
     grid-template-columns: 100px minmax(0, 1fr);
-    gap: 8px;
+    align-items: baseline;
+    gap: 0 8px;
     padding: 3px 0;
     border: 0;
   }
@@ -1200,11 +1201,6 @@ details.info p {
 }
 .is-error {
   color: var(--danger-text-strong);
-}
-.subheading {
-  margin-top: 14px;
-  font-size: 13px;
-  font-weight: 700;
 }
 #usage-body {
   display: grid;

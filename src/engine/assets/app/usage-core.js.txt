@@ -101,6 +101,42 @@ export function tokenFacts(tokens) {
   };
 }
 
+/** How many of an agent's records reported each counter, said once when equal. */
+export function tokenCoverage(tokens) {
+  const all =
+    (known(tokens?.retainedRecords) ? tokens.retainedRecords : 0) +
+    (known(tokens?.retiredRecords) ? tokens.retiredRecords : 0);
+  const input = tokens?.recordsReportingInput;
+  const output = tokens?.recordsReportingOutput;
+  if (!known(tokens?.retainedRecords) || !known(input) || !known(output))
+    return null;
+  const of = `of ${formatCount(all)} ${all === 1 ? "record" : "records"}`;
+  return input === output
+    ? `${formatCount(input)} ${of}`
+    : `input ${formatCount(input)}, output ${formatCount(output)} ${of}`;
+}
+/** The same over every agent, for one counter ("input" or "output"). */
+export function totalCoverage(lanes, counter) {
+  const key = counter === "input" ? "Input" : "Output";
+  let reporting = 0;
+  let all = 0;
+  for (const { tokens } of lanes ?? []) {
+    if (!known(tokens?.[`recordsReporting${key}`])) return null;
+    reporting += tokens[`recordsReporting${key}`];
+    all += (tokens.retainedRecords ?? 0) + (tokens.retiredRecords ?? 0);
+  }
+  return `reported by ${formatCount(reporting)} of ${formatCount(all)} records`;
+}
+/** The most one run cost by its own harness's report, and whose run it was. */
+export function highestCost(lanes) {
+  const top = (lanes ?? [])
+    .filter((lane) => known(lane.cost?.maxObservedUsd))
+    .sort((a, b) => b.cost.maxObservedUsd - a.cost.maxObservedUsd)[0];
+  return top
+    ? { lane: top.lane, cost: formatUsd(top.cost.maxObservedUsd) }
+    : null;
+}
+
 /** What the token sums cover, in words that stand beside them. */
 export function totalsNote(counters) {
   const sums =

@@ -20,6 +20,7 @@ import {
   supervisorWarning,
 } from "./controls-core.js";
 import {
+  decisionConsequence,
   decisionFor,
   decisionNote,
   decisionSettled,
@@ -29,6 +30,7 @@ import {
 } from "./decisions.js";
 import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
+import { taskLink, taskTitle } from "./links.js";
 import { readJson } from "./resource.js";
 import { $, hooks, store } from "./store.js";
 import { date } from "./time.js";
@@ -171,7 +173,12 @@ export function laneControls(lane) {
     ["nudge", "Nudge"],
   ])
     if (entry.verbs.includes(verb)) add(text, verb, undefined);
-  const nodes = [actions];
+  const list = el("ul", undefined, "control-tasks");
+  if (actions.children.length) {
+    const row = el("li", undefined, "control-row");
+    row.append(el("span", "Whole agent", "control-task"), actions);
+    list.append(row);
+  }
   // Nobody waits for the answer to a decision whose task is gone.
   const rows = entry.tasks
     .map((t) =>
@@ -181,7 +188,6 @@ export function laneControls(lane) {
     )
     .filter((t) => t.verbs.length);
   if (rows.length) {
-    const list = el("ul", undefined, "control-tasks");
     for (const t of rows) {
       const row = el("li", undefined, "control-row");
       row.append(
@@ -210,7 +216,11 @@ export function laneControls(lane) {
         );
       if (t.verbs.includes("resolve")) {
         for (const kind of ["resolve-approve", "resolve-deny"])
-          addTask(plan(kind, context(lane, t.task, t.runId)).verb, kind);
+          addTask(
+            plan(kind, context(lane, t.task, t.runId)).verb,
+            kind,
+            kind === "resolve-approve" ? "primary" : undefined,
+          );
       }
       if (t.verbs.includes("retry-new-session"))
         addTask("Retry with new session", "retry-new-session");
@@ -220,27 +230,25 @@ export function laneControls(lane) {
       row.append(buttons);
       list.append(row);
     }
-    nodes.push(list);
   }
-  if (!actions.children.length && !rows.length)
-    nodes.push(el("p", "No controls apply to this agent right now.", "note"));
+  const nodes = [
+    list.children.length
+      ? list
+      : el("p", "No controls apply to this agent right now.", "note"),
+  ];
   nodes.push(
     el(
       "p",
-      "Each control asks for confirmation and then shows the recorded outcome. It can still be refused.",
+      "Each control asks you to confirm, then shows the recorded outcome. It can still be refused.",
       "note",
     ),
   );
   return section("Operator controls", ...nodes);
 }
 
-/**
- * Decisions waiting for the operator (Overview attention and Messages). A page
- * without controls shows what was asked and where to answer, but no buttons.
- */
-export function decisionBlock(headingTag = "h3") {
-  const active = controlsActive();
-  const rows = active
+/** What the decision block lists: [agent, control entry or decision]. */
+export const shownDecisions = () =>
+  controlsActive()
     ? view.data.lanes.flatMap((lane) =>
         lane.tasks
           .filter(
@@ -251,17 +259,25 @@ export function decisionBlock(headingTag = "h3") {
           .map((t) => [lane.lane, t]),
       )
     : pendingDecisions().map((d) => [d.lane, d]);
+
+/**
+ * Decisions waiting for the operator (Overview attention and Messages). A page
+ * without controls shows what was asked and where to answer, but no buttons.
+ */
+export function decisionBlock(headingTag = "h3") {
+  const active = controlsActive();
+  const rows = shownDecisions();
   if (!rows.length) return null;
   const box = el("div", undefined, "decision-block");
   box.append(el(headingTag, "Decisions waiting for you"));
-  const list = el("ul", undefined, "control-tasks");
+  const list = el("ul", undefined, "decision-list");
   for (const [lane, t] of rows) {
-    const row = el("li", undefined, "control-row");
+    const row = el("li", undefined, "decision");
     const decision = decisionFor(lane, t) ?? t;
-    row.append(
-      el("span", decisionTitle(lane, decision), "control-task"),
-      requestBlock(lane, decisionFor(lane, t)),
-    );
+    const task = store.data?.tasks.find((card) => card.id === t.task);
+    row.append(el("p", decisionTitle(lane, decision), "decision-title"));
+    if (task) row.append(taskLink(task.id, "decision-task", taskTitle(task)));
+    row.append(requestBlock(lane, decisionFor(lane, t)));
     const about = decisionNote(lane, decision);
     if (about) row.append(el("p", about, "note"));
     if (active) {
@@ -269,8 +285,11 @@ export function decisionBlock(headingTag = "h3") {
       for (const kind of ["resolve-approve", "resolve-deny"]) {
         const text = plan(kind, context(lane, t.task, t.runId)).verb;
         const key = `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`;
-        const node = button(text, key, () =>
-          open(kind, lane, t.task, t.runId, key),
+        const node = button(
+          text,
+          key,
+          () => open(kind, lane, t.task, t.runId, key),
+          kind === "resolve-approve" ? "primary" : undefined,
         );
         // The row above names both; out of its context the button must too.
         node.setAttribute(
@@ -279,7 +298,7 @@ export function decisionBlock(headingTag = "h3") {
         );
         buttons.append(node);
       }
-      row.append(buttons);
+      row.append(buttons, el("p", decisionConsequence(lane, decision), "note"));
     } else {
       const command = resolveCommand(lane, t);
       if (command) row.append(commandLine(command, "the approval command"));

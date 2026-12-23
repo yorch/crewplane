@@ -76,12 +76,9 @@ export function commandLine(command, what) {
 function commandItem(step, scope) {
   const item = el("li", undefined, "command-item");
   const body = el("div", undefined, "command-body");
-  body.append(
-    el("strong", step.label),
-    el("code", step.command, "command-text"),
-    el("span", step.why, "note"),
-  );
+  body.append(el("strong", step.label), el("p", step.why, "note"));
   item.append(
+    el("code", step.command, "command-text"),
     body,
     copyButton(step.command, {
       key: `${scope}:${step.command}`,

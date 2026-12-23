@@ -1,46 +1,14 @@
 /* A link styled like the buttons beside it (Close, Download file). */
 a.control-button {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
+  padding: 5px 14px;
 }
-a.control-button:hover {
-  background: var(--accent-weak);
-  text-decoration: none;
-}
-.detail-outcome {
-  margin: 6px 0 10px;
-  padding: 8px 10px;
-  border-left: 4px solid var(--border-strong);
-  background: var(--surface-2);
-  overflow-wrap: anywhere;
-}
-.detail-outcome.is-attention {
-  border-left-color: var(--danger-edge);
-  background: var(--danger-row);
-}
-@media (forced-colors: active) {
-  .detail-outcome.is-attention {
-    border-left: 8px solid CanvasText;
-  }
-}
-@media (pointer: coarse) {
-  a.control-button {
-    min-height: 44px;
-  }
-}
-/* Operator controls (rendered only when the server enables them). */
-.control-button {
+/* What is confirmed in a dialog is worth a large target on any pointer. */
+.control-dialog .control-button {
   min-width: 44px;
   min-height: 44px;
-  padding: 8px 14px;
-  font-weight: 600;
 }
 .control-button.primary {
-  border-color: var(--accent-solid-hover);
+  border-color: var(--accent-solid);
   background: var(--accent-solid);
   color: var(--on-accent);
 }
@@ -67,20 +35,20 @@ a.control-button:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 8px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-edge);
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  background: var(--warn-soft-bg);
 }
 .instance-hold-text {
   flex: 1 1 100%;
-  margin: 0;
+  font-weight: 700;
 }
 .instance-hold-command {
   padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--surface-2);
+  border-radius: 2px;
+  background: var(--surface);
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
   user-select: all;
@@ -90,66 +58,74 @@ a.control-button:hover {
   flex-wrap: wrap;
   gap: 8px;
 }
-/* Stop acts on everything above it, not on the limits it follows. */
-#headless-budgets > .control-actions {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-.control-tasks {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
+/* The command area: what a command acts on, then the commands, ruled per row. */
 .control-tasks li.control-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
 }
 .control-task {
   overflow-wrap: anywhere;
 }
-.control-row button {
+.control-actions button {
   max-width: 100%;
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+/* A waiting decision is the one framed thing on the page. */
 .decision-block {
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-.decision-block > :is(h2, h3) {
-  margin: 0 0 4px;
-  font-size: 14px;
-}
-.agent-request {
-  flex: 1 1 100%;
-  min-width: 0;
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-left: 4px solid var(--warn-edge);
+  margin-bottom: 16px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--radius);
   background: var(--surface);
 }
-.control-dialog .agent-request {
-  background: var(--surface-2);
+.decision-block > :is(h2, h3) {
+  color: var(--warn-text);
+  font-size: 12px;
 }
-.agent-request > * {
-  margin: 0;
+.decision {
+  display: grid;
+  justify-items: start;
 }
-.agent-request .agent-request-label {
+.decision + .decision {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+}
+.decision > * {
+  max-width: 100%;
+}
+.decision-title {
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.decision-task {
+  overflow-wrap: anywhere;
+}
+.decision > .control-actions {
+  margin-top: 4px;
+}
+.decision > .command-line {
+  width: 100%;
+}
+.agent-request {
+  min-width: 0;
+  margin: 10px 0;
+}
+.agent-request-label {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
 }
-.agent-request .agent-request-text {
+.agent-request-text {
+  max-width: 80ch;
   max-height: 14rem;
   overflow-y: auto;
   overflow-wrap: anywhere;
@@ -158,12 +134,9 @@ a.control-button:hover {
 /* A box that scrolls inside a page that scrolls hides its own end on a phone,
    where no scrollbar shows: let the request take the room it needs. */
 @media (max-width: 860px), (pointer: coarse) {
-  .agent-request .agent-request-text {
+  .agent-request-text {
     max-height: none;
   }
-}
-.control-row > .command-line {
-  flex: 1 1 100%;
 }
 .control-dialog {
   width: min(520px, calc(100vw - 32px));
@@ -180,13 +153,16 @@ a.control-button:hover {
 }
 .control-dialog h2 {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: 17px;
 }
 .control-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
+  gap: 3px 16px;
   margin: 12px 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+  font-size: 12px;
 }
 .control-facts dt {
   color: var(--muted);
@@ -230,12 +206,12 @@ a.control-button:hover {
 }
 .control-note-count.is-over {
   color: var(--danger-text);
-  font-weight: 600;
+  font-weight: 700;
 }
 .control-error {
   margin: 8px 0;
   color: var(--danger-text);
-  font-weight: 600;
+  font-weight: 700;
 }
 .control-dialog-actions {
   display: flex;
@@ -268,12 +244,12 @@ a.control-button:hover {
   box-shadow: 0 4px 16px var(--shadow-pop);
 }
 .control-item[data-outcome="applied"] {
-  border-left: 6px solid var(--success-edge);
+  border-color: var(--success-edge);
 }
 .control-item[data-outcome="stale"],
 .control-item[data-outcome="refused"],
 .control-item[data-outcome="invalid"] {
-  border-left: 6px solid var(--danger-edge);
+  border-color: var(--danger-edge);
 }
 .control-item-text {
   flex: 1 1 200px;

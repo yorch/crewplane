@@ -1,23 +1,33 @@
-/* Messages */
+/* Messages: rows on the left, the open thread on the right. */
+@media (min-width: 1101px) {
+  #messages-split {
+    grid-template-columns: minmax(0, 10fr) minmax(0, 11fr);
+  }
+}
 .message-list {
   min-width: 0;
+  container-type: inline-size;
 }
 .message-rows {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border-top: 1px solid var(--text);
 }
-.message-rows li + li {
-  border-top: 1px solid var(--border);
+.message-rows li {
+  border-bottom: 1px solid var(--border);
 }
+/* Kind, words, and a right-hand column for the time and the task. */
 .message-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding: 10px 12px;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  gap: 1px 12px;
+  align-items: baseline;
+  padding: 7px 10px 8px;
   color: var(--text);
+}
+/* Only a message that waits carries a mark; the words stay in one column. */
+.message-kind {
+  padding-left: 15px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .message-row:hover {
   background: var(--surface-2);
@@ -26,65 +36,124 @@
 .message-row.is-selected {
   background: var(--accent-weak);
 }
-.message-row-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+.message-row:focus-visible {
+  outline-offset: -2px;
 }
 .message-route {
-  flex: 1;
   min-width: 0;
-  font-weight: 550;
   overflow-wrap: anywhere;
 }
-.message-row-text {
-  overflow: hidden;
-  color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.message-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
+.message-note {
+  margin-left: 12px;
   color: var(--muted);
   font-size: 12px;
 }
+.message-row > .time,
+.message-task {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+.message-row-text {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.is-open > .message-row-text {
+  color: var(--text);
+}
+.message-task {
+  max-width: 14rem;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 480px) {
+  .message-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 2px;
+  }
+  .message-row > :is(.badge, .message-kind) {
+    grid-row: 2;
+    grid-column: 1;
+    justify-self: start;
+    padding-left: 0;
+  }
+  .message-row > .message-route {
+    grid-row: 1;
+  }
+  .message-row > .message-task {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .message-row > .message-row-text {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+}
+
+/* Thread */
+.thread-subject {
+  color: var(--muted);
+}
 .thread {
-  display: grid;
-  gap: 10px;
-  margin-top: 6px;
+  border-top: 1px solid var(--text);
+}
+.thread-item {
+  border-bottom: 1px solid var(--border);
 }
 .thread-item.depth-1 {
-  padding-left: 14px;
+  padding-left: 20px;
 }
 .thread-item.depth-2 {
-  padding-left: 28px;
+  padding-left: 40px;
 }
 .thread-message {
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-.thread-message.is-target {
-  border-color: var(--accent);
-  background: var(--surface);
+  max-width: 72ch;
+  padding: 10px 10px 14px;
 }
 .thread-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  font-size: 13px;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.thread-from {
+  font-weight: 700;
 }
 .thread-arrow {
   color: var(--muted);
 }
+.thread-meta :is(.badge, .message-kind) {
+  margin-left: 6px;
+  padding-left: 0;
+}
+.thread-meta .time {
+  margin-left: auto;
+}
+.thread-message .prose {
+  line-height: 1.6;
+}
+.answer-command {
+  margin-top: 10px;
+}
+.answer-command .command-line {
+  margin-top: 6px;
+}
+/* The message that was picked, when the thread holds others too. */
+.thread-item.is-target {
+  background: var(--surface-2);
+}
+@media (hover: none) {
+  .thread-meta .time {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
 @media (forced-colors: active) {
-  .message-row.is-selected:not(:focus-visible) {
+  .message-row.is-selected:not(:focus-visible),
+  .thread-item.is-target {
     outline: 3px solid Highlight;
     outline-offset: -3px;
   }

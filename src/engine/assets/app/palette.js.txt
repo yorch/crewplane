@@ -72,6 +72,9 @@ function renderResults() {
       option.setAttribute("role", "option");
       option.setAttribute("aria-selected", "false");
       option.dataset.kind = entry.kind;
+      // Named once per group for the eye, in every option for a screen reader.
+      if (results[position - 1]?.kind === entry.kind)
+        option.classList.add("is-same-kind");
       option.append(
         el("span", KIND_LABELS[entry.kind] ?? entry.kind, "palette-kind"),
         el("span", entry.title, "palette-title"),
@@ -89,7 +92,7 @@ function renderResults() {
       : "Nothing to show yet"
     : typed
       ? `${total > results.length ? `Showing ${results.length} of ${total}` : total} ${total === 1 ? "match" : "matches"}`
-      : `${results.length} views and commands. Type to search tasks, agents, threads and runs.`;
+      : `${results.length} views and commands`;
   input.setAttribute("aria-expanded", String(results.length > 0));
   setActive(results.length ? 0 : -1, false);
 }
@@ -103,7 +106,6 @@ function ensure() {
       input.value = "";
     },
   });
-  modal.heading.classList.add("sr-only");
   const box = el("div", undefined, "palette-box");
   input = el("input", undefined, "palette-input");
   input.type = "text";
@@ -128,12 +130,19 @@ function ensure() {
   status = el("p", undefined, "palette-status");
   status.id = "palette-status";
   status.setAttribute("role", "status");
-  const hint = el(
-    "p",
-    "Up and Down to move, Enter to open, Esc to close.",
-    "palette-hint",
-  );
-  box.append(input, list, status, hint);
+  const hint = el("p", undefined, "palette-hint");
+  for (const [keys, does] of [
+    [["↑", "↓"], "move"],
+    [["Enter"], "open"],
+    [["Esc"], "close"],
+  ]) {
+    const item = el("span");
+    item.append(...keys.map((key) => el("kbd", key)), ` ${does}`);
+    hint.append(item);
+  }
+  const foot = el("div", undefined, "palette-foot");
+  foot.append(status, hint);
+  box.append(input, list, foot);
   modal.body.append(box);
   input.addEventListener("input", renderResults);
   input.addEventListener("keydown", (event) => {

@@ -26,6 +26,14 @@
   }
 }
 @media (max-width: 720px) {
+  /* The name heads its rows; it needs no label. */
+  .agents-table td[data-label="Agent"]:first-child {
+    display: block;
+    font-size: 15px;
+  }
+  .agents-table td[data-label="Agent"]:first-child::before {
+    content: none;
+  }
   .agents-table td > .agent-task-title {
     grid-column: 2;
   }
@@ -74,22 +82,6 @@ a.control-button {
 a.control-button:hover {
   background: var(--accent-weak);
   text-decoration: none;
-}
-.detail-outcome {
-  margin: 6px 0 10px;
-  padding: 8px 10px;
-  border-left: 4px solid var(--border-strong);
-  background: var(--surface-2);
-  overflow-wrap: anywhere;
-}
-.detail-outcome.is-attention {
-  border-left-color: var(--danger-edge);
-  background: var(--danger-row);
-}
-@media (forced-colors: active) {
-  .detail-outcome.is-attention {
-    border-left: 8px solid CanvasText;
-  }
 }
 @media (pointer: coarse) {
   a.agent-name {

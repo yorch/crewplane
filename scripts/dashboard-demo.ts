@@ -166,7 +166,8 @@ const cards: Card[] = [
   },
 ];
 
-/** A process that only exists, so the reviewer has a live PID of its own. */
+/** Processes that only exist, so the running agents have live PIDs of their own. */
+const implementer = spawn("sleep", ["3600"], { stdio: "ignore" });
 const reviewer = spawn("sleep", ["3600"], { stdio: "ignore" });
 
 /** A flat, invented page drawing, so evidence cards show something plausible. */
@@ -552,7 +553,7 @@ async function build(browser: Browser) {
         harness: "claude",
         status: "running",
         reason: "Working on HB-210",
-        pid: process.pid,
+        pid: implementer.pid,
         runs: times(6, 31, 52),
         startedAt: ago(6),
         inputTokens: 412800,
@@ -812,6 +813,7 @@ try {
   console.error(error);
 } finally {
   await browser.close();
+  implementer.kill();
   reviewer.kill();
   rmSync(parent, { recursive: true, force: true });
 }
