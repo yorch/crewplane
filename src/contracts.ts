@@ -64,6 +64,8 @@ export interface RecordState {
   pauseKind?: "failure" | "operator" | "decision" | "no-progress";
   pauseId?: string;
   cancelRequested?: boolean;
+  /** Operator notes the running turn was given; queued again unless it completes. */
+  deliveredNotes?: string[];
   inputTokens: number;
   outputTokens: number;
 }

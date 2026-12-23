@@ -57,6 +57,7 @@ import { evaluateSchedulingReload } from "./config-reload.ts";
 import { createHistoryWriter } from "./control-history.ts";
 import {
   control,
+  maxNotes,
   noteAppliesTo,
   noteTask,
   operatorNote,
@@ -860,6 +861,30 @@ export async function serve(
       if (state.noticeQueuedAt) delete state.noticeQueuedAt[lane];
     }
   };
+  /** Keeps the newest notes that may wait for a lane; a dropped one is logged. */
+  const boundNotes = (lane: Lane, notes: string[]) => {
+    const excess = notes.length - maxNotes;
+    if (excess > 0)
+      console.error(
+        `Dropped the ${excess} oldest waiting operator note(s) for ${lane}: at most ${maxNotes} can wait`,
+      );
+    keepNotes(lane, notes.slice(-maxNotes));
+  };
+  /**
+   * Puts back what a run that did not complete was given, as its messages stay
+   * unseen: the next run must still read an answer or a denial.
+   */
+  const returnNotes = (record: RecordState) => {
+    const notes = record.deliveredNotes;
+    if (!notes) return;
+    delete record.deliveredNotes;
+    const since = record.startedAt ?? new Date().toISOString();
+    state.noticeQueuedAt ??= {};
+    const queued = state.noticeQueuedAt[record.lane];
+    state.noticeQueuedAt[record.lane] =
+      queued && queued < since ? queued : since;
+    boundNotes(record.lane, [...notes, ...(state.notices[record.lane] ?? [])]);
+  };
   const save = () => {
     state.checkedAt = new Date().toISOString();
     const historyStats = history.stats();
@@ -997,6 +1022,7 @@ export async function serve(
       if (configured) assertSwitch(configured, prior, state.running);
     }
     for (const record of Object.values(state.records)) {
+      returnNotes(record);
       if (record.status !== "running" && !record.pid && !record.processGroupId)
         continue;
       if (!record.pid) {
@@ -1107,10 +1133,10 @@ export async function serve(
           if (!lane) return;
           state.noticeQueuedAt ??= {};
           state.noticeQueuedAt[lane] ??= at;
-          state.notices[lane] = [
+          boundNotes(lane, [
             ...(state.notices[lane] ?? []),
             operatorNote(text, task),
-          ].slice(-100);
+          ]);
         };
         let outcome: ControlLogEntry["outcome"] = "invalid";
         let code = "INVALID";
@@ -1372,8 +1398,16 @@ export async function serve(
             code = c.resolution === "approve" ? "APPROVED" : "DENIED";
           }
         } else if (c.action === "nudge") {
+          // Notes in flight count: they come back if their run fails.
+          const waiting = laneRecords.reduce(
+            (sum, r) => sum + (r.deliveredNotes?.length ?? 0),
+            lane ? (state.notices[lane]?.length ?? 0) : 0,
+          );
           if (!lane || !laneKnown) code = "UNKNOWN_TARGET";
-          else {
+          else if (waiting >= maxNotes) {
+            outcome = "refused";
+            code = "NOTES_FULL";
+          } else {
             queueNote(c.text ?? "Operator nudge", c.task);
             outcome = "applied";
             code = "NOTICE_QUEUED";
@@ -1792,11 +1826,13 @@ export async function serve(
           }
           children.set(work.key, child);
           // A child that never started (no pid) has not received anything.
-          if (child.pid !== undefined)
+          if (child.pid !== undefined && notes.length) {
+            record.deliveredNotes = notes;
             keepNotes(
               work.lane,
               allNotes.filter((note) => !notes.includes(note)),
             );
+          }
           const stream: HarnessStream = {
             expectedCwd: cwd,
             ...(record.sessionId ? { sessionId: record.sessionId } : {}),
@@ -2158,6 +2194,7 @@ export async function serve(
                   : null;
             if (kind === "decision" && !record.pauseId)
               record.pauseId = randomUUID();
+            returnNotes(record);
             record.summary = valid ? final.summary : "";
             transition(record, pause ? "paused" : "idle", kind);
             record.reason = pause
@@ -2202,6 +2239,7 @@ export async function serve(
                   `crewplane: result handling failed for ${work.lane}: ${String(error instanceof Error ? error.message : error).slice(0, 500)}`,
                 );
                 transition(record, "paused", "failure");
+                returnNotes(record);
                 delete record.cancelRequested;
                 record.reason =
                   error === groupStuck
@@ -2334,6 +2372,7 @@ function undeliverable(note: string, lane: Lane, board: Board, config: Config) {
   );
 }
 
+/** A completed turn has read what it was given: messages, events and notes. */
 function markSeen(record: RecordState, work: Work, board: Board) {
   const delivered = board.messages.filter((m) =>
     work.events.includes(`message:${m.id}`),
@@ -2358,6 +2397,7 @@ function markSeen(record: RecordState, work: Work, board: Board) {
   record.seen = [...new Set([...record.seen, ...work.events])].filter(
     (event) => !event.startsWith("message:") && work.events.includes(event),
   );
+  delete record.deliveredNotes;
 }
 function messageCursor(messages: Array<{ id: string; at: string }>) {
   const through =

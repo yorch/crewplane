@@ -240,6 +240,8 @@ const CODES = {
   APPROVED: "The decision was approved and the agent was told.",
   DENIED: "The decision was denied and the agent was told.",
   NOTICE_QUEUED: "The note was queued for the agent.",
+  NOTES_FULL:
+    "100 notes are already waiting for this agent, so this one was not queued. Let it run and read them first.",
   CANCEL_REQUESTED: "Cancellation was requested for the run.",
   DRAINING: "The supervisor is draining and will stop.",
   STOP_CANCEL: "The supervisor is stopping.",

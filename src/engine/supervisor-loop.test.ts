@@ -272,6 +272,183 @@ it("keeps a note when the harness could not be started", async () => {
   }
 }, 25000);
 
+const seed = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  record: Partial<RecordState> | null,
+  notes: string[],
+) =>
+  writeFile(
+    join(f.directory, "state.json"),
+    JSON.stringify({
+      version: 2,
+      running: false,
+      checkedAt: "",
+      pid: 1,
+      draining: false,
+      held: [],
+      commands: [],
+      records:
+        (record && {
+          [key]: {
+            key,
+            lane: "coordinator",
+            task: null,
+            cwd: f.root,
+            status: "paused",
+            reason: "",
+            seen: [],
+            runs: [],
+            noProgress: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            ...record,
+          },
+        }) ||
+        {},
+      notices: notes.length ? { coordinator: notes } : {},
+    }),
+  );
+
+it("gives a denial to the retry when the run that first got it failed", async () => {
+  const f = await fixture(
+    `const {readFileSync}=await import('node:fs');
+const n=readFileSync(new URL('prompts.jsonl',import.meta.url),'utf8').split('\\n').length-1;
+if(n===2)process.exit(1);
+finish(n===1?'needs_operator':'waiting');`,
+  );
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).pauseKind).toBe("decision"),
+    );
+    await f.command({
+      action: "resolve",
+      lane: "coordinator",
+      pauseId: (await f.record()).pauseId,
+      resolution: "deny",
+      text: "DO NOT deploy to prod",
+    });
+    await eventually(async () =>
+      expect((await f.record()).pauseKind).toBe("failure"),
+    );
+    const failed = await f.load();
+    expect(failed.notices.coordinator).toEqual([
+      "Denied: DO NOT deploy to prod",
+    ]);
+    expect(failed.noticeQueuedAt?.coordinator).toBeTruthy();
+    expect(failed.records[key]?.deliveredNotes).toBeUndefined();
+    await f.command({ action: "retry", lane: "coordinator" });
+    await eventually(async () => {
+      expect((await f.prompts()).length).toBe(3);
+      expect((await f.record()).status).toBe("idle");
+    });
+    expect(
+      (await f.prompts()).map((p) => p.includes("DO NOT deploy to prod")),
+    ).toEqual([false, true, true]);
+    // The completed run has read it: nothing is kept or delivered again.
+    const done = await f.load();
+    expect(done.notices.coordinator).toBeUndefined();
+    expect(done.records[key]?.deliveredNotes).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("keeps the notes of a live run on its record and returns them when it is cancelled", async () => {
+  const f = await fixture(hang);
+  await seed(f, null, ["IMPORTANT"]);
+  f.run();
+  try {
+    await running(f);
+    const live = await f.load();
+    expect(live.notices.coordinator).toBeUndefined();
+    expect(live.records[key]?.deliveredNotes).toEqual(["IMPORTANT"]);
+    await f.command({
+      action: "cancel",
+      lane: "coordinator",
+      run: live.records[key]?.runId,
+    });
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("paused"),
+    );
+    expect((await f.load()).notices.coordinator).toEqual(["IMPORTANT"]);
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("returns the notes of a run that a crashed supervisor left behind", async () => {
+  const f = await fixture();
+  await seed(
+    f,
+    {
+      status: "running",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      deliveredNotes: ["FIRST"],
+    },
+    ["SECOND"],
+  );
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).pauseKind).toBe("failure"),
+    );
+    const state = await f.load();
+    expect(state.notices.coordinator).toEqual(["FIRST", "SECOND"]);
+    expect(state.noticeQueuedAt?.coordinator).toBe("2026-01-01T00:00:00.000Z");
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("refuses a nudge beyond 100 waiting notes, and logs what an answer displaces", async () => {
+  const f = await fixture();
+  const pauseId = randomUUID();
+  await seed(
+    f,
+    { pauseKind: "decision", pauseId },
+    Array.from({ length: 100 }, (_, i) => `note ${i}`),
+  );
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const outcome = async (id: string) =>
+    (await f.load()).controlLog?.find((entry) => entry.id === id);
+  f.run();
+  try {
+    await eventually(async () => expect((await f.load()).running).toBe(true));
+    const nudge = await f.command({
+      action: "nudge",
+      lane: "coordinator",
+      text: "one more",
+    });
+    await eventually(async () =>
+      expect(await outcome(nudge)).toMatchObject({
+        outcome: "refused",
+        code: "NOTES_FULL",
+      }),
+    );
+    expect((await f.load()).notices.coordinator?.[0]).toBe("note 0");
+    // Recovery is never refused for want of room.
+    const answer = await f.command({
+      action: "resolve",
+      lane: "coordinator",
+      pauseId,
+      resolution: "deny",
+      text: "no",
+    });
+    await eventually(async () =>
+      expect(await outcome(answer)).toMatchObject({ outcome: "applied" }),
+    );
+    expect(errors.mock.calls.flat().join("\n")).toContain(
+      "Dropped the 1 oldest waiting operator note(s) for coordinator",
+    );
+    await eventually(async () =>
+      expect((await f.prompts())[0]).toContain("Denied: no"),
+    );
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
 const hang = "setInterval(()=>{},1000);";
 const running = (f: Awaited<ReturnType<typeof fixture>>) =>
   eventually(async () => {

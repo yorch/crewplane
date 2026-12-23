@@ -223,6 +223,12 @@ export const noteAppliesTo = (
   return task === null || work.lane === coordinator || task === work.task;
 };
 
+/** How many operator notes can wait for one lane. */
+export const maxNotes = 100;
+const validNotes = (notes: unknown) =>
+  Array.isArray(notes) &&
+  notes.length <= maxNotes &&
+  notes.every((n) => typeof n === "string" && n.length <= 32768);
 export function validState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
@@ -326,6 +332,7 @@ export function validState(value: unknown): value is State {
           !/^[a-f0-9-]{36}$/.test(r.pauseId))) ||
       (r.cancelRequested !== undefined &&
         typeof r.cancelRequested !== "boolean") ||
+      (r.deliveredNotes !== undefined && !validNotes(r.deliveredNotes)) ||
       (r.lastSessionReset !== undefined &&
         (!r.lastSessionReset ||
           typeof r.lastSessionReset !== "object" ||
@@ -355,11 +362,7 @@ export function validState(value: unknown): value is State {
   )
     return false;
   return Object.entries(s.notices).every(
-    ([l, notes]) =>
-      validId(l) &&
-      Array.isArray(notes) &&
-      notes.length <= 100 &&
-      notes.every((n) => typeof n === "string" && n.length <= 32768),
+    ([l, notes]) => validId(l) && validNotes(notes),
   );
 }
 
