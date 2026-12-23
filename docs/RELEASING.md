@@ -9,6 +9,17 @@ Releases are automated by [Release Please](https://github.com/googleapis/release
 
 `--version` reads `package.json`, which Release Please updates. To force a version, add a `Release-As: x.y.z` footer to a commit. The release PR is created with `GITHUB_TOKEN`, so CI checks do not run on it; `main` is already verified, and in the Release workflow the `verify` job runs the full gate on the tag and gates the build; the build job itself never runs tests.
 
+## Binary acceptance on Linux in Docker
+
+`bun run verify` covers the host platform only. To run the compiled-binary tests (`test:binary`) on a clean Linux image, for example on Linux ARM64 from a Mac, run from the repository root:
+
+```sh
+docker build -f tests/Dockerfile.binary -t crewplane-binary-test .
+docker run --rm --init crewplane-binary-test
+```
+
+Keep `--init`: without a process that reaps orphans as PID 1, the dead process group in the lifecycle test never disappears and the run times out. This is a manual check; no workflow runs it.
+
 ## Release contract for installers and self-update
 
 `install.sh` and `crewplane update` consume the same published files. Keep both attached to a published (not draft) release so the latest-release API resolves it:
