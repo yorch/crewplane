@@ -82,8 +82,22 @@ const CORE_ROOTS = [
   "engine/agents.ts",
   "migrate.ts",
   "board.ts",
-  // The CLI's other command modules: every local import of cli.ts except the
-  // one dashboard command (checked below, so a new import must be listed).
+  // The CLI's commands and what they load: every local import of cli.ts and
+  // src/commands except the one dashboard command (checked below, so a new
+  // import must be listed).
+  "commands/board.ts",
+  "commands/configure.ts",
+  "commands/control.ts",
+  "commands/doctor.ts",
+  "commands/evidence.ts",
+  "commands/init.ts",
+  "commands/migrate.ts",
+  "commands/pin.ts",
+  "commands/recover.ts",
+  "commands/shared.ts",
+  "commands/start.ts",
+  "commands/status.ts",
+  "commands/update.ts",
   "contracts.ts",
   "control.ts",
   "doctor-config.ts",
@@ -155,18 +169,19 @@ it("keeps the dashboard's message window out of core: nothing core reaches, tran
 });
 
 it("lists every command module the CLI loads, so a new import cannot slip past", () => {
-  const { specifiers } = dependencies(
-    readFileSync(join(src, "cli.ts"), "utf8"),
+  const modules = [join(src, "cli.ts"), ...files(join(src, "commands"))];
+  const local = modules.flatMap((file) =>
+    dependencies(readFileSync(file, "utf8"))
+      .specifiers.filter((s) => s.startsWith("."))
+      .map((s) => relative(src, resolve(dirname(file), s)))
+      .filter((s) => /\.(ts|mjs)$/.test(s)),
   );
-  const local = specifiers
-    .filter((s) => s.startsWith("./"))
-    .map((s) => s.slice(2))
-    .filter((s) => /\.(ts|mjs)$/.test(s));
+  const dashboard = ["commands/dashboard.ts", "engine/dashboard.ts"];
   const expected = [...new Set(CORE_ROOTS)];
   expect(
-    local.filter((s) => s !== "engine/dashboard.ts" && !expected.includes(s)),
+    local.filter((s) => !dashboard.includes(s) && !expected.includes(s)),
   ).toEqual([]);
-  expect(local).toContain("engine/dashboard.ts");
+  expect(local).toEqual(expect.arrayContaining(dashboard));
 });
 
 it("board.ts is the composition root and imports only the read model from the engine", () => {
