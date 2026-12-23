@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0](https://github.com/yorch/crewplane/compare/v0.10.0...v0.11.0) (2026-12-23)
+
+
+### Features
+
+* **supervisor:** keep a failed run's error output in a private log ([#48](https://github.com/yorch/crewplane/issues/48)) ([db014ed](https://github.com/yorch/crewplane/commit/db014edfe43d848d060390905203dd488a9fdc18))
+
+
+### Bug Fixes
+
+* **dashboard:** say what is cut, cancelled, not allowed or limited ([#47](https://github.com/yorch/crewplane/issues/47)) ([b8a4658](https://github.com/yorch/crewplane/commit/b8a4658ccae57b20b1fdee58cdda1f5c600f18c5))
+* harden recovery, controls and the dashboard after a full review; split the large modules ([#51](https://github.com/yorch/crewplane/issues/51)) ([7110678](https://github.com/yorch/crewplane/commit/711067817a2f0cd3c261a22eed5bd661b4661307))
+* harden the supervisor, CLI and dashboard after a full source review ([#44](https://github.com/yorch/crewplane/issues/44)) ([97f1bb5](https://github.com/yorch/crewplane/commit/97f1bb50e7c3c0884aab48c4e61c9abfdf2629f1))
+* keep operators in control without a board, a supervisor or a readable state ([#46](https://github.com/yorch/crewplane/issues/46)) ([8832fa8](https://github.com/yorch/crewplane/commit/8832fa8b07df26bd4a34811c4dabefbee835bc2a))
+* name setup mistakes, and show operators what to do next ([#49](https://github.com/yorch/crewplane/issues/49)) ([ee93c32](https://github.com/yorch/crewplane/commit/ee93c328c4503e7f0ead32358ad0de0e43e3c5fd))
+* say what went wrong, what is waiting and what changed ([#50](https://github.com/yorch/crewplane/issues/50)) ([1b0bf19](https://github.com/yorch/crewplane/commit/1b0bf19463c9f552fb406cbb109c9e5bccc3ab04))
+
 ## [0.10.0](https://github.com/yorch/crewplane/compare/v0.9.0...v0.10.0) (2026-11-28)
 
 
