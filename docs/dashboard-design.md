@@ -15,7 +15,7 @@ The reader is an engineer who runs several coding agents and keeps this page ope
 7. **One primary action per place**, in ink (`--accent-solid`). The rest are outlined buttons or links.
 8. **Both themes, both pointers, all widths.** Colours come only from `theme.css` tokens. Every control is at least 44px on a coarse pointer. Nothing scrolls sideways at 320px.
 
-B612 and B612 Mono are embedded (`fonts.css`); they were commissioned by Airbus for cockpit displays, so they stay legible at small sizes and keep `0/O` and `1/l/I` apart.
+B612 and Fira Mono are embedded (`fonts.css`). B612 was commissioned by Airbus for cockpit displays and stays legible at small sizes. Fira Mono has the same proportions and is used for identifiers, commits and commands; B612 Mono was tried and dropped because it leaves gaps after dots and hyphens.
 
 Style sheets: `fonts.css`, `theme.css` (tokens), `dashboard.css` (page, shell, shared components), one `styles/<area>.css` per view or area, `graph-renderer.css`, and `styles/print.css` last. A view changes only its own sheet; a rule that two views need belongs in `dashboard.css`.
 

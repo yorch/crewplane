@@ -4,7 +4,7 @@
 
 :root {
   --sans: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "B612 Mono", ui-monospace, Menlo, Consolas, monospace;
+  --mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * {
   box-sizing: border-box;

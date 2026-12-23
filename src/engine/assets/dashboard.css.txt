@@ -3,7 +3,7 @@
    The rules of the look are in docs/dashboard-design.md, "Visual language". */
 :root {
   --font-sans: "B612", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "B612 Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
   --radius: 4px;
   --radius-sm: 3px;
   font-family: var(--font-sans);

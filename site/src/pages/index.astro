@@ -365,13 +365,13 @@ crewplane stop        # lets current runs finish, then stops`}</code></pre>
       const player = document.getElementById("player");
       if (player) {
         // The player measures its columns once, so the font has to be there first.
-        await document.fonts.load('13px "B612 Mono"').catch(() => {});
+        await document.fonts.load('13px "Fira Mono"').catch(() => {});
         // Fitted to a phone, 104 columns would be too small to read: scroll instead.
         const narrow = matchMedia("(max-width: 700px)").matches;
         AsciinemaPlayer.create(player.dataset.src as string, player, {
           cols: 104, rows: 30, fit: narrow ? false : "width", theme: "crewplane", idleTimeLimit: 1.5,
           preload: true, terminalFontSize: narrow ? "11px" : "13px", poster: "npt:0:29",
-          terminalFontFamily: '"B612 Mono", ui-monospace, Menlo, Consolas, monospace',
+          terminalFontFamily: '"Fira Mono", ui-monospace, Menlo, Consolas, monospace',
         });
       }
 

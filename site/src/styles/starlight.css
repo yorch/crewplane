@@ -7,7 +7,7 @@
 :root[data-theme="light"],
 :root[data-theme="dark"] {
   --sl-font: "B612";
-  --sl-font-mono: "B612 Mono";
+  --sl-font-mono: "Fira Mono";
   --sl-color-white: var(--text);
   --sl-color-black: var(--bg);
   --sl-color-gray-1: var(--text);
