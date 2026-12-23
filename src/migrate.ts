@@ -198,11 +198,13 @@ export function processInfo(pid: number): ProcessInfo {
     /* no /proc: fall back to ps */
   }
   try {
-    const ps = (field: string) =>
+    const ps = (field: string, env = process.env) =>
       execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], {
         encoding: "utf8",
+        env,
       }).trim();
-    const start = Date.parse(ps("lstart"));
+    // The C locale: Date.parse reads only English month and day names.
+    const start = Date.parse(ps("lstart", { ...process.env, LC_ALL: "C" }));
     return {
       start: Number.isFinite(start) ? start : null,
       exe: ps("comm") || null,

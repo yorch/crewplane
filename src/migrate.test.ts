@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { controlDirectory } from "./control.ts";
 import {
   describeAdoption,
@@ -30,6 +30,7 @@ import {
   type MigrateOptions,
   migrateControl,
   type Owner,
+  processInfo,
   processOwner,
   registeredSupervisor,
   resolveControlTarget,
@@ -1466,5 +1467,30 @@ it("recognizes a real supervisor only when the registry timing and the executabl
   } finally {
     rmSync(file, { force: true });
     child.kill();
+  }
+});
+
+it("reads a start time from ps whatever the user's language is", () => {
+  const bin = mkdtempSync(join(tmpdir(), "crewplane-ps-"));
+  scratch.push(bin);
+  // No /proc entry exists for this PID, so the `ps` fallback is used.
+  writeFileSync(
+    join(bin, "ps"),
+    `#!/bin/sh
+case "$2" in
+lstart=) if [ "$LC_ALL" = C ]; then echo "Wed Dec 23 10:00:00 2026"; else echo "mer. 23 déc. 10:00:00 2026"; fi ;;
+*) echo crewplane ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+  vi.stubEnv("LC_ALL", "fr_FR.UTF-8");
+  try {
+    expect(processInfo(2147483647).start).toBe(
+      new Date(2026, 11, 23, 10).getTime(),
+    );
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
