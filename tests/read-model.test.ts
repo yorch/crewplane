@@ -135,26 +135,26 @@ it("isolates invalid graph display data and inherited Git context from board rea
         },
       );
     expect(scheduled().work.some((w) => w.task === "T1")).toBe(true);
-    // Persisted legacy display metadata can fail graph validation without losing the board.
-    mkdirSync(join(store, "messages"), { recursive: true });
+    // Persisted metadata can fail graph validation without losing the board: a
+    // second task has a status no release writes.
+    mkdirSync(join(store, "tasks/T2"), { recursive: true });
+    writeFileSync(join(root, "tasks/T2.md"), "\nOwner: inspector\n");
     writeFileSync(
-      join(store, "messages", "11111111-1111-4111-8111-111111111111.json"),
+      join(store, "tasks/T2/assignment.json"),
       JSON.stringify({
-        id: "11111111-1111-4111-8111-111111111111",
-        // No sender: a record the dashboard shows but the graph rejects. (A
-        // message without a usable time is not a message at all and is left
-        // out of the board's totals, so it cannot be the invalid input.)
-        from: "",
-        to: "captain",
-        kind: "update",
-        task: null,
-        replyTo: null,
+        task: "T2",
+        owner: "inspector",
+        baseCommit: "a".repeat(40),
         at: "2026-11-08T00:00:00Z",
-        text: "Synthetic legacy display",
+        text: "Synthetic",
       }),
     );
+    writeFileSync(
+      join(store, "tasks/T2/status.json"),
+      JSON.stringify({ state: "", at: "2026-11-08T00:00:00Z" }),
+    );
     view = await dashboardView(root);
-    expect(view.tasks).toHaveLength(1);
+    expect(view.tasks).toHaveLength(2);
     expect(view.graphCoverage.state).toBe("unavailable");
     expect(view.graphs.dependencies.nodes).toEqual([]);
     expect(scheduled().work.some((w) => w.task === "T1")).toBe(true);
