@@ -35,6 +35,7 @@ it("delivers synthetic dead/paused/mismatch faults visibly without controlling l
       signal: new AbortController().signal,
       notify: async () => {
         notices++;
+        return null;
       },
       requestRecovery: async () => {
         throw Error("Must not restart");
@@ -97,7 +98,7 @@ it("keeps failed rollout observable while protecting a live drain and intentiona
       readInput: async () => input,
       settings: { ...settings, startupGraceMs: 0 },
       signal: new AbortController().signal,
-      notify: async () => {},
+      notify: async () => null,
       requestRecovery: async () => {
         throw Error("Recovery disabled");
       },

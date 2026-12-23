@@ -1,22 +1,41 @@
 export type { Liveness } from "../../liveness.ts";
 
+import { sha256Hex } from "../../hash.ts";
 import type { Liveness } from "../../liveness.ts";
+
+/**
+ * Who can act on each fault. Every fault is shown in the dashboard and the
+ * notice file; only a "coordinator" one may also nudge the coordinator, because
+ * a nudge starts a paid run. "operator" faults need a person, and "none" is
+ * information only.
+ */
+const faultActor = {
+  "supervisor-dead": "operator",
+  "supervisor-stale": "operator",
+  "supervisor-unknown": "operator",
+  "heartbeat-unknown": "operator",
+  "config-mismatch": "operator",
+  "steering-stalled": "coordinator",
+  "coordinator-long-turn": "none",
+  "pause-failure": "operator",
+  "pause-unknown": "operator",
+  "operation-stalled": "operator",
+  "orphan-or-unknown-child": "operator",
+  "review-stalled": "coordinator",
+  "eligible-stalled": "coordinator",
+} as const satisfies Record<string, "coordinator" | "operator" | "none">;
 /** Codes that denote a fault worth surfacing; shared by delivery and the dashboard. */
-export const faultCodes: ReadonlySet<string> = new Set([
-  "supervisor-dead",
-  "supervisor-stale",
-  "supervisor-unknown",
-  "heartbeat-unknown",
-  "config-mismatch",
-  "steering-stalled",
-  "coordinator-long-turn",
-  "pause-failure",
-  "pause-unknown",
-  "operation-stalled",
-  "orphan-or-unknown-child",
-  "review-stalled",
-  "eligible-stalled",
-]);
+export const faultCodes: ReadonlySet<string> = new Set(Object.keys(faultActor));
+const nudgesCoordinator = (code: string) =>
+  Object.hasOwn(faultActor, code) &&
+  faultActor[code as keyof typeof faultActor] === "coordinator";
+/** The one text of every watchdog nudge; the supervisor recognises it by this. */
+export const watchdogNote =
+  "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.";
+/** How many nudged problems are remembered, so none is nudged twice. */
+const maxNudged = 128;
+/** The part of its time budget a coordinator run may use before it is "long". */
+const longTurnShare = 0.8;
 export interface WatchdogInput {
   availableSignals?: string[];
   version: 1;
@@ -47,11 +66,19 @@ export interface WatchdogInput {
       | "review";
     since: number | null;
     lastProgressAt: number | null;
+    /** The coordinator already asked about this and waits for the reply. */
+    awaitingReply?: boolean;
   }>;
   coordinator: {
     turnStartedAt: number | null;
     oldestUnhandledAt: number | null;
+    /** Time budget of one coordinator run; absent when it is not known. */
+    maxRunMs?: number;
+    /** Held, paused or disabled: a nudge could only wait. */
+    blocked?: boolean;
   };
+  /** Ids of recent nudges the supervisor consumed without applying them. */
+  droppedNudges?: string[];
   availableCapacity: number | null;
   lanePauses?: Array<{
     lane: string;
@@ -83,6 +110,12 @@ export interface WatchdogState {
   lastNoticeKey: string | null;
   restartAttempts: number;
   lastRecoveryAt: number | null;
+  /** When a nudge was last queued; `cooldownMs` is the least time between two. */
+  lastNudgeAt?: number | null;
+  /** Problems the coordinator was nudged about, most recently seen last. */
+  nudged?: string[];
+  /** The last nudge, forgotten again if the supervisor turns it down. */
+  lastNudge?: { id: string; problems: string[] };
 }
 export interface Observation {
   code: string;
@@ -92,6 +125,8 @@ export interface Observation {
 export interface WatchdogNotice {
   key: string;
   codes: string[];
+  /** New problems to nudge the coordinator about; absent when there are none. */
+  nudge?: string[];
 }
 export type Recovery = "none" | "escalate" | "request-restart";
 export interface WatchdogResult {
@@ -109,6 +144,38 @@ const live = (n: unknown): boolean =>
   ["alive", "dead", "unknown"].includes(n as string);
 const text = (n: unknown): boolean =>
   typeof n === "string" && /^[\w.:/-]{1,256}$/.test(n);
+/**
+ * One problem: what is wrong, where, and since when. The start time makes a
+ * problem that was solved and came back a new one, while one that is only
+ * unreadable or hidden for a while (a held lane, no free capacity, a restarted
+ * watchdog) is still the one already reported.
+ */
+const problem = (o: Observation) =>
+  `${o.code}:${sha256Hex(JSON.stringify([o.subject, o.since])).slice(0, 16)}`;
+const problemList = (n: unknown): boolean =>
+  Array.isArray(n) &&
+  n.length <= maxNudged &&
+  n.every(
+    (v) => typeof v === "string" && /^[a-z-]{1,40}:[a-f0-9]{16}$/.test(v),
+  );
+const nudgeId = (n: unknown): boolean =>
+  typeof n === "string" && /^[a-f0-9-]{36}$/.test(n);
+/** The state after a nudge about these problems was queued as command `id`. */
+export function recordNudge(
+  state: WatchdogState,
+  problems: string[],
+  id: string,
+  now: number,
+): WatchdogState {
+  // The same command again: it was still waiting and now covers these as well.
+  const earlier = state.lastNudge?.id === id ? state.lastNudge.problems : [];
+  return {
+    ...state,
+    lastNudgeAt: now,
+    nudged: [...(state.nudged ?? []), ...problems].slice(-maxNudged),
+    lastNudge: { id, problems: [...earlier, ...problems].slice(-maxNudged) },
+  };
+}
 const invalid = (): never => {
   throw new Error("Invalid watchdog input");
 };
@@ -154,7 +221,14 @@ export function evaluateWatchdog(
       ![
         input.coordinator.turnStartedAt,
         input.coordinator.oldestUnhandledAt,
-      ].every(nullableTime)
+      ].every(nullableTime) ||
+      (input.coordinator.maxRunMs !== undefined &&
+        !validTime(input.coordinator.maxRunMs)) ||
+      (input.coordinator.blocked !== undefined &&
+        typeof input.coordinator.blocked !== "boolean") ||
+      (input.droppedNudges !== undefined &&
+        (input.droppedNudges.length > 200 ||
+          !input.droppedNudges.every(nudgeId)))
     )
       invalid();
     if (
@@ -231,7 +305,14 @@ export function evaluateWatchdog(
           previous.lastNoticeKey === null ||
           (typeof previous.lastNoticeKey === "string" &&
             previous.lastNoticeKey.length <= 256)
-        ))
+        ) ||
+        !nullableTime(previous.lastNudgeAt ?? null) ||
+        (previous.nudged !== undefined && !problemList(previous.nudged)) ||
+        (previous.lastNudge !== undefined &&
+          !(
+            nudgeId(previous.lastNudge.id) &&
+            problemList(previous.lastNudge.problems)
+          )))
     )
       invalid();
   } catch {
@@ -251,6 +332,9 @@ export function evaluateWatchdog(
         lastNoticeKey: previous.lastNoticeKey,
         restartAttempts: previous.restartAttempts,
         lastRecoveryAt: clamp(previous.lastRecoveryAt),
+        lastNudgeAt: clamp(previous.lastNudgeAt ?? null),
+        nudged: previous.nudged ?? [],
+        ...(previous.lastNudge ? { lastNudge: previous.lastNudge } : {}),
       }
     : {
         version: 1,
@@ -261,14 +345,30 @@ export function evaluateWatchdog(
         lastNoticeKey: null,
         restartAttempts: 0,
         lastRecoveryAt: null,
+        lastNudgeAt: null,
+        nudged: [],
       };
+  // A nudge the supervisor turned down (queued for an earlier generation, say)
+  // never reached the coordinator: its problems are due again.
+  const dropped = state.lastNudge;
+  if (dropped && input.droppedNudges?.includes(dropped.id)) {
+    state.nudged = (state.nudged ?? []).filter(
+      (entry) => !dropped.problems.includes(entry),
+    );
+    state.lastNudgeAt = null;
+    delete state.lastNudge;
+  }
   const observations: Observation[] = [];
   const actionableCodes = new Set<string>();
+  const problems = new Set<string>();
   const add = (
     code: string,
     subject: string | null = null,
     since: number | null = null,
+    nudge = true,
   ) => {
+    if (nudge && nudgesCoordinator(code))
+      problems.add(problem({ code, subject, since }));
     // Summary health must include every fixed fault code even when bounded
     // detail records have already filled with legitimate queue waits.
     if (
@@ -333,12 +433,18 @@ export function evaluateWatchdog(
           q.state === "review" ? "review-stalled" : "eligible-stalled",
           q.id,
           waitingSince,
+          q.awaitingReply !== true,
         );
     }
     if (old(input.coordinator.oldestUnhandledAt))
       add("steering-stalled", null, input.coordinator.oldestUnhandledAt);
-    if (old(input.coordinator.turnStartedAt))
-      add("coordinator-long-turn", null, input.coordinator.turnStartedAt);
+    const { turnStartedAt, maxRunMs } = input.coordinator;
+    if (
+      turnStartedAt !== null &&
+      input.now - turnStartedAt >=
+        (maxRunMs === undefined ? settings.stallMs : maxRunMs * longTurnShare)
+    )
+      add("coordinator-long-turn", null, turnStartedAt);
     for (const p of input.lanePauses ?? []) add(`pause-${p.reason}`, p.lane);
     for (const p of input.pendingOperations ?? [])
       if (p.state !== "handled" && old(p.requestedAt))
@@ -346,11 +452,27 @@ export function evaluateWatchdog(
   }
   const codes = [...actionableCodes].sort();
   const key = codes.join(",").slice(0, 256);
-  const notice =
-    codes.length > 0 &&
-    (state.lastNoticeAt === null ||
-      input.now - state.lastNoticeAt >= settings.cooldownMs)
-      ? { key, codes }
+  const cooledDown = (at: number | null | undefined) =>
+    at === null || at === undefined || input.now - at >= settings.cooldownMs;
+  const known = state.nudged ?? [];
+  const unreported = [...problems].filter((entry) => !known.includes(entry));
+  // Problems still present move to the end, so the bound drops old ones first.
+  state.nudged = [
+    ...known.filter((entry) => !problems.has(entry)),
+    ...known.filter((entry) => problems.has(entry)),
+  ];
+  // Without a healthy supervisor and a coordinator free to run, a nudge would
+  // only wait. The problems stay unreported and are nudged once that changes.
+  const reachable =
+    input.supervisor.alive === "alive" &&
+    input.supervisor.heartbeatAt !== null &&
+    !old(input.supervisor.heartbeatAt) &&
+    input.coordinator.blocked !== true;
+  const nudge =
+    unreported.length > 0 && reachable && cooledDown(state.lastNudgeAt);
+  const notice: WatchdogNotice | null =
+    codes.length > 0 && (nudge || cooledDown(state.lastNoticeAt))
+      ? { key, codes, ...(nudge ? { nudge: unreported } : {}) }
       : null;
   let recovery: Recovery = codes.length ? "escalate" : "none";
   const backoff = Math.min(

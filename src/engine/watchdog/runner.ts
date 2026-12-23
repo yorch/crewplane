@@ -19,8 +19,10 @@ import {
   faultCodes,
   type Liveness,
   type WatchdogInput,
+  type WatchdogNotice,
   type WatchdogResult,
   type WatchdogSettings,
+  watchdogNote,
 } from "./policy.ts";
 import { checkWatchdog, startWatchdog } from "./service.ts";
 
@@ -138,6 +140,17 @@ const queueState = (
     return "config";
   return null;
 };
+/** Nudges the supervisor consumed but refused or found stale. */
+const droppedNudges = (log: unknown): string[] =>
+  (Array.isArray(log) ? log.slice(-200) : []).flatMap((value) => {
+    const entry = object(value);
+    return entry?.action === "nudge" &&
+      typeof entry.id === "string" &&
+      queueFileName.test(`${entry.id}.json`) &&
+      !["applied", "noop"].includes(entry.outcome as string)
+      ? [entry.id]
+      : [];
+  });
 export async function readHealth(
   control: string,
   now = Date.now(),
@@ -180,6 +193,12 @@ export async function readHealth(
   // `pause --all` holds every lane while the queue still shows work as ready.
   const instanceHeld = state?.instanceHeld === true;
   const coordinatorHeld = instanceHeld || held?.includes(coordinator) === true;
+  const coordinatorRecord = latest.get(coordinator);
+  const coordinatorConfig = object(
+    object(object(config)?.lanes)?.[coordinator],
+  );
+  const runMinutes =
+    coordinatorConfig?.maxRunMinutes ?? object(config)?.maxRunMinutes;
   const pid = pidValue(state?.pid);
   const supervisorAlive = observe(pid);
   let disk: string | null = null;
@@ -280,6 +299,9 @@ export async function readHealth(
       state: coordinatorHeld ? "hold" : (blocked?.state ?? "review"),
       since: oldestReady,
       lastProgressAt: oldestReady,
+      ...(coordinatorRecord?.waitingForEvent === true
+        ? { awaitingReply: true }
+        : {}),
     });
   }
   queue.push(...projected.slice(0, 64 - queue.length));
@@ -378,7 +400,15 @@ export async function readHealth(
       oldestUnhandledAt: coordinatorHeld
         ? null
         : instant(attention?.oldestUnhandledAt),
+      ...(typeof runMinutes === "number" && runMinutes > 0
+        ? { maxRunMs: runMinutes * 60000 }
+        : {}),
+      blocked:
+        coordinatorHeld ||
+        coordinatorRecord?.status === "paused" ||
+        coordinatorConfig?.enabled !== true,
     },
+    droppedNudges: droppedNudges(state?.controlLog),
     availableCapacity,
     lanePauses: instanceHeld
       ? [
@@ -418,28 +448,32 @@ export const settings: WatchdogSettings = {
   maxBackoffMs: 3600000,
   recoveryEnabled: false,
 };
-const noticeText =
-  "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.";
-/** Whether an earlier watchdog nudge is still waiting for the supervisor. */
-async function noticeQueued(directory: string, consumed: unknown) {
+/** The id of an earlier watchdog nudge still waiting for the supervisor. */
+async function queuedNudge(directory: string, consumed: unknown) {
   const done = new Set(Array.isArray(consumed) ? consumed : []);
   const files = (await readdir(directory)).filter(
     (name) => queueFileName.test(name) && !done.has(name),
   );
   for (const file of files.slice(0, 1000)) {
     const value = object(await privateJson(join(directory, file), 65536));
-    if (value?.action === "nudge" && value.text === noticeText) return true;
+    if (value?.action === "nudge" && value.text === watchdogNote)
+      return file.slice(0, -5);
   }
-  return false;
+  return null;
 }
+/**
+ * Writes the notice file and, when the notice names new problems, queues one
+ * nudge for the coordinator. Resolves to the id of the nudge that will tell it
+ * about them, or null when none could be queued.
+ */
 export async function deliverNotice(
   control: string,
-  notice: { key: string; codes: string[] },
-) {
+  notice: WatchdogNotice,
+): Promise<string | null> {
   const codes = [
     ...new Set(notice.codes.filter((code) => faultCodes.has(code))),
   ].sort();
-  if (!codes.length) return;
+  if (!codes.length) return null;
   const safeDirectory = async (path: string) => {
     await durableMkdir(path);
     const st = await lstat(path);
@@ -456,7 +490,8 @@ export async function deliverNotice(
     key: codes.join(","),
     codes,
   });
-  // A notice is a bounded informational wake-up, never a retry, acceptance,
+  if (!notice.nudge?.length) return null;
+  // A nudge is a bounded informational wake-up, never a retry, acceptance,
   // budget increase, service restart, or override of an intentional stop/hold.
   const intent = object(await privateJson(join(control, "desired.json")));
   const state = object(await privateJson(join(control, "state.json")));
@@ -465,20 +500,23 @@ export async function deliverNotice(
     state?.running !== true ||
     typeof state.generation !== "string"
   )
-    return;
+    return null;
   await safeDirectory(control);
   await safeDirectory(join(control, "commands"));
   // A dead or hung supervisor consumes nothing: one pending nudge is enough.
-  if (await noticeQueued(join(control, "commands"), state.commands)) return;
-  await atomicNotice(join(control, "commands", `${randomUUID()}.json`), {
+  const waiting = await queuedNudge(join(control, "commands"), state.commands);
+  if (waiting) return waiting;
+  const id = randomUUID();
+  await atomicNotice(join(control, "commands", `${id}.json`), {
     action: "nudge",
     generation: state.generation,
     lane: coordinatorOf(
       (await privateJson(join(control, "config.json"))) as Config,
     ),
     at: new Date().toISOString(),
-    text: noticeText,
+    text: watchdogNote,
   });
+  return id;
 }
 export async function watchdogMain(
   args = process.argv.slice(2),
@@ -510,8 +548,7 @@ export async function watchdogMain(
     settings,
     signal: controller.signal,
     readInput: () => readHealth(control),
-    notify: (notice: { key: string; codes: string[] }) =>
-      deliverNotice(control, notice),
+    notify: (notice: WatchdogNotice) => deliverNotice(control, notice),
     requestRecovery: async () => {
       throw Error("Notice-only runner cannot restart supervisor");
     },

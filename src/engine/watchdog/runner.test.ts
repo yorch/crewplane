@@ -56,7 +56,7 @@ it("projects private health without raw notices, tolerates missing config and ch
       settings,
       signal: new AbortController().signal,
       readInput: async () => input,
-      notify: async () => {},
+      notify: async () => null,
       requestRecovery: async () => {
         recoveryCalls++;
       },
@@ -537,6 +537,7 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
     await deliverNotice(store, {
       key: "PRIVATE_SENTINEL",
       codes: ["eligible-stalled", "PRIVATE_SENTINEL"],
+      nudge: ["new"],
     });
     expect(
       await readFile(join(store, "watchdog/notice.json"), "utf8"),
@@ -552,7 +553,14 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
       JSON.stringify({ running: true, generation: "test-generation" }),
       { mode: 0o600 },
     );
+    // Without a new problem only the notice file is written.
     await deliverNotice(store, { key: "ignored", codes: ["eligible-stalled"] });
+    await expect(readdir(join(store, "commands"))).rejects.toThrow();
+    await deliverNotice(store, {
+      key: "ignored",
+      codes: ["eligible-stalled"],
+      nudge: ["new"],
+    });
     const files = await readdir(join(store, "commands"));
     expect(files).toHaveLength(1);
     const command = JSON.parse(
@@ -564,7 +572,11 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
     await mkdir(join(store, "outside"));
     await symlink(join(store, "outside"), join(store, "commands"));
     await expect(
-      deliverNotice(store, { key: "ignored", codes: ["eligible-stalled"] }),
+      deliverNotice(store, {
+        key: "ignored",
+        codes: ["eligible-stalled"],
+        nudge: ["new"],
+      }),
     ).rejects.toThrow("Unsafe");
     expect(await readdir(join(store, "outside"))).toEqual([]);
   } finally {
@@ -900,9 +912,9 @@ it("does not queue another nudge while its last one is still pending", async () 
       await writeFile(join(store, name), JSON.stringify(value), {
         mode: 0o600,
       });
-    const notice = { key: "k", codes: ["supervisor-dead"] };
-    await deliverNotice(store, notice);
-    await deliverNotice(store, notice);
+    const notice = { key: "k", codes: ["eligible-stalled"], nudge: ["new"] };
+    const id = await deliverNotice(store, notice);
+    expect(await deliverNotice(store, notice)).toBe(id);
     const commands = join(store, "commands");
     const files = await readdir(commands);
     expect(files).toHaveLength(1);
@@ -969,6 +981,148 @@ it("says what `watchdog once` found, or why it did not check", async () => {
     ]);
   } finally {
     log.mockRestore();
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("runs the coordinator once for a fault that stays 6 hours, and never for one only the operator can fix", async () => {
+  const { deliverNotice } = await import("./runner.ts");
+  const { readdir } = await import("node:fs/promises");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-6h-"));
+  const iso = (at: number) => new Date(at).toISOString();
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  let now = 86_400_000;
+  const began = now;
+  const paused = (lane: string) => ({
+    lane,
+    status: "paused",
+    pauseKind: "failure",
+    startedAt: iso(began - 60000),
+    finishedAt: iso(began),
+  });
+  const row = (task: string) => ({
+    key: `builder:${task}`,
+    lane: "builder",
+    taskId: task,
+    status: "eligible",
+    reason: "ELIGIBLE",
+    components: { enqueue: began },
+  });
+  const nudges: number[] = [];
+  const consumed: Array<Record<string, string>> = [];
+  /** One supervisor scan and one watchdog check, every 3 minutes. */
+  const hours = async (
+    count: number,
+    records: Record<string, unknown>,
+    queue: unknown[],
+    outcome = "applied",
+  ) => {
+    for (const end = now + count * 3_600_000; now < end; now += 180000) {
+      const commands = join(store, "commands");
+      for (const file of await readdir(commands).catch(() => [])) {
+        nudges.push(now);
+        consumed.push({ id: file.slice(0, -5), action: "nudge", outcome });
+        await rm(join(commands, file));
+      }
+      await put("state.json", {
+        pid: process.pid,
+        running: true,
+        generation: "g",
+        checkedAt: iso(now),
+        held: [],
+        commands: consumed.map((entry) => `${entry.id}.json`),
+        controlLog: consumed,
+        scheduling: { maxParallel: 2 },
+        records,
+        queue: { version: 1, queue },
+        attention: {
+          oldestUnhandledAt: null,
+          planningSince: null,
+          backlog: 0,
+          oldestReadyAt: null,
+        },
+      });
+      await checkWatchdog({
+        directory: join(store, "watchdog"),
+        settings,
+        readInput: () => readHealth(store, now, () => "alive"),
+        notify: (notice) => deliverNotice(store, notice),
+        requestRecovery: async () => {},
+        signal: new AbortController().signal,
+        clock: { now: () => now, sleep: async () => {} },
+      });
+    }
+  };
+  try {
+    await put("desired.json", { desiredRunning: true });
+    await put("config.json", { lanes: { coordinator: { enabled: true } } });
+    await hours(2, { b: paused("builder") }, []);
+    expect(nudges).toEqual([]);
+    const latest = JSON.parse(
+      await readFile(join(store, "watchdog/latest.json"), "utf8"),
+    );
+    expect(latest.codes).toEqual(["pause-failure"]);
+    expect(
+      JSON.parse(await readFile(join(store, "watchdog/notice.json"), "utf8"))
+        .codes,
+    ).toEqual(["pause-failure"]);
+    // Work that could start but does not: one nudge, then silence.
+    await hours(6, { b: paused("other") }, [row("CP-1")]);
+    expect(nudges).toHaveLength(1);
+    // A second lane failing is the operator's; a second stalled task is not.
+    await hours(1, { b: paused("other"), c: paused("third") }, [row("CP-1")]);
+    expect(nudges).toHaveLength(1);
+    // Turned down by the supervisor, so sent again, until it is applied.
+    await hours(0.5, {}, [row("CP-1"), row("CP-2")], "stale");
+    const turnedDown = nudges.length;
+    expect(turnedDown).toBeGreaterThan(1);
+    await hours(1, {}, [row("CP-1"), row("CP-2")]);
+    expect(nudges.length - turnedDown).toBeLessThanOrEqual(1);
+    // The paused coordinator is not nudged; it is once it can run again.
+    const before = nudges.length;
+    const queue = [row("CP-1"), row("CP-2"), row("CP-3")];
+    await hours(1, { a: paused("coordinator") }, queue);
+    expect(nudges).toHaveLength(before);
+    await hours(1, {}, queue);
+    expect(nudges).toHaveLength(before + 1);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+}, 90000);
+
+it("reads the coordinator's own time budget and whether a nudge can reach it", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-budget-"));
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  const coordinator = async (lane: unknown, state: object = {}) => {
+    await put("config.json", {
+      maxRunMinutes: 45,
+      lanes: { coordinator: lane },
+    });
+    await put("state.json", { held: [], records: {}, ...state });
+    return (await readHealth(store, 900000)).coordinator;
+  };
+  try {
+    expect(await coordinator({ enabled: true })).toMatchObject({
+      maxRunMs: 2_700_000,
+      blocked: false,
+    });
+    expect(
+      await coordinator({ enabled: true, maxRunMinutes: 20 }),
+    ).toMatchObject({ maxRunMs: 1_200_000 });
+    expect(await coordinator({ enabled: false })).toMatchObject({
+      blocked: true,
+    });
+    for (const state of [
+      { held: ["coordinator"] },
+      { instanceHeld: true },
+      { records: { c: { lane: "coordinator", status: "paused" } } },
+    ])
+      expect(await coordinator({ enabled: true }, state)).toMatchObject({
+        blocked: true,
+      });
+  } finally {
     await rm(store, { recursive: true, force: true });
   }
 });

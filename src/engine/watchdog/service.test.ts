@@ -63,7 +63,7 @@ async function setup() {
     directory: await directory(),
     settings,
     readInput: async () => snapshot(now),
-    notify: vi.fn(async () => {}),
+    notify: vi.fn(async () => null),
     requestRecovery: vi.fn(async () => {}),
     signal: controller.signal,
     clock: {
@@ -393,6 +393,7 @@ describe("private watchdog service", () => {
     };
     options.notify = vi.fn(async () => {
       advance(4000);
+      return null;
     });
     const clock = options.clock;
     if (!clock) throw new Error("Missing fixture clock");

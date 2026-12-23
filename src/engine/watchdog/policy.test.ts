@@ -4,7 +4,7 @@ import type {
   WatchdogSettings,
   WatchdogState,
 } from "./policy.ts";
-import { evaluateWatchdog } from "./policy.ts";
+import { evaluateWatchdog, faultCodes, recordNudge } from "./policy.ts";
 
 const settings: WatchdogSettings = {
   version: 1,
@@ -327,7 +327,12 @@ describe("watchdog independent expectations", () => {
     expect(
       evaluateWatchdog(
         { ...input, now: input.now + 180000 },
-        result.state,
+        recordNudge(
+          result.state,
+          result.notice?.nudge ?? [],
+          "00000000-0000-4000-8000-000000000001",
+          input.now,
+        ),
         settings,
       ).notice,
     ).toBeNull();
@@ -363,4 +368,218 @@ describe("watchdog independent expectations", () => {
       });
     },
   );
+});
+
+describe("nudging once per problem", () => {
+  const id = (n: number) =>
+    `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  /** Runs checks 3 minutes apart; every offered nudge is delivered. */
+  function watch() {
+    let state = prior();
+    let now = 7200000;
+    let sent = 0;
+    return {
+      now: () => now,
+      sent: () => sent,
+      check: (
+        change: (input: WatchdogInput) => void = () => {},
+        delivered = true,
+      ) => {
+        const input = fixture(now);
+        input.availableCapacity = 1;
+        change(input);
+        const result = evaluateWatchdog(input, state, settings);
+        state = JSON.parse(JSON.stringify(result.state));
+        const nudge = result.notice?.nudge;
+        if (nudge && delivered)
+          state = recordNudge(state, nudge, id(++sent), now);
+        now += 180000;
+        return nudge?.map((entry) => entry.split(":")[0]) ?? [];
+      },
+      restart: () => {
+        state = { ...state, startedAt: now };
+      },
+    };
+  }
+  const stalled =
+    (...jobs: Array<[string, number]>) =>
+    (input: WatchdogInput) => {
+      input.queue = jobs.map(([job, since]) => ({
+        id: job,
+        lane: "B",
+        state: "eligible",
+        since,
+        lastProgressAt: null,
+      }));
+    };
+  it.each([
+    ["supervisor-dead", (i) => (i.supervisor.alive = "dead")],
+    ["supervisor-stale", (i) => (i.supervisor.heartbeatAt = 0)],
+    ["supervisor-unknown", (i) => (i.supervisor.alive = "unknown")],
+    ["heartbeat-unknown", (i) => (i.supervisor.heartbeatAt = null)],
+    ["config-mismatch", (i) => (i.config.disk = "other")],
+    ["coordinator-long-turn", (i) => (i.coordinator.turnStartedAt = 0)],
+    [
+      "pause-failure",
+      (i) => (i.lanePauses = [{ lane: "B", reason: "failure" }]),
+    ],
+    [
+      "pause-unknown",
+      (i) => (i.lanePauses = [{ lane: "B", reason: "unknown" }]),
+    ],
+    [
+      "operation-stalled",
+      (i) =>
+        (i.pendingOperations = [
+          { id: "r", kind: "rollout", state: "queued", requestedAt: 0 },
+        ]),
+    ],
+    [
+      "orphan-or-unknown-child",
+      (i) => (i.children = [{ pid: 9, alive: "alive", retained: true }]),
+    ],
+  ] as Array<[string, (input: WatchdogInput) => unknown]>)(
+    "reports %s without ever nudging the coordinator",
+    (code, change) => {
+      const result = evaluateWatchdog(
+        (() => {
+          const input = fixture();
+          change(input);
+          return input;
+        })(),
+        prior(),
+        settings,
+      );
+      expect(result.notice).toEqual({ key: code, codes: [code] });
+      expect(faultCodes.has(code)).toBe(true);
+    },
+  );
+  it("nudges again for a second problem of the same kind, not when one ends", () => {
+    const w = watch();
+    expect(w.check(stalled(["a", 0]))).toEqual(["eligible-stalled"]);
+    for (let i = 0; i < 5; i++) expect(w.check(stalled(["a", 0]))).toEqual([]);
+    expect(w.check(stalled(["a", 0], ["b", 0]))).toEqual(["eligible-stalled"]);
+    for (let i = 0; i < 5; i++) expect(w.check(stalled(["b", 0]))).toEqual([]);
+    expect(w.sent()).toBe(2);
+  });
+  it("treats a problem that was solved and came back as new", () => {
+    const w = watch();
+    w.check(stalled(["a", 0]));
+    for (let i = 0; i < 4; i++) w.check();
+    expect(w.check(stalled(["a", w.now() - 360000]))).toHaveLength(1);
+  });
+  it("does not take a hidden or unreadable problem for a solved one", () => {
+    const w = watch();
+    w.check(stalled(["a", 0]));
+    // Unreadable state, no free capacity, a restart's grace, a stopped project.
+    const hidden: Array<(input: WatchdogInput) => void> = [
+      (input) => {
+        input.supervisor = {
+          pid: null,
+          alive: "unknown",
+          heartbeatAt: null,
+          draining: false,
+        };
+        input.availableCapacity = null;
+        input.availableSignals = [];
+      },
+      (input) => {
+        stalled(["a", 0])(input);
+        input.availableCapacity = 0;
+      },
+      (input) => {
+        input.desiredRunning = null;
+      },
+    ];
+    for (const change of hidden) {
+      w.check(change);
+      w.check(change);
+    }
+    w.restart();
+    for (let i = 0; i < 6; i++) expect(w.check(stalled(["a", 0]))).toEqual([]);
+    expect(w.sent()).toBe(1);
+  });
+  it("keeps offering a nudge until one is delivered", () => {
+    const w = watch();
+    for (let i = 0; i < 3; i++)
+      expect(w.check(stalled(["a", 0]), false)).toHaveLength(1);
+    expect(w.check(stalled(["a", 0]))).toHaveLength(1);
+    expect(w.check(stalled(["a", 0]))).toEqual([]);
+  });
+  it("offers the nudge again when the supervisor turned it down", () => {
+    const w = watch();
+    w.check(stalled(["a", 0]));
+    const log = (input: WatchdogInput) => {
+      stalled(["a", 0])(input);
+      input.droppedNudges = [id(1)];
+    };
+    expect(w.check(log)).toHaveLength(1);
+    for (let i = 0; i < 5; i++) expect(w.check(log)).toEqual([]);
+  });
+  it("covers new problems with a nudge that is still waiting, and retries both if it is dropped", () => {
+    const first = recordNudge(
+      prior(),
+      ["eligible-stalled:0000000000000001"],
+      id(1),
+      1,
+    );
+    const both = recordNudge(
+      first,
+      ["eligible-stalled:0000000000000002"],
+      id(1),
+      2,
+    );
+    const input = fixture();
+    input.droppedNudges = [id(1)];
+    expect(evaluateWatchdog(input, both, settings).state.nudged).toEqual([]);
+  });
+  it("holds the nudge while the coordinator cannot run or waits for a reply", () => {
+    const w = watch();
+    for (let i = 0; i < 3; i++)
+      expect(
+        w.check((input) => {
+          stalled(["a", 0])(input);
+          input.coordinator.blocked = true;
+        }),
+      ).toEqual([]);
+    expect(w.check(stalled(["a", 0]))).toHaveLength(1);
+    const review = (awaitingReply: boolean) => (input: WatchdogInput) => {
+      input.queue = [
+        {
+          id: "coordinator:disposition",
+          lane: "coordinator",
+          state: "review",
+          since: 0,
+          lastProgressAt: 0,
+          awaitingReply,
+        },
+      ];
+    };
+    for (let i = 0; i < 5; i++) expect(w.check(review(true))).toEqual([]);
+    expect(w.check(review(false))).toEqual(["review-stalled"]);
+  });
+  it("bounds remembered problems without forgetting one still present", () => {
+    const w = watch();
+    w.check(stalled(["a", 0]));
+    for (let i = 0; i < 40; i++)
+      for (let j = 0; j < 3; j++)
+        w.check(
+          stalled(
+            ["a", 0],
+            ...Array.from({ length: 8 }, (_, k): [string, number] => [
+              `${i}-${k}`,
+              0,
+            ]),
+          ),
+        );
+    expect(w.sent()).toBe(41);
+  });
+  it("calls a coordinator run long from 80% of its own time budget", () => {
+    const input = fixture();
+    input.coordinator = { turnStartedAt: 0, oldestUnhandledAt: null };
+    input.coordinator.maxRunMs = 1125001;
+    expect(codes(input)).toEqual([]);
+    input.coordinator.maxRunMs = 1125000;
+    expect(codes(input)).toEqual(["coordinator-long-turn"]);
+  });
 });
