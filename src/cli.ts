@@ -1651,7 +1651,7 @@ async function main() {
       );
     }
     throw new Error(
-      "Use evidence list|create|append|manifest; see docs/USAGE.md for metadata contracts",
+      "Use evidence list|create|append|manifest with the options each takes; run crewplane evidence --help",
     );
   }
   if (command === "monitor") return monitorMain(rest, root);

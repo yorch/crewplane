@@ -45,8 +45,14 @@ Usage: crewplane [--project PATH] COMMAND
   dashboard [--port PORT] [--controls true]
                                Serve the dashboard on loopback (default 4310); read-only
                                unless --controls true enables token-guarded controls
-  evidence list|create|append|manifest  Manage bounded screenshot/video artifacts
-  monitor [--once|--status]     Observe task progress and unanswered messages
+  evidence list [--task ID]     List bounded screenshot/video evidence runs
+  evidence create --input FILE  Start a run from a metadata JSON file
+  evidence append --run ID --input FILE --file PATH
+                               Add one artifact and its metadata to a run
+  evidence manifest --run ID    Show one run and its artifacts
+  monitor [--once|--status] [--interval SECONDS] [--stale-minutes N]
+        [--unanswered-minutes N]
+                               Observe task progress and unanswered messages
   watchdog start|once|status    Independent notice-only health observer
   migrate [--dry-run | --accept-config DIGEST | --discard-legacy [--ignore-pid PID] | --rebind]
                                Move legacy in-store supervisor state to the private control directory
