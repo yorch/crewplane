@@ -16,6 +16,10 @@ export function checkAge(checkedAt: unknown, now: number) {
   };
 }
 
+/**
+ * The last check as the dashboard shows it. It goes into the snapshot, which is
+ * sent again whenever its content changes, so it must not hold a running clock.
+ */
 export async function watchdogHealth(control: string, now = Date.now()) {
   try {
     checkControlDirectory(control);
@@ -78,7 +82,7 @@ export async function watchdogHealth(control: string, now = Date.now()) {
     return {
       state: age.stale ? "stale" : codes.length ? "alert" : "observing",
       // `codes` of a stale check were true then and may be over.
-      ...age,
+      stale: age.stale,
       checkedAt: new Date(v.checkedAt).toISOString(),
       nextCheck: new Date(v.nextCheck).toISOString(),
       codes: [...new Set(codes)],
@@ -98,7 +102,6 @@ export async function watchdogHealth(control: string, now = Date.now()) {
     return {
       state: "unavailable",
       stale: false,
-      ageSeconds: null,
       checkedAt: null,
       nextCheck: null,
       codes: [] as string[],

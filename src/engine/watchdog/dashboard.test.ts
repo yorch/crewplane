@@ -216,14 +216,16 @@ it("says a check from a stopped watchdog is stale, on the dashboard and in statu
     expect(await watchdogHealth(store, checkedAt + 86_400_000)).toMatchObject({
       state: "stale",
       stale: true,
-      ageSeconds: 86400,
       codes: ["pause-failure"],
     });
     expect(await watchdogHealth(store, checkedAt + 60000)).toMatchObject({
       state: "alert",
       stale: false,
-      ageSeconds: 60,
     });
+    // An unchanged check reads the same later on, or every snapshot would differ.
+    expect(await watchdogHealth(store, checkedAt + 61000)).toEqual(
+      await watchdogHealth(store, checkedAt + 60000),
+    );
     await watchdogMain(["status"], { control: store });
     const printed = JSON.parse(log.mock.calls[0]?.[0] as string);
     expect(printed).toMatchObject({ checkedAt, stale: true });

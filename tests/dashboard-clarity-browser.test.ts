@@ -508,7 +508,6 @@ it("a stale watchdog check does not report its old findings as current", async (
       watchdog: {
         state: "stale",
         stale: true,
-        ageSeconds: 7200,
         checkedAt: "2026-11-01T00:00:00.000Z",
         nextCheck: "2026-11-01T00:03:00.000Z",
         codes: ["review-stalled"],
