@@ -934,7 +934,9 @@ describe("no supervisor", () => {
         warning: string;
       };
       expect(answer.supervisor).toBe("not-running");
-      expect(answer.warning).toContain("refused as stale by the next start");
+      expect(answer.warning).toContain("refused as out of date");
+      // What to do next, in the terms of the page and the terminal.
+      expect(answer.warning).toContain("Run crewplane start, then send the");
       expect(queued()[0]?.value.generation).toBe("gen-current");
       expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(before);
       expect(readdirSync(dir)).not.toContain("desired.json");

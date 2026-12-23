@@ -362,8 +362,12 @@ export function createDashboard(
             running
               ? ""
               : value.action === "pause"
-                ? "No supervisor is running; the pause applies when a supervisor starts."
-                : `No supervisor is running; this ${value.action} is bound to the current generation and will be refused as stale by the next start.`,
+                ? "No supervisor is running; the pause applies when a supervisor starts. Run crewplane start when you want agents to work again."
+                : `No supervisor is running, so this ${value.action} will be refused as out of date when one starts. ${
+                    halting
+                      ? "There is no supervisor for it to act on."
+                      : `Run crewplane start, then send the ${value.action} again.`
+                  }`,
             target.warning ?? "",
           ]
             .filter(Boolean)
