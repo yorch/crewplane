@@ -256,7 +256,14 @@ export function createMessageReader(
     open: options.fs?.open ?? open,
   };
   const directory = join(store, "messages");
-  type Cached = { signature: string; loadedAt: number; list: Message[] };
+  type Cached = {
+    signature: string;
+    /** When the read began (what `settleMs` is measured from). */
+    startedAt: number;
+    /** When it ended (what `ttlMs` is measured from, however long it took). */
+    loadedAt: number;
+    list: Message[];
+  };
   let cached: Cached | null = null;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -344,7 +351,7 @@ export function createMessageReader(
     list.sort(compareMessages);
     answeredElsewhere.set(list, elsewhere);
     if (!disposed) {
-      const mine: Cached = { signature, loadedAt: startedAt, list };
+      const mine: Cached = { signature, startedAt, loadedAt: now(), list };
       cached = mine;
       clearTimeout(releaseTimer);
       releaseTimer = setTimeout(() => {
@@ -413,7 +420,7 @@ export function createMessageReader(
         cached &&
         cached.signature === signature &&
         now() - cached.loadedAt < ttlMs &&
-        cached.loadedAt - mtimeMs >= settleMs
+        cached.startedAt - mtimeMs >= settleMs
       )
         return cached.list;
       let pending: Promise<Message[]>;
