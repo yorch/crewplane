@@ -148,7 +148,7 @@ export async function drainAfterFault(ctx: Supervisor) {
       if (isStale(ctx, c)) continue;
       const at = c.at ?? new Date().toISOString();
       if (c.action === "cancel") {
-        const result = cancelled(cancelRuns(ctx, cancelTargets(c)), c);
+        const result = cancelled(ctx, cancelRuns(ctx, cancelTargets(c)), c);
         await settleCommand(
           ctx,
           file,

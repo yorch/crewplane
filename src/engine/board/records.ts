@@ -69,13 +69,13 @@ const release = "then `crewplane resume --all true`";
  */
 const repairs: Record<string, (task: string) => string> = {
   "assignment.json": (task) =>
-    `Otherwise hold the agents (${hold}), ${setAside}, assign ${task} again to the same owner with \`crewplane agents assign\`, ${release}. Open requests about ${task} have to be sent again`,
+    `Otherwise hold the agents (${hold}), ${setAside}, assign ${task} again to the same owner with \`crewplane agents assign\`, ${release}. An owner that has another active task has to finish that first. Open requests about ${task} have to be sent again`,
   "claim.json": (task) =>
-    `Otherwise hold the agents (${hold}), wait until no agent runs on ${task}, ${setAside} and have the owner claim ${task} again from the same worktree (\`crewplane agents claim\`), ${release}`,
+    `Otherwise hold the agents (${hold}), wait until no agent runs on ${task}, ${setAside} and have the owner claim ${task} again from the same worktree (\`crewplane agents claim\`), ${release}. An owner that has another active task has to finish that first`,
   "status.json": (task) =>
     `Otherwise hold the agents (${hold}), wait until no agent runs on ${task}, ${setAside} and have the owner report ${task} again from its worktree (\`crewplane agents status\`), ${release}. The last report is also in the messages`,
   "accepted.json": (task) =>
-    `Do not just remove it: ${task} would count as unfinished and an agent could start it again. Without a backup, hold the agents (${hold}), ${setAside}, have the coordinator accept ${task} again (\`crewplane agents accept\`), ${release}`,
+    `Do not just remove it: ${task} would count as unfinished and an agent could start it again. Without a backup, hold the agents (${hold}), ${setAside}, have the coordinator accept ${task} again (\`crewplane agents accept\` with the same --strategy and --integration-base), ${release}. Only the current commit can be accepted: if a rebase or squash of ${task} was followed by other commits, check out the commit that brought it in first (\`git switch --detach SHA\` in the primary checkout), accept it, then switch back`,
   "metadata.json": (task) =>
     `Otherwise hold the agents (${hold}), because ${task} would no longer wait for its dependencies, ${setAside}, publish its priority and dependencies again (\`crewplane agents schedule\`), ${release}`,
   "scope.json": (task) =>

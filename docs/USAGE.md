@@ -134,7 +134,7 @@ Releases before this change kept the control plane in `<store>/supervisor` (and 
 crewplane: Legacy supervisor state detected in the project store; run `crewplane migrate` before using this release (see docs/USAGE.md "Control directory")
 ```
 
-Exempt from the gate: `--help`, `-h`, `help`, `--version`, `-v`, `update`, `init` (policy and board directories only), `migrate`, `pin` (which checks both layouts for a running supervisor before editing policy) and `doctor` (read-only; it reports `legacyLayout`). Halting verbs have their own rules, below.
+Exempt from the gate: `--help`, `-h`, `help`, `--version`, `-v`, `update`, `init` (policy and board directories only), `migrate`, `pin` (which checks both layouts for a running supervisor before editing policy) and `doctor` (it changes nothing, but tests that the control directory can be written with a small file that it removes; it reports `legacyLayout`). Halting verbs have their own rules, below.
 
 ```sh
 crewplane migrate --dry-run                   # read, validate, print everything adoptable and its digest; changes nothing

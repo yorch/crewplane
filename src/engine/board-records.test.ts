@@ -225,6 +225,38 @@ describe("the way on that a damaged record names", () => {
     expect(await task()).toMatchObject({ accepted: { task: "T1" } });
   });
 
+  it("puts back a squash acceptance from the commit that brought it in", async () => {
+    await claim();
+    writeFileSync(join(worker, "new.txt"), "new\n");
+    git(worker, "add", ".");
+    git(worker, "commit", "-qm", "feat: new");
+    await run(
+      worker,
+      "status --agent builder --task T1 --state ready --commit HEAD",
+      "Done",
+    );
+    writeFileSync(join(root, ".git/info/exclude"), ".crewplane-state/\n");
+    const base = git(root, "rev-parse", "HEAD").toString().trim();
+    git(root, "merge", "-q", "--squash", "worker");
+    git(root, "commit", "-qm", "feat: squashed");
+    const squashed = git(root, "rev-parse", "HEAD").toString().trim();
+    const accept = `accept --agent coordinator --task T1 --commit HEAD --strategy squash --integration-base ${base}`;
+    await run(root, accept, "Accepted");
+    writeFileSync(join(root, "later.txt"), "later\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "test: later");
+    expect(await damage("tasks/T1/accepted.json")).toContain(
+      "`git switch --detach SHA`",
+    );
+    await expect(run(root, accept, "Accepted again")).rejects.toThrow(
+      "Integrated changes differ",
+    );
+    git(root, "switch", "-q", "--detach", squashed);
+    await run(root, accept, "Accepted again");
+    git(root, "switch", "-q", "-");
+    expect(await task()).toMatchObject({ accepted: { commit: squashed } });
+  });
+
   it("is only to restore access when the record could not be opened", async () => {
     const id = "00000000-0000-4000-8000-000000000001";
     const path = join(store, `messages/${id}.json`);

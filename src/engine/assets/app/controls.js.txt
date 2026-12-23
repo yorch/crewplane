@@ -682,6 +682,7 @@ function openDialog(p, key, decision) {
     // Disabling the button that had focus dropped it.
     if (showing() && document.activeElement === document.body) confirm.focus();
   }
+  d.dataset.openedAt = window.location.hash;
   d.showModal();
   (note ?? ack ?? typed ?? cancel).focus();
   // On a small screen that field lies below what the operator is about to

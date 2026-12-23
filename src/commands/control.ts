@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { bindControl, ensureControlDirectory } from "../control.ts";
@@ -25,6 +26,7 @@ import {
   unconfirmedCleanups,
   unsupervisedNotice,
   unsupervisedRunsIn,
+  usableState,
 } from "../run-ownership.ts";
 import {
   type Invocation,
@@ -300,16 +302,25 @@ const outcomeExit = (outcome: string) =>
       : 3;
 
 /** A command that storage refused: nothing is queued, so say what still runs. */
-function notQueued(command: string, controlDir: string, fault: string): Error {
+function notQueued(
+  command: string,
+  controlDir: string,
+  fault: string,
+  /** The command file exists; only its directory could not be flushed. */
+  published: boolean,
+): Error {
   const { runs, doubts } = liveAgents(controlDir);
   const verified = runs.filter((run) => run.verified);
   const supervisor = leaseHolder(controlDir);
   const text = [
-    `${command} was NOT queued and has no effect: ${printablePath(controlDir)} cannot be written: ${fault}.`,
+    published
+      ? `${command} was queued, but may be lost if this computer stops now: ${printablePath(controlDir)} could not be flushed: ${fault}.`
+      : `${command} was NOT queued and has no effect: ${printablePath(controlDir)} cannot be written: ${fault}.`,
     runs.length
       ? `Alive now: ${describeRuns(runs)}.`
       : "No live agent is on record.",
     ...doubts.map((doubt) => `But ${printablePath(doubt)}.`),
+    ...cleanupNotices(controlDir).map((notice) => `${notice}.`),
     `Free space there or make it writable again, then repeat the command.`,
   ];
   if (isNarrowingAction(command)) {
@@ -340,6 +351,11 @@ function checkCleanup(value: Control, state: SupervisorState | null) {
   for (const run of unconfirmedCleanups(records))
     if (!run.searched) console.error(`crewplane: ${cleanupNotice(run)}`);
 }
+/** Runs that ended, but may have left processes behind. */
+const cleanupNotices = (controlDir: string) =>
+  unconfirmedCleanups(
+    Object.values(usableState(controlDir)?.records ?? {}),
+  ).map(cleanupNotice);
 /** Why a command has no supervisor to carry it out, with no false all-clear. */
 function unsupervisedText(command: string, controlDir: string): string {
   if (command === "pause")
@@ -347,7 +363,8 @@ function unsupervisedText(command: string, controlDir: string): string {
   if (!isNarrowingAction(command))
     return `no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start. Run crewplane start, then run ${command} again`;
   const { runs, doubts } = liveAgents(controlDir);
-  if (!runs.length && !doubts.length)
+  const cleanups = cleanupNotices(controlDir);
+  if (!runs.length && !doubts.length && !cleanups.length)
     return `no supervisor and no agent is running; nothing to ${command}`;
   return [
     `no supervisor is running to carry out this ${command}, so it has no effect`,
@@ -356,21 +373,28 @@ function unsupervisedText(command: string, controlDir: string): string {
     ...(doubts.length
       ? ["Look for agents with `ps -axo pid,pgid,lstart,command`"]
       : []),
+    ...cleanups,
   ].join(". ");
 }
 
 /** Every control verb: decode it, check its target, queue it, report. */
 export async function controlCommand(invocation: Invocation) {
+  const id = randomUUID();
   try {
-    await queueCommand(invocation);
+    await queueCommand(invocation, id);
   } catch (error) {
     const fault = storageFault(error);
     if (fault === null || invocation.directory !== invocation.controlDir)
       throw error;
-    throw notQueued(invocation.command, invocation.controlDir, fault);
+    throw notQueued(
+      invocation.command,
+      invocation.controlDir,
+      fault,
+      existsSync(join(invocation.controlDir, "commands", `${id}.json`)),
+    );
   }
 }
-async function queueCommand(invocation: Invocation) {
+async function queueCommand(invocation: Invocation, id: string) {
   const {
     also,
     bypassedPin,
@@ -412,7 +436,6 @@ async function queueCommand(invocation: Invocation) {
       narrowing: isNarrowingAction(command),
     });
   }
-  const id = randomUUID();
   const endsRuns =
     command === "cancel" || (command === "stop" && value.cancelActive);
   if (endsRuns && directory === controlDir) {

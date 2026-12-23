@@ -389,3 +389,36 @@ it.runIf(linux)(
   },
   60000,
 );
+
+it.runIf(linux)(
+  "gives no all-clear without a supervisor while a run left a process behind",
+  async () => {
+    const p = project("setsid sleep 298 & exit 0");
+    p.configure();
+    const supervisor = await p.start();
+    await until(
+      () => {
+        try {
+          return p.record()?.cleanupUnverified === true;
+        } catch {
+          return false;
+        }
+      },
+      20000,
+      "a run that needs a cleanup confirmation",
+    );
+    const status = JSON.parse(p.run([compiled], "status").stdout);
+    const pid = status.unconfirmedCleanups[0].pids[0] as number;
+    agents.add(pid);
+    process.kill(supervisor, "SIGKILL");
+    await until(
+      () => !isProcessAlive(supervisor),
+      5000,
+      "the end of the supervisor",
+    );
+    const cancel = p.run([compiled], "cancel", "--all", "true");
+    expect(cancel.stderr).not.toContain("no agent is running");
+    expect(cancel.stderr).toContain(`PID ${pid}`);
+  },
+  60000,
+);

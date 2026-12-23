@@ -134,6 +134,11 @@ it("shortcuts: chords navigate, the overlay lists them, single keys can be turne
   await page.keyboard.press("?");
   const help = page.locator("#shortcuts-dialog");
   await help.waitFor();
+  // Opened before the page heard about the navigation, it still stays open.
+  await page.evaluate(() => {
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(await help.isVisible()).toBe(true);
   expect(await help.locator("kbd").count()).toBeGreaterThan(15);
   await shot(page, "shortcuts-light-1440");
   // Bare keys are ignored while a dialog is open.

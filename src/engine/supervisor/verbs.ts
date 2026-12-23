@@ -156,15 +156,19 @@ function rollout({ ctx, allowed }: Order) {
 }
 
 function cancel({ ctx, c }: Order) {
-  return cancelled(cancelRuns(ctx, cancelTargets(c)), c);
+  return cancelled(ctx, cancelRuns(ctx, cancelTargets(c)), c);
 }
-/** Ending every run is done when there is none; a named one was not found. */
-export const cancelled = (count: number, c: Control): Result =>
-  count
-    ? applied("CANCEL_REQUESTED")
-    : c.all
-      ? noop("RUN_NOT_ACTIVE")
-      : refused("RUN_NOT_ACTIVE");
+/**
+ * Ending every run is done when there is none; a named one was not found. A run
+ * that ended without proof that its processes did is not nothing.
+ */
+export function cancelled({ state }: Supervisor, count: number, c: Control) {
+  if (count) return applied("CANCEL_REQUESTED");
+  if (!c.all) return refused("RUN_NOT_ACTIVE");
+  return Object.values(state.records).some(unverified)
+    ? refused("CLEANUP_UNVERIFIED")
+    : noop("RUN_NOT_ACTIVE");
+}
 
 function retry(order: Order) {
   const { ctx, c, at, lane, laneRecords } = order;

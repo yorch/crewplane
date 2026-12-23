@@ -346,6 +346,13 @@ it("has nothing to do when every run is to be cancelled and none is live", async
   ).toBe("refused RUN_NOT_ACTIVE");
 }, 20000);
 
+it("does not call cancelling everything done over an unproven cleanup", async () => {
+  const f = await seeded([record(1, { cleanupUnverified: true })]);
+  expect(await f.outcome({ action: "cancel", all: true })).toBe(
+    "refused CLEANUP_UNVERIFIED",
+  );
+}, 20000);
+
 it("confirms one cleanup at a time when two records need it", async () => {
   const f = await seeded([
     record(1, { ...failed, cleanupUnverified: true }),

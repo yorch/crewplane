@@ -143,7 +143,7 @@ it("gives a read-only page the command that lets a stopped agent run again", asy
       paused("failure", { cleanupUnverified: true }),
       {},
       [
-        'crewplane retry --lane builder --task CP-101 --confirm-cleanup true --text "Your note"',
+        "crewplane retry --lane builder --task CP-101 --confirm-cleanup true --text 'Your note'",
       ],
     ],
     [paused("operator"), own, ["crewplane resume --lane builder"]],
