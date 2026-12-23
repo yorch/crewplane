@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { publishJson } from "../io.ts";
+import { publishJson, storageFault } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
 import {
   findUnsupervisedRuns,
@@ -9,7 +9,7 @@ import {
   usableState,
 } from "../run-ownership.ts";
 import { abandonRun, type Control, recordOutcome } from "./control-policy.ts";
-import { acquire } from "./watch.ts";
+import { acquireSupervisor } from "./supervisor-lease.ts";
 
 /** Read while holding the lease, which then names this very process. */
 const survivors = (control: string) =>
@@ -34,6 +34,8 @@ export interface EndedRuns {
   remaining: UnsupervisedRun[];
   /** Never signalled: not proven to be a run Crewplane launched. */
   unproven: UnsupervisedRun[];
+  /** Why the outcome could not be saved. The next start then records it. */
+  unrecorded?: string;
 }
 
 /**
@@ -52,14 +54,18 @@ export async function endUnsupervisedRuns(options: {
   id: string;
   value: Control;
   graceMs?: number;
+  /** Told why the lease could not be taken although a matching run is left. */
+  onBlocked?: (error: unknown) => void;
 }): Promise<EndedRuns | null> {
   const { control, matches } = options;
   if (!unsupervisedRunsIn(control).some(matches)) return null;
-  let release: Awaited<ReturnType<typeof acquire>>;
+  let release: Awaited<ReturnType<typeof acquireSupervisor>>;
   try {
-    release = await acquire(control);
-  } catch {
-    return null; // A supervisor owns these runs, or ownership is in doubt.
+    release = await acquireSupervisor(control);
+  } catch (error) {
+    // A supervisor owns these runs, or ownership is in doubt.
+    options.onBlocked?.(error);
+    return null;
   }
   try {
     const runs = survivors(control).filter(matches);
@@ -75,8 +81,13 @@ export async function endUnsupervisedRuns(options: {
     );
     const ended = results.filter((r) => r.gone).map((r) => r.run);
     const remaining = results.filter((r) => !r.gone).map((r) => r.run);
-    const result = { ended, remaining, unproven };
-    await settle(options, result);
+    const result: EndedRuns = { ended, remaining, unproven };
+    // The agents are ended by now, whether or not that can be written down.
+    await settle(options, result).catch((error) => {
+      const fault = storageFault(error);
+      if (fault === null) throw error;
+      result.unrecorded = fault;
+    });
     return result;
   } finally {
     await release();

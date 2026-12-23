@@ -36,7 +36,7 @@ export async function startCommand(invocation: Invocation) {
       controller.abort();
     });
   const excluded = await notAllowedTasks(root, directory);
-  return serve(config, directory, controller.signal, {
+  await serve(config, directory, controller.signal, {
     store,
     gitCommon,
     // stderr only: stdout stays machine-readable.
@@ -58,4 +58,5 @@ export async function startCommand(invocation: Invocation) {
       );
     },
   });
+  console.error("crewplane: supervisor stopped");
 }

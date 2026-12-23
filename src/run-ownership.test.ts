@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,12 +17,16 @@ import { endUnsupervisedRuns } from "./engine/end-runs.ts";
 import { recoverControl } from "./recover.ts";
 import {
   assertNoUnsupervisedRuns,
+  cleanupNotice,
   findUnsupervisedRuns,
   inspectOwnedRun,
+  leaseHolder,
+  liveAgents,
   type OwnedRun,
   ownedRunsDirectory,
   processIdentity,
   recordOwnedRun,
+  runProcesses,
   unsupervisedNotice,
   unsupervisedRunsIn,
 } from "./run-ownership.ts";
@@ -123,9 +128,14 @@ const saveState = (value: unknown) =>
   writeFileSync(join(control, "state.json"), JSON.stringify(value));
 const loadState = () =>
   JSON.parse(readFileSync(join(control, "state.json"), "utf8"));
-const cancelAll = () =>
+const deadOwner = {
+  pid: 2 ** 22 + 12345,
+  token: "00000000-0000-4000-8000-0000000000bb",
+};
+const cancelAll = (onBlocked: (error: unknown) => void = () => {}) =>
   endUnsupervisedRuns({
     control,
+    onBlocked,
     matches: () => true,
     id: commandId,
     value: parseControl({
@@ -231,6 +241,57 @@ describe("proof of ownership", () => {
   });
 });
 
+describe.runIf(process.platform === "linux")("processes left by a run", () => {
+  it("are found by the run id, wherever they moved", async () => {
+    const pid = await agent();
+    const found = runProcesses(runId);
+    // The stand-in and its child share one group.
+    expect(found.pids).toContain(pid);
+    expect(found.pids).toHaveLength(2);
+    expect([...found.groups]).toEqual([pid]);
+    expect(runProcesses(`${runId}0`).pids).toEqual([]);
+  });
+  it("are unknown, not absent, when a process of this user cannot be read", () => {
+    const uid = process.getuid?.() as number;
+    const look = (owner: number | null, options: { self?: number } = {}) => {
+      const proc = mkdtempSync(join(tmpdir(), "crewplane-proc-"));
+      symlinkSync(String(options.self ?? process.pid), join(proc, "self"));
+      // PID 1 cannot be read either, but no run can have started it.
+      mkdirSync(join(proc, "1", "environ"), { recursive: true });
+      if (owner !== null) {
+        // A directory in its place: reading it fails, but not with "gone".
+        mkdirSync(join(proc, "500", "environ"), { recursive: true });
+        writeFileSync(
+          join(proc, "500", "status"),
+          `Name:\tx\nUid:\t${owner}\t0\t0\t0\n`,
+        );
+      }
+      const { pids, complete } = runProcesses(runId, proc);
+      rmSync(proc, { recursive: true, force: true });
+      return { pids, complete };
+    };
+    expect(look(null)).toEqual({ pids: [], complete: true });
+    expect(look(uid)).toEqual({ pids: [], complete: false });
+    expect(look(uid + 1)).toEqual({ pids: [], complete: true });
+    expect(look(null, { self: 424242 })).toEqual({ pids: [], complete: false });
+  });
+  it("are named with the way on, without a false all-clear", () => {
+    const run = { runId, lane: "worker", task: "T1" };
+    const found = cleanupNotice({ ...run, pids: [41, 42], searched: true });
+    expect(found).toContain("PID 41, 42");
+    expect(found).toContain("`kill 41 42`");
+    expect(found).toContain(
+      "crewplane retry --lane worker --task T1 --confirm-cleanup true",
+    );
+    expect(cleanupNotice({ ...run, pids: [], searched: true })).toContain(
+      "would not be found",
+    );
+    expect(cleanupNotice({ ...run, pids: [], searched: false })).toContain(
+      "may still be alive",
+    );
+  });
+});
+
 describe("ending agents without a supervisor", () => {
   it.each([false, true])(
     "ends the whole group and leaves a failure for an explicit retry (ignores SIGTERM: %s)",
@@ -284,6 +345,32 @@ describe("ending agents without a supervisor", () => {
     expect(readFileSync(join(control, "state.json"), "utf8")).toBe(
       '{"version":2,"rec',
     );
+  });
+  it("says why it could not take the lease although an agent is left", async () => {
+    recordOwnedRun(control, owned(await agent()));
+    writeFileSync(join(control, "watcher.lock"), JSON.stringify(deadOwner));
+    writeFileSync(join(control, "recovery.lock"), "{}");
+    const blocked: unknown[] = [];
+    expect(await cancelAll((error) => blocked.push(error))).toBeNull();
+    expect(String(blocked[0])).toContain(join(control, "recovery.lock"));
+  });
+  it("lists live agents with and without a supervisor, and any doubt", async () => {
+    expect(liveAgents(control)).toEqual({ runs: [], doubts: [] });
+    const pid = await agent();
+    recordOwnedRun(control, owned(pid));
+    writeFileSync(
+      join(control, "watcher.lock"),
+      JSON.stringify({ pid: process.pid, token: "held" }),
+    );
+    expect(leaseHolder(control)).toBe(process.pid);
+    expect(liveAgents(control)).toMatchObject({ runs: [{ pid }], doubts: [] });
+    const torn = join(ownedRunsDirectory(control), "torn.json");
+    writeFileSync(torn, "{");
+    writeFileSync(join(control, "state.json"), "{");
+    const { doubts } = liveAgents(control);
+    expect(doubts).toHaveLength(2);
+    expect(doubts.join()).toContain(join(control, "state.json"));
+    expect(doubts.join()).toContain(torn);
   });
   it("leaves the runs of a live supervisor to that supervisor", async () => {
     const pid = await agent();

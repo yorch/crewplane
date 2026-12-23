@@ -708,7 +708,7 @@ it("pauses a cancelled run even when the harness exits cleanly with a valid resu
 }, 25000);
 
 /** Supervises a hanging run, then faults on one failed periodic state write. */
-async function faulted() {
+async function faulted(error = new Error("Synthetic ENOSPC")) {
   const f = await fixture(`process.on('SIGTERM',()=>{});${hang}`);
   const { publishJson } = await import("../io.ts");
   let fail = false;
@@ -717,7 +717,7 @@ async function faulted() {
     writeState: async (path, value) => {
       if (fail) {
         fail = false;
-        throw new Error("Synthetic ENOSPC");
+        throw error;
       }
       await publishJson(path, value);
     },
@@ -760,6 +760,51 @@ it("still cancels a named run after a supervisor fault", async () => {
     reason: "Cancelled by operator; retry when ready",
   });
   expect(state.records[key]?.pid).toBeUndefined();
+}, 25000);
+
+it("says at the time of a fault what failed and which agents are alive", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await faulted(
+    Object.assign(new Error("ENOSPC: no space left on device, write"), {
+      code: "ENOSPC",
+    }),
+  );
+  // The run is still live: nothing has drained yet.
+  const { pid } = await f.record();
+  const notice = errors.mock.calls.flat().find((l) => /fault/.test(String(l)));
+  expect(notice).toContain("ENOSPC: no space left on device, write");
+  expect(notice).toContain("the disk is full");
+  expect(notice).toContain(f.directory);
+  expect(notice).toContain(`coordinator (PID ${pid})`);
+  await f.command({ action: "cancel", all: true });
+  await expect(f.serving).rejects.toThrow("ENOSPC");
+}, 25000);
+
+it("says why the final state was not saved and that a plain start goes on", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await fixture();
+  const { publishJson } = await import("../io.ts");
+  let readOnly = false;
+  const serving = f.run({
+    writeState: async (path, value) => {
+      if (readOnly)
+        throw Object.assign(new Error("EROFS: read-only file system, open"), {
+          code: "EROFS",
+        });
+      await publishJson(path, value);
+    },
+  });
+  await eventually(async () => expect((await f.record()).status).toBe("idle"));
+  readOnly = true;
+  const failure = await serving.then(
+    () => "",
+    (error) => String(error),
+  );
+  expect(failure).toContain("the file system is read-only (EROFS)");
+  expect(failure).toContain(join(f.directory, "state.json"));
+  expect(failure).toContain("run `crewplane start`");
+  // The lease stays, so ownership was not given up unrecorded.
+  expect(await readdir(f.directory)).toContain("watcher.lock");
 }, 25000);
 
 it("records stop intent and ends live runs after a supervisor fault", async () => {

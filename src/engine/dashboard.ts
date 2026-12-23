@@ -9,6 +9,7 @@ import {
   ensureControlDirectory,
 } from "../control.ts";
 import { sha256Hex } from "../hash.ts";
+import { storageFault } from "../io.ts";
 import {
   type ControlTarget,
   isLive,
@@ -219,6 +220,9 @@ export function createDashboard(
     const policy = policyError(root);
     if (policy)
       return `Control could not be queued: the project policy cannot be used. ${policy}. Fix crewplane.json, then try again.`;
+    const fault = storageFault(error);
+    if (fault)
+      return `Control was NOT queued: the control directory cannot be written: ${fault}. Free space or restore write access, then try again. crewplane doctor names the directory, and the same crewplane command in a terminal the agents that are alive.`;
     return "Control could not be queued. Retry; if it fails again, run the same crewplane command in a terminal to see why.";
   };
   let liveProblem = "";

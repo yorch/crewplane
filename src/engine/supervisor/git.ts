@@ -34,7 +34,7 @@ export const git = (
 };
 
 /** One bounded line naming the cause; git's own words when a git command failed. */
-export const causeOf = (error: unknown) => {
+export const causeOf = (error: unknown, limit = 300) => {
   const { message, stderr } = (error ?? {}) as {
     message?: unknown;
     stderr?: unknown;
@@ -42,7 +42,7 @@ export const causeOf = (error: unknown) => {
   return String(stderr || message || "unknown cause")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim()
-    .slice(0, 300);
+    .slice(0, limit);
 };
 
 /**

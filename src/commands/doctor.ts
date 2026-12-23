@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type DoctorProblem, failureMessage } from "../doctor.ts";
 import {
   inspectConfiguration,
+  inspectControlWrites,
   inspectSupervisorFiles,
   roleNotice,
 } from "../doctor-config.ts";
@@ -79,6 +80,10 @@ export async function doctorCommand(invocation: Invocation) {
     identity,
     legacyLayout: inspection.legacyLayout,
   });
+  // A supervised agent's sandbox may rightly forbid it to write there.
+  const unwritable = process.env.CREWPLANE_HEADLESS_LANE
+    ? null
+    : await inspectControlWrites(controlDir);
   const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
   // `configure` would be refused too, so do not suggest it for a mismatch.
   // Agents and the supervisor read the whole board: one bad record stops both.
@@ -106,6 +111,7 @@ export async function doctorCommand(invocation: Invocation) {
     ...(leftRunning === null
       ? []
       : [{ code: "AGENTS_UNSUPERVISED" as const, message: leftRunning }]),
+    ...(unwritable === null ? [] : [unwritable]),
     ...supervision,
     ...inspection.configProblems.filter(
       (p) => !(unbound && p.code === "CONFIG_MISSING"),

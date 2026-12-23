@@ -112,6 +112,7 @@ const CORE_ROOTS = [
   "engine/watchdog/runner.ts",
   "environment.ts",
   "help.ts",
+  "io.ts",
   "liveness.ts",
   "private-json.ts",
   "project.ts",

@@ -1,5 +1,6 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "./contracts.ts";
 import {
@@ -23,6 +24,7 @@ import {
   validHarness,
 } from "./engine/harness.ts";
 import { validateConfig } from "./engine/supervisor.ts";
+import { storageFault } from "./io.ts";
 import { legacyPresent } from "./migrate.ts";
 import { invalidPrivateState } from "./private-json.ts";
 import {
@@ -324,6 +326,49 @@ export function roleNotice(roles: Roles, lanes: unknown): string | null {
   ];
   if (!missing.length) return null;
   return `The configuration has no enabled agent for ${missing.join(" or ")}. Agent IDs must match crewplane.json: rename or enable agents under "lanes", or change the roles, then run crewplane configure --file PATH again`;
+}
+
+/**
+ * Whether the supervisor and the control verbs could write their files, tried
+ * with a small file that is removed again. Null when they can, or when there
+ * is no control directory yet.
+ */
+export async function inspectControlWrites(
+  controlDir: string,
+): Promise<DoctorProblem | null> {
+  try {
+    if (!checkControlDirectory(controlDir)) return null;
+  } catch {
+    return null; // Already reported with the configuration.
+  }
+  const commands = join(controlDir, "commands");
+  for (const directory of [
+    controlDir,
+    ...(existsSync(commands) ? [commands] : []),
+  ]) {
+    // Not a name that the supervisor or the queue reads.
+    const path = join(directory, `.doctor-${randomUUID()}.tmp`);
+    try {
+      // As much as a small state: an almost full disk still takes a few bytes.
+      await writeFile(path, " ".repeat(65536), {
+        flag: "wx",
+        mode: 0o600,
+        flush: true,
+      });
+    } catch (error) {
+      const cause =
+        storageFault(error) ??
+        (error as NodeJS.ErrnoException).code ??
+        "write failed";
+      return {
+        code: "CONTROL_UNWRITABLE",
+        message: `The control directory cannot be written: ${printablePath(directory)}: ${cause}. Until it can, pause, stop and cancel are not queued and the supervisor cannot record anything. Free space there or restore write access`,
+      };
+    } finally {
+      await rm(path, { force: true }).catch(() => {});
+    }
+  }
+  return null;
 }
 
 /** A regular file holding JSON that passes `valid`, or no file at all. */

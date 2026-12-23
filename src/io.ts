@@ -21,6 +21,22 @@ import {
 } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 
+const storageFaults: Record<string, string> = {
+  ENOSPC: "the disk is full",
+  EDQUOT: "your disk quota is used up",
+  EROFS: "the file system is read-only",
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+  EIO: "the disk reports an error",
+};
+/** Why storage refused a write, in words and with the code; else null. */
+export function storageFault(error: unknown): string | null {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && Object.hasOwn(storageFaults, code)
+    ? `${storageFaults[code]} (${code})`
+    : null;
+}
+
 /** Persist directory entry changes before reporting publication complete. */
 export async function syncDirectory(path: string) {
   const directory = await open(path, "r");

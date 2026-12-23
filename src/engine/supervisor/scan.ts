@@ -91,7 +91,8 @@ export async function scan(
     board = await readBoard(ctx.config.root);
   } catch (error) {
     // Never let a stale queue read as current: withhold it and record why.
-    const detail = causeOf(error);
+    // A damaged record comes with its path and what to do about it.
+    const detail = causeOf(error, 1200);
     delete state.queue;
     state.planning = null;
     state.schedulingError = {

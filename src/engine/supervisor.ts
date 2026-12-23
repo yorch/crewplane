@@ -3,16 +3,18 @@ import { join } from "node:path";
 import { snapshot } from "../board.ts";
 import type { Config, State, Work } from "../contracts.ts";
 import { bindControl, ensureControlDirectory } from "../control.ts";
+import { storageFault } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
 import { registerSupervisor } from "../update.ts";
 import { createHistoryWriter } from "./control-history.ts";
 import { evaluateOrchestration } from "./orchestration.ts";
 import { validateConfig } from "./supervisor/config.ts";
 import type { Board, ServeOptions, Supervisor } from "./supervisor/context.ts";
+import { causeOf } from "./supervisor/git.ts";
 import { drainAfterFault, runLoop } from "./supervisor/loop.ts";
 import { readState, startUp } from "./supervisor/startup.ts";
 import { save } from "./supervisor/state.ts";
-import { acquire } from "./watch.ts";
+import { acquireSupervisor } from "./supervisor-lease.ts";
 
 export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 export { validateConfig } from "./supervisor/config.ts";
@@ -30,6 +32,30 @@ export function plan(
   now = Date.now(),
 ): Work[] {
   return evaluateOrchestration(board, state, config, now).work;
+}
+
+/** Printed at the time of the fault: the drain can take as long as a run may. */
+function faultNotice(
+  { children, directory, state, store }: Supervisor,
+  error: unknown,
+) {
+  const cause = causeOf(error);
+  const fault = storageFault(error);
+  const live = [...children.keys()].flatMap((key) => {
+    const record = state.records[key];
+    const pid = record?.processGroupId ?? record?.pid;
+    return record && pid
+      ? [
+          `${record.lane}${record.task ? ` on ${record.task}` : ""} (PID ${pid})`,
+        ]
+      : [];
+  });
+  return [
+    `crewplane: supervisor fault: ${cause}${fault ? `: ${fault}. Check the control directory ${directory} and the project store ${store}` : ""}. It starts nothing more`,
+    live.length
+      ? `and ends after its live runs: ${live.join(", ")}. End them now with \`crewplane cancel --all true\`; if that cannot be queued either, end each with \`kill -TERM -- -PID\``
+      : "and ends now",
+  ].join(" ");
 }
 
 /**
@@ -57,7 +83,7 @@ export async function serve(
     primaryRoot: realpathSync(config.root),
     gitCommon: options.gitCommon,
   });
-  const release = await acquire(directory);
+  const release = await acquireSupervisor(directory);
   // Announce supervision so the per-user updater never replaces this binary.
   const unregister = await registerSupervisor(process.env, {
     store,
@@ -101,9 +127,7 @@ export async function serve(
     await runLoop(ctx, await startUp(ctx, adopted.endedRuns));
   } catch (error) {
     state.draining = true;
-    console.error(
-      "Supervisor fault; draining owned runs before releasing ownership",
-    );
+    console.error(faultNotice(ctx, error));
     await drainAfterFault(ctx);
     throw error;
   } finally {
@@ -111,18 +135,19 @@ export async function serve(
     state.running = false;
     state.draining = true;
     let persisted = false;
+    let cause: unknown;
     for (let attempt = 0; attempt < 3 && !persisted; attempt++) {
       try {
         await save(ctx);
         persisted = true;
-      } catch {
-        /* bounded recovery */
+      } catch (error) {
+        cause = error; // Bounded recovery.
       }
     }
     if (!persisted)
       // biome-ignore lint/correctness/noUnsafeFinally: persistence failure must retain exclusive ownership.
       throw new Error(
-        "Final state persistence failed; ownership lease retained for inspection",
+        `The supervisor has ended, but its final state could not be saved in ${statePath}: ${storageFault(cause) ?? causeOf(cause)}. Its last runs are not recorded there. Once that file can be written, run \`crewplane start\`: it takes over the lease left behind and pauses unfinished runs`,
       );
     await unregister();
     // An abandoned (timed-out) history append must not outlive the lease; the
