@@ -192,8 +192,16 @@ it("does not claim that a note is kept when it is not", () => {
   for (const kind of kinds) {
     const p = plan(kind, ctx);
     expect(`${p.effect} ${p.noteHelp}`, kind).not.toMatch(/note is recorded/i);
-    if (kind !== "retry-new-session")
+    if (kind !== "retry-new-session" && !kind.startsWith("resolve-"))
       expect(p.noteHelp, kind).toContain("does not keep it after that");
+  }
+});
+
+it("says where the note of an answer is kept, and not to put secrets in it", () => {
+  for (const kind of ["resolve-approve", "resolve-deny"]) {
+    const { noteHelp } = plan(kind, ctx);
+    expect(noteHelp).toContain("kept in a private file on this computer");
+    expect(noteHelp).toContain("Do not put secrets in the note.");
   }
 });
 

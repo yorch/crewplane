@@ -116,6 +116,36 @@ export function lookUpCommand(seq, force = false) {
   });
 }
 
+/**
+ * What was asked and answered for the one decision on screen, read by command
+ * id when its details open and forgotten when they close.
+ */
+let decided = { id: null, status: "idle", decision: null, message: null };
+export const decisionShown = () => decided;
+export function forgetDecision() {
+  decided = { id: null, status: "idle", decision: null, message: null };
+}
+/** Reads one decision; `decisionShown()` then holds it. Never throws. */
+export async function loadDecision(id) {
+  const mine = { id, status: "loading", decision: null, message: null };
+  decided = mine;
+  let answer;
+  try {
+    const body = await readJson(`/api/control-log/decision?id=${id}`);
+    answer = {
+      ...mine,
+      status: body?.decision ? "recorded" : (body?.status ?? "unreadable"),
+      decision: body?.decision ?? null,
+    };
+  } catch (error) {
+    answer = { ...mine, status: "error", message: error?.message ?? null };
+  }
+  // Other details were opened meanwhile.
+  if (decided !== mine) return;
+  decided = answer;
+  logResource.setData(log);
+}
+
 /** Called when a snapshot with new content was applied. */
 export function refreshAux() {
   for (const resource of [configResource, logResource]) {

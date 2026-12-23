@@ -2432,7 +2432,8 @@ a.control-button:hover {
   border-left: 4px solid var(--warn-edge);
   background: var(--surface);
 }
-.control-dialog .agent-request {
+.control-dialog .agent-request,
+.detail-pane .agent-request {
   background: var(--surface-2);
 }
 .agent-request > * {
