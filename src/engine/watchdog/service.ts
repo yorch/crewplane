@@ -140,6 +140,10 @@ async function run(
         throw new Error("Invalid watchdog state");
     }
     let result: WatchdogResult | null = null;
+    // Each `start` gets its own startup grace: a supervisor started alongside
+    // must not be reported before its first heartbeat. A one-off check keeps
+    // the persisted time, or it would never get past its own grace.
+    let restarted = !once;
     while (!options.signal.aborted) {
       let input: WatchdogInput;
       try {
@@ -158,6 +162,8 @@ async function run(
         now - input.now > options.settings.intervalMs
       )
         throw new Error("Watchdog observation time mismatch");
+      if (restarted && previous) previous = { ...previous, startedAt: now };
+      restarted = false;
       // Snapshot freshness is distinct from evaluation/scheduling time. Keep all
       // observed event timestamps intact, but never schedule from cached input.now.
       result = evaluateWatchdog({ ...input, now }, previous, options.settings);
