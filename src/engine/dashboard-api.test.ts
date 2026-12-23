@@ -18,7 +18,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import { evidenceArtifactHeaders } from "./dashboard/evidence-view.ts";
-import { createDashboard, newSessionToken } from "./dashboard.ts";
+import {
+  createDashboard,
+  dashboardView,
+  newSessionToken,
+} from "./dashboard.ts";
 import { createEvidenceStore } from "./evidence/store.ts";
 import { createTraceStore } from "./operational-traces.ts";
 
@@ -308,6 +312,7 @@ describe("GET /api/config", () => {
       ok: false,
     });
     expect(body.problems[0].code).toBe("CONFIG_INVALID");
+    expect(body.problems[0].message).toContain("crewplane configure --file");
   });
 
   it("rejects parameters", async () => {
@@ -387,6 +392,26 @@ describe("GET /api/config", () => {
       },
     });
     expect((await json("/api/config")).body.budgets.reloadPending).toBe(false);
+    // The warning names the instructions file it is about.
+    expect(
+      pending.warnings.find(
+        (w: { code: string }) => w.code === "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      ).message,
+    ).toContain("AGENTS.md: ");
+    // A different configuration waits for a reload only while one runs.
+    const configState = async (running: boolean, fingerprint: string) => {
+      writeControl("state.json", {
+        version: 2,
+        running,
+        checkedAt: new Date().toISOString(),
+        scheduling: { fingerprint, allowedTasks: [], enabledLanes: [] },
+      });
+      return (await dashboardView(root)).headless.configState;
+    };
+    const old = "f".repeat(64);
+    expect(await configState(true, old)).toMatch(/^reload required/);
+    expect(await configState(false, old)).toMatch(/^loads on next start/);
+    expect(await configState(false, pending.digest)).toBe("current");
     rmSync(join(controlDir, "state.json"), { force: true });
   });
 

@@ -156,7 +156,8 @@ const PROBLEMS = {
   },
 };
 const WARNINGS = {
-  INSTRUCTIONS_GLOBAL_UNAVAILABLE: "Global instructions could not be read.",
+  INSTRUCTIONS_GLOBAL_UNAVAILABLE:
+    "The instructions file every agent gets could not be read.",
   DIGEST_UNAVAILABLE:
     "The configuration could not be fingerprinted, so it cannot be compared with what the supervisor loaded.",
 };
@@ -177,12 +178,18 @@ export function describeProblem(problem) {
     commands: (known?.next ?? ["doctor"]).map((key) => COMMANDS[key]),
   };
 }
-export const describeWarning = (warning) => ({
-  code: warning?.code ?? "UNKNOWN",
-  text:
-    (Object.hasOwn(WARNINGS, warning?.code) ? WARNINGS[warning.code] : null) ??
-    (typeof warning?.message === "string" ? warning.message : ""),
-});
+/** One warning in words; `detail` names the file, where the server says which. */
+export function describeWarning(warning) {
+  const message = typeof warning?.message === "string" ? warning.message : "";
+  const known = Object.hasOwn(WARNINGS, warning?.code)
+    ? WARNINGS[warning.code]
+    : null;
+  return {
+    code: warning?.code ?? "UNKNOWN",
+    text: known ?? message,
+    detail: known ? message : "",
+  };
+}
 
 /** Whether nothing is supervising: it was stopped, or never started. */
 export const supervisorIdle = (state) =>
@@ -335,22 +342,30 @@ export function budgetRows(budgets) {
     };
   });
 }
+/**
+ * Whether what was loaded is what a supervisor had, not what one has: it is not
+ * running, or has stopped reporting. An unknown state counts as running.
+ */
+export const loadedLast = (supervisor) =>
+  supervisorIdle(supervisor) || ["stale", "unavailable"].includes(supervisor);
+
 /** The reload indication in words. */
 export function reloadNote(budgets, supervisor) {
   if (!budgets?.configured) return null;
   if (supervisorIdle(supervisor))
     return "The supervisor is not running. It loads the installed configuration when it starts.";
   if (budgets.reloadPending === true)
-    return "Reload pending: the running supervisor has loaded a different configuration than the one installed. Installed values apply once it reloads.";
+    return `Reload pending: the ${loadedLast(supervisor) ? "" : "running "}supervisor has loaded a different configuration than the one installed. Installed values apply once it reloads.`;
   if (budgets.reloadPending === false)
-    return "The running supervisor has loaded the installed configuration.";
+    return `The ${loadedLast(supervisor) ? "" : "running "}supervisor has loaded the installed configuration.`;
   return budgets.loaded
     ? "Whether the supervisor has loaded the installed configuration is unknown."
     : "The supervisor has not recorded a loaded configuration (it may not be running).";
 }
 
 /** Digest facts: short form for reading, full form for copying. */
-export function digestFacts(config) {
+export function digestFacts(config, supervisor) {
+  const last = loadedLast(supervisor);
   const digest = config?.digest ?? null;
   const loaded = config?.loadedDigest ?? null;
   return {
@@ -359,9 +374,13 @@ export function digestFacts(config) {
     loadedShort: shortHash(loaded),
     match:
       config?.digestsMatch === true
-        ? "Matches the running supervisor."
+        ? last
+          ? "Matches what the supervisor last loaded."
+          : "Matches the running supervisor."
         : config?.digestsMatch === false
-          ? "Differs from what the running supervisor loaded."
+          ? supervisorIdle(supervisor)
+            ? "Differs from what the supervisor last loaded. It loads the installed configuration when it starts."
+            : `Differs from what the ${last ? "supervisor last" : "running supervisor"} loaded.`
           : digest === null
             ? config?.state === "not-configured"
               ? "No configuration is installed, so there is no digest to compare."

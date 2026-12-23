@@ -456,7 +456,7 @@ function summaryPanel(data) {
       "Token figures are reported counters, not billing totals. A missing figure means no retained record reported it.",
       "note",
     ),
-    noteList(capsNotice(data.caps)),
+    noteList(capsNotice(data.caps, store.data?.headless?.state)),
     ...(data.caps?.configMissing
       ? [link(hrefFor("setup"), "Set up a configuration")]
       : []),

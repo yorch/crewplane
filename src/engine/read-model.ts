@@ -315,10 +315,16 @@ export async function snapshotWithContext(
   const acceptedTasks = new Set(
     board.tasks.filter((t) => t.accepted).map((t) => t.task),
   );
+  const taskOwners = new Map(
+    board.tasks
+      .filter((t) => !t.accepted)
+      .map((t) => [t.task, t.assignment.owner]),
+  );
   const headless = await headlessStatus(
     control,
-    board.tasks.filter((t) => !t.accepted).map((t) => t.assignment.owner),
+    [...taskOwners.values()],
     acceptedTasks,
+    withoutBoard ? null : taskOwners,
   );
   // Branch names are decoration: a slow or failing git must not fail the snapshot.
   let worktreeList = "";
@@ -371,7 +377,9 @@ export async function snapshotWithContext(
           ? "unknown (runtime provenance unavailable)"
           : runtime.scheduling.fingerprint === schedulingFingerprint(configured)
             ? "current"
-            : "reload required (disk config differs from runtime)",
+            : ["stopped", "not-started"].includes(headless.state)
+              ? "loads on next start (disk config differs from what the last run loaded)"
+              : "reload required (disk config differs from runtime)",
       lanes: agents,
     },
     tasks: observed,

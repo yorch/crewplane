@@ -107,6 +107,13 @@ it("treats unknown or hostile problem codes as plain text with the safe default 
     /fingerprinted/,
   );
   expect(describeWarning({ code: "X", message: "raw" }).text).toBe("raw");
+  // The file is named: "could not be read" alone leaves nothing to fix.
+  expect(
+    describeWarning({
+      code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      message: "AGENTS.md: Instruction file does not exist or is not readable",
+    }).detail,
+  ).toContain("AGENTS.md");
 });
 
 it("only ever suggests the fixed commands", () => {
@@ -271,6 +278,10 @@ it("compares configured and loaded budgets and says when a reload is pending", (
   expect(
     reloadNote({ configured: {}, reloadPending: false }, "stopped"),
   ).toMatch(/is not running/);
+  // One that stopped reporting may not be running: nothing says it is.
+  expect(
+    reloadNote({ configured: {}, reloadPending: true }, "stale"),
+  ).not.toContain("running supervisor");
 });
 
 it("shortens the digest for reading while keeping the full one for copying", () => {
@@ -284,6 +295,13 @@ it("shortens the digest for reading while keeping the full one for copying", () 
     match: "Matches the running supervisor.",
   });
   expect(digestFacts({ digest, digestsMatch: false }).match).toMatch(/Differs/);
+  // A stopped supervisor has nothing loaded, and nothing to reload.
+  expect(digestFacts({ digest, digestsMatch: false }, "stopped").match).toBe(
+    "Differs from what the supervisor last loaded. It loads the installed configuration when it starts.",
+  );
+  expect(digestFacts({ digest, digestsMatch: true }, "stale").match).toBe(
+    "Matches what the supervisor last loaded.",
+  );
   expect(digestFacts({ digest, digestsMatch: null }).match).toMatch(/Unknown/);
   expect(digestFacts({ digest: null }).match).toMatch(
     /cannot be fingerprinted/,

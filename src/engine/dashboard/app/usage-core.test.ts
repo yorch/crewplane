@@ -257,6 +257,18 @@ it("explains where caps come from and when the loaded values differ", () => {
       loadedDiffers: false,
     }).join(" "),
   ).toMatch(/match what the running supervisor loaded/);
+  // Stopped: nothing is running and nothing reloads.
+  const stopped = capsNotice(
+    {
+      source: "configured",
+      loaded: { maxRunsPerHour: 4, maxRunMinutes: 10 },
+      loadedDiffers: true,
+    },
+    "stopped",
+  ).join(" ");
+  expect(stopped).toMatch(/The supervisor last loaded different caps/);
+  expect(stopped).toMatch(/apply when it starts/);
+  expect(stopped).not.toMatch(/running supervisor|reload/);
   expect(
     capsNotice({
       source: "configured",
