@@ -82,11 +82,3 @@ export async function readJsonStrict(
     await handle?.close();
   }
 }
-/** Like `readJsonStrict`, but anything unusable (missing included) is null. */
-export async function readJsonFile(path: string): Promise<unknown | null> {
-  try {
-    return await readJsonStrict(path);
-  } catch {
-    return null;
-  }
-}

@@ -16,14 +16,6 @@ export type Template = (typeof templates)[number];
 export const isTemplate = (value: unknown): value is Template =>
   typeof value === "string" && (templates as readonly string[]).includes(value);
 
-export const templateSummary: Record<Template, string> = {
-  codex: "every lane runs Codex",
-  claude: "every lane runs Claude Code",
-  opencode: "every lane runs OpenCode",
-  mixed:
-    "Claude Code coordinator and implementers, reviewers on OpenCode (or no-tools Pi)",
-};
-
 export type SetupRole = "coordinator" | "implementer" | "reviewer";
 export type RoleHarnesses = Record<SetupRole, Harness>;
 

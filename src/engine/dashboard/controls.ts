@@ -25,7 +25,6 @@ export const dashboardVerbs = [
   "cancel",
   "stop",
 ] as const;
-export type DashboardVerb = (typeof dashboardVerbs)[number];
 /** Verbs and options that stay CLI-only, with the reason shown to operators. */
 export const cliOnly = [
   {

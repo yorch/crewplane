@@ -48,8 +48,6 @@ export const historyLineBytes = 1024;
  * so about 15,000 are normally retained.
  */
 export const historyMinEntries = 2000;
-/** Most entries a client should hold (the dashboard's memory bound). */
-export const historyClientMax = 2000;
 
 const timeoutMs = 2000;
 const retryAfterMs = 30_000;
