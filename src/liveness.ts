@@ -158,6 +158,32 @@ export function probeOwner(owner: {
     : state;
 }
 
+/**
+ * Whether a process ignores SIGHUP, as `nohup` arranges for what it starts.
+ * No runtime API tells, so the ignored-signal mask is read from /proc, or from
+ * `ps` where there is none (macOS). A mask that cannot be read counts as not
+ * ignored. Ask before handling SIGHUP: a handler replaces what was inherited.
+ */
+export function ignoresHangup(pid = process.pid, proc = "/proc"): boolean {
+  let mask = "";
+  try {
+    const status = readFileSync(`${proc}/${pid}/status`, "utf8");
+    mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "";
+  } catch {
+    try {
+      mask = execFileSync("/bin/ps", ["-o", "ignored=", "-p", String(pid)], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+      }).trim();
+    } catch {
+      // Unknown: draining on a hangup is the safe answer.
+    }
+  }
+  // Hexadecimal, signal 1 (SIGHUP) in the lowest bit.
+  return (Number.parseInt(mask.slice(-1), 16) & 1) === 1;
+}
+
 /** As `isProcessAlive`, for the owner a lock names. */
 export function isOwnerAlive(
   owner: { pid?: number; identity?: unknown } | null,

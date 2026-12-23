@@ -43,7 +43,7 @@ import { monitorMain } from "./engine/watch.ts";
 import { watchdogMain } from "./engine/watchdog/runner.ts";
 import { gitEnvironment, standaloneBinary } from "./environment.ts";
 import { commandHelp, controlVerbs, help } from "./help.ts";
-import { isProcessAlive } from "./liveness.ts";
+import { ignoresHangup, isProcessAlive } from "./liveness.ts";
 import {
   describeAdoption,
   escapeJsonText,
@@ -1725,8 +1725,13 @@ async function main() {
     process.env.CREWPLANE_EXECUTABLE = process.execPath;
     const controller = new AbortController();
     // Stay handled until the drain finishes: a repeated signal must not fall
-    // back to the default action and kill the supervisor mid-drain.
-    for (const signal of ["SIGINT", "SIGTERM"] as const)
+    // back to the default action and kill the supervisor mid-drain. A closed
+    // terminal (SIGHUP) stops it too, or its agents would run on without
+    // limits; under `nohup` it stays ignored. Afterwards every write to that
+    // terminal fails: `console` drops those silently, stream writes would not.
+    const stopSignals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+    if (!ignoresHangup()) stopSignals.push("SIGHUP");
+    for (const signal of stopSignals)
       process.on(signal, () => {
         if (controller.signal.aborted) return;
         console.error(
