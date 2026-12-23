@@ -3,7 +3,11 @@ import {
   capsNotice,
   chartLabel,
   chartModel,
+  costCsv,
   costFacts,
+  costFileName,
+  costNotes,
+  costText,
   coverageNotes,
   durationRows,
   hourLabel,
@@ -297,7 +301,11 @@ it("states coverage honestly", () => {
     /not lifetime totals and not billing totals/,
   );
   expect(complete[1]?.text).toMatch(/All 24 hours are covered/);
-  expect(complete[3]?.text).toMatch(/Not connected/);
+  expect(complete.map((note: { title: string }) => note.title)).toEqual([
+    "Token counters",
+    "Hourly run series",
+    "Recent run durations",
+  ]);
   const gaps = coverageNotes({
     counters: { state: "unavailable" },
     series: { state: "available", complete: false, retainedRuns: 0 },
@@ -317,7 +325,7 @@ it("states coverage honestly", () => {
   expect(coverageNotes({ series: { state: "unavailable" } })[1]?.text).toMatch(
     /could not be read/,
   );
-  expect(coverageNotes(undefined)[3]?.text).toMatch(/not reported/);
+  expect(coverageNotes(undefined)).toHaveLength(3);
 });
 
 it("labels hours with their minutes where the zone is off the hour", () => {
@@ -363,9 +371,74 @@ it("says when costs are no longer listed", () => {
   expect(retiredCostNote({ retiredRecords: 0 })).toBeNull();
   expect(retiredCostNote(undefined)).toBeNull();
   expect(retiredCostNote({ retiredRecords: 1 })).toBe(
-    "1 older finished record also reported a cost. It is no longer listed, and the amount is not kept.",
+    "1 older finished record also reported a cost. It is no longer listed here; the reported cost above includes every run since it began to count.",
   );
   expect(retiredCostNote({ retiredRecords: 20 })).toBe(
-    "20 older finished records also reported a cost. They are no longer listed, and the amounts are not kept.",
+    "20 older finished records also reported a cost. They are no longer listed here; the reported cost above includes every run since it began to count.",
   );
+});
+
+const tally = (
+  runs: number,
+  reportedRuns: number,
+  partialRuns: number,
+  costUsd: number | null,
+) => ({ runs, reportedRuns, partialRuns, costUsd });
+
+it("words an amount without ever showing unknown as zero", () => {
+  expect(costText(tally(3, 3, 0, 2.6))).toBe("$2.60");
+  expect(costText(tally(3, 1, 0, 0))).toBe("$0.00");
+  expect(costText(tally(3, 3, 1, 2.6))).toBe("At least $2.60");
+  expect(costText(tally(3, 0, 0, null))).toBe("Not reported");
+  expect(costText(tally(3, 1, 1, null))).toBe("Not known");
+  expect(costNotes({ total: tally(3, 3, 0, 1) })).toHaveLength(1);
+  const notes = costNotes({ total: tally(4, 3, 1, 1) }).join(" ");
+  expect(notes).toContain("1 run reported no cost");
+  expect(notes).toContain("counts nothing twice");
+});
+
+it("writes a CSV a spreadsheet reads as text and numbers", () => {
+  const row = (
+    model: string | null,
+    modelSource: string,
+    harness: string | null,
+    counts: object,
+  ) => ({ model, modelSource, harness, ...counts });
+  const csv = costCsv({
+    since: "2026-12-01T10:00:00.000Z",
+    agents: [
+      {
+        lane: "builder",
+        models: [
+          row("claude-opus-5-5", "observed", "claude", tally(2, 2, 0, 1.05)),
+          row("gpt-x", "configured", "codex", tally(3, 0, 0, null)),
+        ],
+      },
+      {
+        lane: "=HYPERLINK(1)",
+        models: [
+          row('-2+3,"x"', "observed", "opencode", tally(1, 1, 0, 0.000001)),
+          row("@SUM", "observed", "opencode", tally(1, 1, 0, 0)),
+          row(" +1\n2", "observed", "opencode", tally(1, 1, 1, null)),
+        ],
+      },
+      { lane: null, models: [row(null, "other", null, tally(1, 1, 0, 2))] },
+    ],
+  });
+  expect(csv).toBe(
+    [
+      "Agent,Tool,Model,Model source,Runs,Runs that reported a cost,Runs counted only in part,Reported cost (USD),Counted since",
+      "builder,Claude Code,claude-opus-5-5,observed,2,2,0,1.05,2026-12-01T10:00:00.000Z",
+      "builder,Codex,gpt-x,configured,3,0,0,,2026-12-01T10:00:00.000Z",
+      '\'=HYPERLINK(1),OpenCode,"\'-2+3,""x""",observed,1,1,0,0.000001,2026-12-01T10:00:00.000Z',
+      "'=HYPERLINK(1),OpenCode,'@SUM,observed,1,1,0,0,2026-12-01T10:00:00.000Z",
+      "'=HYPERLINK(1),OpenCode,\"' +1\n2\",observed,1,1,1,,2026-12-01T10:00:00.000Z",
+      "Other agents,,Other models,other,1,1,0,2,2026-12-01T10:00:00.000Z",
+      "",
+    ].join("\r\n"),
+  );
+  expect(costFileName("2026-12-23T01:02:03Z")).toBe(
+    "crewplane-cost-2026-12-23.csv",
+  );
+  expect(costFileName(undefined)).toBe("crewplane-cost-export.csv");
 });
