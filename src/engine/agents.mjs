@@ -618,8 +618,11 @@ async function executionGuard(
   }
   for (const entry of await taskEntries(ctx)) {
     if (entry.id === id) continue;
+    // A worker's checkout stays with its accepted task. The primary is where the
+    // coordinator works by design, so accepted work there frees it again.
     ensure(
-      entry.claim?.worktree !== ctx.root,
+      entry.claim?.worktree !== ctx.root ||
+        (entry.accepted && ctx.root === ctx.primary),
       `Worktree already claimed by ${entry.id}; preserve frozen resources`,
     );
     if (checkpoint || entry.accepted || entry.assignment.owner !== agent)

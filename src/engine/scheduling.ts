@@ -1,5 +1,6 @@
 import type { Config, Lane, State } from "../contracts.ts";
 import { sha256Hex } from "../hash.ts";
+import { coordinatorOf } from "../project.ts";
 import type { ScheduleReason } from "./fair-scheduler.ts";
 
 export interface LoadedScheduling {
@@ -136,6 +137,11 @@ export function schedulingReason(
     return result(
       "dependency-blocked",
       "Owner explicitly reported blocked; see its task update",
+    );
+  if (config && task.owner === coordinatorOf(config))
+    return result(
+      "coordinator-owned",
+      "The coordinator does this task itself; the supervisor starts no separate run for it",
     );
   const freshness = Math.max(
     45000,

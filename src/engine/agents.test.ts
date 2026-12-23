@@ -2592,3 +2592,59 @@ it("explains common mistakes without raw internal errors", async () => {
       ).toContain("--paths-json requires a JSON array");
   });
 });
+
+it("lets the coordinator claim its next task in the primary checkout once the previous one is accepted", async () => {
+  await fixture(({ root, b }) => {
+    const own = (id: string) =>
+      writeFileSync(
+        join(root, `tasks/${id}.md`),
+        "Owner: coordinator\nSynthetic.\n",
+      );
+    own("P2-01");
+    own("P2-02");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "test: coordinator cards");
+    const on = (id: string) => ["--agent", "coordinator", "--task", id];
+    const take = (id: string) => {
+      ok(
+        root,
+        ...["assign", ...on(id), "--owner", "coordinator", "--ref", "HEAD"],
+        ...["--text", "Synthetic"],
+      );
+      return cli(root, "claim", ...on(id));
+    };
+    const submitted = (id: string) =>
+      ok(
+        root,
+        ...["status", ...on(id), "--state", "ready", "--commit", "HEAD"],
+        ...["--text", "Synthetic"],
+      );
+    scope(root, "P2-01", ["one"]);
+    scope(root, "P2-02", ["two"]);
+    expect(take("P2-01").code).toBe(0);
+    submitted("P2-01");
+    // Not accepted yet: the checkout still belongs to the submission.
+    expect(take("P2-02").error).toContain("already claimed by P2-01");
+    ok(
+      root,
+      ...["accept", ...on("P2-01"), "--commit", "HEAD", "--text", "Synthetic"],
+    );
+    expect(cli(root, "claim", ...on("P2-02")).error).toBe("");
+    expect(ok(root, "board").tasks[1].claim.worktree).toBe(root);
+
+    // A worker's checkout is still bound to its accepted task.
+    assign(root);
+    git(b, "merge", "-q", "--ff-only", "main");
+    ok(b, ...claim);
+    ok(b, ...ready);
+    ok(root, ...accept);
+    ok(
+      root,
+      ...["assign", "--agent", "coordinator", "--task", "P1-02"],
+      ...["--owner", "B", "--ref", "HEAD", "--text", "Synthetic"],
+    );
+    expect(cli(b, "claim", "--agent", "B", "--task", "P1-02").error).toContain(
+      "already claimed by P1-01",
+    );
+  });
+});

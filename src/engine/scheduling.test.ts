@@ -210,3 +210,13 @@ it("tells a checkpoint from a reported block", () => {
   expect(code(true)).toBe("checkpointed");
   expect(code(false)).toBe("dependency-blocked");
 });
+it("does not call a coordinator-owned task queued, because no run is ever scheduled for it", () => {
+  const roles = { ...cfg, coordinator: "lead" };
+  const code = (owner: string, status = "assigned") =>
+    schedulingReason({ ...task, owner, state: status }, state(), roles, now)
+      .code;
+  expect(code("lead")).toBe("coordinator-owned");
+  expect(code("lead", "working")).toBe("coordinator-owned");
+  expect(code("lead", "review")).toBe("coordinator-disposition");
+  expect(code("F")).not.toBe("coordinator-owned");
+});
