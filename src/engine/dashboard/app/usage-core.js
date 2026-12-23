@@ -153,7 +153,7 @@ export function costNotes(costs) {
     "Amounts are what each agent's tool reported, usually its own estimate, and not a bill. Crewplane adds no estimate of its own.",
     ...(silent > 0
       ? [
-          `${runs(silent)} reported no cost (Codex and Pi never do; a run that is cut off often does not). What they cost is unknown and not in the total.`,
+          `${runs(silent)} reported no cost (Codex never does; a run that is cut off often does not). What they cost is unknown and not in the total.`,
         ]
       : []),
     ...(partialRuns > 0

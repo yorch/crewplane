@@ -104,6 +104,19 @@ function run(state: State, r: RecordState, report: Report = {}) {
         sessionID: session,
         part: { reason: "tool-calls", cost },
       });
+  else if (harness === "pi")
+    for (const cost of report.says ?? []) {
+      const message = {
+        role: "assistant",
+        provider: "fixture",
+        model: "m",
+        usage: { input: 1, output: 1, cost: { total: cost } },
+      };
+      consumeEvent("pi", stream, { type: "message_end", message });
+      // Pi repeats the message in both of these.
+      consumeEvent("pi", stream, { type: "turn_end", message });
+      consumeEvent("pi", stream, { type: "agent_end", messages: [message] });
+    }
   r.sessionId = session;
   const cost = settleRunCost(r, stream, harness, report.clean !== false);
   countRun(state, r, cost, {
@@ -492,4 +505,22 @@ it.each([
   // Known again from here on.
   run(state, r, { says: [3.5] });
   expect(total(state)).toMatchObject({ partialRuns: 1, costUsd: 2.5 });
+});
+
+it("adds Pi's responses once each, and reads a zero as no price", () => {
+  const state = started();
+  const r = record("reviewer", { harness: "pi" });
+  run(state, r, { says: [0.02, 0.03] });
+  run(state, r, { says: [0.01] });
+  run(state, r, { says: [0, 0] });
+  run(state, r, { says: [-1, Number.NaN, Number.POSITIVE_INFINITY] });
+  expect(total(state)).toEqual({
+    runs: 4,
+    reportedRuns: 2,
+    partialRuns: 0,
+    costUsd: 0.06,
+  });
+  expect(costs(state).models.map((m) => [m.model, m.costUsd])).toEqual([
+    ["fixture/m", 0.06],
+  ]);
 });

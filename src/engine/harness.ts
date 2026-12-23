@@ -885,7 +885,11 @@ export function consumeEvent(
       | {
           role?: string;
           content?: Array<{ type: string; text?: string }>;
-          usage?: { input?: number; output?: number };
+          usage?: {
+            input?: number;
+            output?: number;
+            cost?: { total?: unknown } | null;
+          };
           model?: string;
           provider?: string;
           stopReason?: string;
@@ -906,11 +910,25 @@ export function consumeEvent(
       stream.outputTokens,
       tokens(message.usage?.output),
     );
-    if (message.model) {
-      const observed = safeModel(
-        `${message.provider ?? "unknown"}/${message.model}`,
+    const observed = message.model
+      ? safeModel(`${message.provider ?? "unknown"}/${message.model}`)
+      : undefined;
+    if (observed) stream.observedModel = observed;
+    // One request's cost. `turn_end` and `agent_end` repeat the message.
+    const cost = message.usage?.cost?.total;
+    if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+      stream.costKnown = true;
+      stream.reportedCostUsd = Math.min(
+        1e6,
+        (stream.reportedCostUsd ?? 0) + cost,
       );
-      if (observed) stream.observedModel = observed;
+      stream.costByModel ??= {};
+      const models = stream.costByModel;
+      if (
+        observed &&
+        (Object.hasOwn(models, observed) || Object.keys(models).length < 16)
+      )
+        models[observed] = Math.min(1e6, (models[observed] ?? 0) + cost);
     }
     delete stream.final;
     try {
