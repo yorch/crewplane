@@ -97,7 +97,7 @@ export function taskAllowed(
 }
 /** Tasks assigned to an enabled agent that will never run as things stand. */
 export const notAllowedNotice = (ids: string[]) =>
-  `${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} not in allowedTasks, so no agent will run ${ids.length === 1 ? "it" : "them"}. To allow ${ids.length === 1 ? "it" : "them"}, stop the supervisor, add ${ids.length === 1 ? "it" : "them"} to allowedTasks in your configuration, run \`crewplane configure --file PATH\` and start again.`;
+  `${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} not in allowedTasks, so no agent will run ${ids.length === 1 ? "it" : "them"}. To allow ${ids.length === 1 ? "it" : "them"}, stop the supervisor and rerun \`crewplane setup\` (it offers the task cards it finds) or, if you keep your own configuration file, add ${ids.length === 1 ? "it" : "them"} to allowedTasks there and run \`crewplane configure --file PATH\`. Then start again.`;
 export interface SchedulingTask {
   id: string;
   owner: string;

@@ -247,7 +247,7 @@ function attentionItems() {
       "warning",
       "Not allowed",
       `${task.id} is assigned but no agent may run it`,
-      "It is not in allowedTasks. Stop the supervisor, add it to your configuration, run crewplane configure and start again.",
+      "It is not in allowedTasks. Stop the supervisor, rerun crewplane setup (or add it to your own configuration file and run crewplane configure), then start again.",
       hrefFor("tasks", { task: task.id }),
     );
   const hidden = unreadableOpen(store.data);
