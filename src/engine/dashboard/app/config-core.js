@@ -45,7 +45,7 @@ export const COMMANDS = {
   doctor: {
     command: "crewplane doctor",
     label: "Check the setup",
-    why: "Runs the same checks as this page from the terminal, without starting any agent.",
+    why: "Runs these checks and more (the board, the supervisor's files, updates) from the terminal, without starting any agent.",
   },
 };
 

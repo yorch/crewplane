@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Board, Config } from "../contracts.ts";
+import type { Config } from "../contracts.ts";
+import { tasksNotAllowed } from "../doctor-warnings.ts";
 import { main as agents } from "../engine/agents.ts";
-import { taskAllowed } from "../engine/scheduling.ts";
 import { validateConfig } from "../engine/supervisor.ts";
 import { escapeJsonText } from "../migrate.ts";
 import { invalidPrivateState } from "../private-json.ts";
@@ -69,29 +69,14 @@ export const readConfig = async (directory: string) => {
     );
   return validateConfig(config as Config);
 };
-/**
- * Open tasks that an enabled agent owns and the installed allowlist excludes;
- * `scheduled` is one to judge even without an owner. Advice only, so whatever
- * cannot be read excludes nothing.
- */
+/** `tasksNotAllowed` by the installed configuration; none when it is unusable. */
 export const notAllowedTasks = async (
   root: string,
   directory: string,
   scheduled?: string,
 ): Promise<string[]> => {
   try {
-    const config = await readConfig(directory);
-    const board = (await agents(["board"], root)) as Board;
-    const open = board.tasks.filter(
-      (task) =>
-        !task.accepted &&
-        task.status?.state !== "ready" &&
-        config.lanes[task.assignment.owner]?.enabled,
-    );
-    const ids = open.map((task) => task.task);
-    if (scheduled && !board.tasks.some((task) => task.task === scheduled))
-      ids.push(scheduled);
-    return ids.filter((id) => taskAllowed(id, null, config) === false).sort();
+    return await tasksNotAllowed(root, await readConfig(directory), scheduled);
   } catch {
     return [];
   }

@@ -1,61 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { type DoctorProblem, failureMessage } from "../doctor.ts";
 import {
   inspectConfiguration,
   inspectControlWrites,
   inspectSupervisorFiles,
-  roleNotice,
 } from "../doctor-config.ts";
-import { notAllowedNotice } from "../engine/scheduling.ts";
-import { gitEnvironment, standaloneBinary } from "../environment.ts";
-import { printablePath, unknownPolicyKeysNotice } from "../project.ts";
+import { projectWarnings } from "../doctor-warnings.ts";
+import { standaloneBinary } from "../environment.ts";
+import { printablePath } from "../project.ts";
 import { unsupervisedNotice, unsupervisedRunsIn } from "../run-ownership.ts";
 import { readUpdateCache, releasesRoot, updateCachePath } from "../update.ts";
-import {
-  agents,
-  type Invocation,
-  notAllowedTasks,
-  output,
-  readConfig,
-} from "./shared.ts";
+import { agents, type Invocation, output } from "./shared.ts";
 
-/** Names allowed tasks that have no committed card, so cannot be assigned. */
-const missingCardsNotice = async (
-  root: string,
-  directory: string,
-  tasksPath: string,
-): Promise<string | null> => {
-  try {
-    const { allowedTasks } = await readConfig(directory);
-    if (!allowedTasks.length) return null;
-    let committed = "";
-    try {
-      committed = execFileSync(
-        "git",
-        ["ls-tree", "--name-only", "HEAD", "--", `${tasksPath}/`],
-        {
-          cwd: root,
-          env: gitEnvironment(),
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          maxBuffer: 64 * 1024 * 1024,
-        },
-      );
-    } catch {
-      // No commit yet: nothing is committed.
-    }
-    const cards = new Set(committed.split("\n"));
-    const missing = allowedTasks.filter(
-      (id) => !cards.has(`${tasksPath}/${id}.md`),
-    );
-    if (!missing.length) return null;
-    return `${missing.slice(0, 20).join(", ")}${missing.length > 20 ? ` and ${missing.length - 20} more` : ""} ${missing.length === 1 ? "is" : "are"} in allowedTasks but ${missing.length === 1 ? "has" : "have"} no committed task card. Write ${tasksPath}/ID.md, commit it, then assign it`;
-  } catch {
-    return null; // An unusable configuration is reported on its own.
-  }
-};
 export async function doctorCommand(invocation: Invocation) {
   const {
     boardProblem,
@@ -149,60 +105,13 @@ export async function doctorCommand(invocation: Invocation) {
   }
   problems.push(...inspection.binaryProblems);
   const { harnesses, defaultBinary } = inspection;
-  // The instructions path comes from the policy, so it needs a usable one.
-  const globalProblem =
-    policyProblem === null && inspection.globalInstructionsProblem
-      ? `${printablePath(policy.instructionsPath)}: ${inspection.globalInstructionsProblem}`
-      : null;
-  // A missing global file is reported at prompt time, not a hard failure.
-  const excluded =
-    boardProblem === null ? await notAllowedTasks(root, controlDir) : [];
-  const unknownKeys =
-    policyProblem === null ? unknownPolicyKeysNotice(root) : null;
-  const cardless =
-    policyProblem === null
-      ? await missingCardsNotice(root, controlDir, policy.tasksPath)
-      : null;
-  const unfilled =
-    policyProblem === null && inspection.config
-      ? roleNotice(policy, inspection.config.lanes)
-      : null;
-  const warnings: DoctorProblem[] = [
-    ...(unknownKeys
-      ? [{ code: "POLICY_UNKNOWN_KEYS" as const, message: unknownKeys }]
-      : []),
-    ...(cardless
-      ? [{ code: "TASK_CARDS_MISSING" as const, message: cardless }]
-      : []),
-    ...(globalProblem
-      ? [
-          {
-            code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE" as const,
-            message: globalProblem,
-          },
-        ]
-      : []),
-    ...(excluded.length
-      ? [
-          {
-            code: "TASKS_NOT_ALLOWED" as const,
-            message: notAllowedNotice(excluded),
-          },
-        ]
-      : []),
-    ...(unfilled
-      ? [{ code: "ROLE_UNFILLED" as const, message: unfilled }]
-      : []),
-    ...(existsSync(join(root, "crewplane.json"))
-      ? []
-      : [
-          {
-            code: "POLICY_MISSING" as const,
-            message:
-              "crewplane.json does not exist, so the default roles and paths apply. If the project had one, restore it; otherwise run crewplane init",
-          },
-        ]),
-  ];
+  const { warnings, globalProblem } = await projectWarnings({
+    root,
+    policy,
+    policyUsable: policyProblem === null,
+    boardUsable: boardProblem === null,
+    inspection,
+  });
   process.exitCode = problems.length ? 2 : 0;
   return output({
     version: 1,

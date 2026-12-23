@@ -5,6 +5,7 @@ import {
   type ConfigInspection,
   inspectConfiguration,
 } from "../../doctor-config.ts";
+import { projectWarnings } from "../../doctor-warnings.ts";
 import {
   coordinatorOf,
   type ProjectPolicy,
@@ -265,19 +266,19 @@ export async function configView(
     ...inspection.configProblems,
     ...inspection.binaryProblems,
   ].map(problem);
+  const { warnings: advice } = await projectWarnings({
+    root,
+    policy: input.policy,
+    policyUsable: true,
+    boardUsable: true,
+    inspection,
+  });
   const warnings = [
-    ...(inspection.globalInstructionsProblem
-      ? [
-          problem({
-            code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
-            message: `${input.policy.instructionsPath}: ${inspection.globalInstructionsProblem}`,
-          }),
-        ]
-      : []),
+    ...advice,
     ...(digestProblem
-      ? [problem({ code: "DIGEST_UNAVAILABLE", message: digestProblem })]
+      ? [{ code: "DIGEST_UNAVAILABLE", message: digestProblem }]
       : []),
-  ];
+  ].map((w) => ({ ...problem(w), message: clean(w.message, 2000) ?? "" }));
   return {
     version: 1,
     installed: usable,

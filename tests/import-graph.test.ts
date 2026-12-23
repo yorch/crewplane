@@ -101,6 +101,7 @@ const CORE_ROOTS = [
   "contracts.ts",
   "control.ts",
   "doctor-config.ts",
+  "doctor-warnings.ts",
   "doctor.ts",
   "engine/control-policy.ts",
   "engine/control-queue.ts",
