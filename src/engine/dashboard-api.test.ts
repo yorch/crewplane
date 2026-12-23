@@ -1492,6 +1492,35 @@ describe("run and evidence route errors", () => {
   });
 });
 
+describe("run route faults", () => {
+  const id = "1794100000008-00000000-0000-4000-8000-000000000008";
+  it("blames the request only for what the request got wrong", async () => {
+    for (const path of [
+      "/api/runs?before=nope",
+      "/api/runs?limit=0",
+      "/api/runs?limit=21",
+      "/api/runs?task=../x",
+      "/api/runs?lane=%20",
+      `/api/runs/${id}?limit=101`,
+      `/api/runs/${id}?after=x`,
+    ])
+      expect((await get(path)).status, path).toBe(400);
+    const path = join(store, "operational-traces", `${id}.meta.json`);
+    try {
+      for (const content of ["not json", "{}", "x".repeat(9000)]) {
+        writeFileSync(path, content, { mode: 0o600 });
+        const response = await get(`/api/runs/${id}`);
+        expect(response.status, content.slice(0, 8)).toBe(503);
+        const text = await response.text();
+        expect(JSON.parse(text).error).toContain("run records");
+        expect(text).not.toContain(store);
+      }
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+});
+
 async function rm_tasks() {
   rmSync(join(root, "tasks"), { recursive: true, force: true });
 }

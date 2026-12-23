@@ -876,10 +876,20 @@ export function createDashboard(
       if (request.url?.startsWith("/api/runs")) {
         const url = new URL(request.url, `http://${expectedHost}`);
         const parts = url.pathname.split("/");
-        const number = (name: string, fallback: number) => {
+        // Thrown only for what the request itself got wrong; every other
+        // failure is a failure to read and must not be blamed on the client.
+        class BadRequest extends Error {}
+        const number = (
+          name: string,
+          fallback: number,
+          min = 0,
+          max = Number.MAX_SAFE_INTEGER,
+        ) => {
           const v = url.searchParams.get(name);
-          if (v !== null && !/^\d{1,8}$/.test(v)) throw Error("Invalid cursor");
-          return v === null ? fallback : Number(v);
+          if (v === null) return fallback;
+          if (!/^\d{1,8}$/.test(v) || Number(v) < min || Number(v) > max)
+            throw new BadRequest();
+          return Number(v);
         };
         try {
           const store = await getTraces();
@@ -890,23 +900,24 @@ export function createDashboard(
               new Set(keys).size !== keys.length ||
               keys.some((key) => !allowed.includes(key))
             )
-              throw Error("Invalid parameters");
+              throw new BadRequest();
           };
           if (url.pathname === "/api/runs") {
             only("task", "lane", "harness", "before", "limit");
             const task = url.searchParams.get("task");
-            if (task && !validTaskId(task)) throw Error("Invalid task");
+            if (task && !validTaskId(task)) throw new BadRequest();
             const lane = url.searchParams.get("lane"),
               harness = url.searchParams.get("harness"),
               before = url.searchParams.get("before");
             if ((lane && !validId(lane)) || (harness && !validHarness(harness)))
-              throw Error("Invalid filter");
+              throw new BadRequest();
+            if (before && !traceIdPattern.test(before)) throw new BadRequest();
             value = await store.list({
               ...(lane ? { lane } : {}),
               ...(task ? { task } : {}),
               ...(harness ? { harness } : {}),
               ...(before ? { before } : {}),
-              limit: number("limit", 20),
+              limit: number("limit", 20, 1, 20),
             });
           } else if (
             parts.length === 4 &&
@@ -916,7 +927,7 @@ export function createDashboard(
             value = await store.tail(
               parts[3] ?? "",
               number("after", 0),
-              number("limit", 100),
+              number("limit", 100, 1, 100),
             );
           } else {
             response.writeHead(404).end("Not found");
@@ -925,17 +936,21 @@ export function createDashboard(
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify(value));
         } catch (error) {
-          // A missing run is 404 and any other file system failure is the
-          // outer 503; only the rest is the client's error.
-          const { code } = error as NodeJS.ErrnoException;
-          const missing = code === "ENOENT";
-          if (!missing && /^E[A-Z0-9]+$/.test(code ?? "")) throw error;
+          const bad = error instanceof BadRequest;
+          const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
           response
-            .writeHead(missing ? 404 : 400, {
+            .writeHead(bad ? 400 : missing ? 404 : 503, {
               "Content-Type": "application/json",
             })
             .end(
-              JSON.stringify({ error: "Run unavailable or invalid request" }),
+              JSON.stringify({
+                error:
+                  bad || missing
+                    ? "Run unavailable or invalid request"
+                    : policyError(root)
+                      ? unreadable(error)
+                      : "Could not read the run records. Retry; if it continues, inspect the operational-traces folder in the coordination store.",
+              }),
             );
         }
         return;
