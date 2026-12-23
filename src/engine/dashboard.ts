@@ -75,7 +75,11 @@ import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { endUnsupervisedRuns } from "./end-runs.ts";
-import { createEvidenceStore, evidenceRejected } from "./evidence/store.ts";
+import {
+  createEvidenceStore,
+  evidenceRejected,
+  evidenceUnreadable,
+} from "./evidence/store.ts";
 import { validHarness } from "./harness.ts";
 import { createTraceStore, traceIdPattern } from "./operational-traces.ts";
 import { snapshotWithContext } from "./read-model.ts";
@@ -196,6 +200,8 @@ export function createDashboard(
       (error as NodeJS.ErrnoException).code === "RECORD_UNREADABLE"
     )
       return `${error.message}. The board cannot be read until it is repaired.`;
+    if (evidenceUnreadable(error))
+      return "Could not read the stored evidence. Retry; if it continues, inspect the evidence folder in the coordination store for damaged or inaccessible files.";
     return "Could not read coordination data. Check task cards and local board, then retry.";
   };
   let liveProblem = "";

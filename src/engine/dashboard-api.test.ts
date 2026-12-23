@@ -1105,6 +1105,38 @@ describe("evidence additions", () => {
     }
     expect((await get("/api/evidence/count/extra")).status).toBe(404);
   });
+  it("answers 503, not 400, when stored evidence cannot be read", async () => {
+    const runDir = join(store, "evidence", "CP-1", runA, "a".repeat(40));
+    const manifest = join(runDir, "manifest.json");
+    const original = readFileSync(manifest);
+    const payload = join(runDir, "initial/chromium/390x844", artifactA);
+    const bytes = readFileSync(payload);
+    const unreadable = async (path: string) => {
+      const response = await get(path);
+      expect(response.status, path).toBe(503);
+      const text = await response.text();
+      expect(JSON.parse(text).error, path).toContain("stored evidence");
+      expect(text, path).not.toContain(store);
+    };
+    try {
+      // A missing payload makes its run unavailable: the list still names it.
+      rmSync(payload);
+      await unreadable(`/api/evidence/artifacts/${artifactA}`);
+      writeFileSync(manifest, "not json");
+      for (const path of [
+        "/api/evidence",
+        `/api/evidence?run=${runA}`,
+        "/api/evidence/artifacts",
+        "/api/evidence/count?task=CP-7",
+        `/api/evidence/runs/${runA}`,
+        `/api/evidence/artifacts/${artifactA}`,
+      ])
+        await unreadable(path);
+    } finally {
+      writeFileSync(manifest, original);
+      writeFileSync(payload, bytes, { mode: 0o600 });
+    }
+  });
   it("serves artifacts with sandboxing headers and exact bytes", async () => {
     const response = await get(`/api/evidence/artifacts/${artifactA}`);
     expect(response.status).toBe(200);
