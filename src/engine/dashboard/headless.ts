@@ -85,12 +85,11 @@ export function projectHeadless(
 ) {
   // A pause waits for an operator only while its task is still this lane's
   // work, as the scheduler decides it: reviewers never own what they review.
+  // A task the board does not list has not moved, so its pause stays visible.
   const reviewers = reviewersOf(config);
   const settled = (lane: string, task: string) =>
-    taskOwners === null
-      ? acceptedTasks.has(task)
-      : !taskOwners.has(task) ||
-        (!reviewers.includes(lane) && taskOwners.get(task) !== lane);
+    acceptedTasks.has(task) ||
+    (!reviewers.includes(lane) && (taskOwners?.get(task) ?? lane) !== lane);
   const fresh =
     value &&
     Number.isFinite(Date.parse(value.checkedAt)) &&

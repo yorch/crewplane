@@ -291,12 +291,13 @@ it("shows no pause for a task that moved to another lane, as the scheduler sees 
   // Still its task, or no board to ask: the operator has to decide.
   expect(lane([["P1-06", "B"]])?.status).toBe("paused");
   expect(lane(null)?.status).toBe("paused");
-  // Moved to another lane, or no longer open: nothing to retry here.
+  // Not on the board any more: nothing says that somebody else took it over.
+  expect(lane([])?.status).toBe("paused");
+  // Moved to another lane: nothing to retry here.
   expect(lane([["P1-06", "other"]])).toMatchObject({
     status: "idle",
     pauseKind: null,
   });
-  expect(lane([])?.status).toBe("idle");
   // A reviewer never owns what it reviews.
   expect(
     lane([["P1-06", "other"]], { ...config, reviewers: ["B"] })?.status,
