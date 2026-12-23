@@ -10,6 +10,7 @@ import {
   projectMessage,
   readableMessageFile,
 } from "./message-window.ts";
+import { isUuid } from "./sanitize.ts";
 
 /**
  * Reads the board's message files for `GET /api/messages`.
@@ -86,15 +87,15 @@ const gone = (error: unknown) =>
 
 /** Largest unreadable file still opened, only to learn which question it answers. */
 const ANSWER_PROBE_MAX = 16 * 1024 * 1024;
-const idShape = /^[a-f0-9-]{36}$/;
+
+const isMessageFile = (name: string) =>
+  name.endsWith(".json") && isUuid(name.slice(0, -".json".length));
 
 /** The id a record answers (`kind: "answer"`, `replyTo`), whatever else is wrong with it. */
 function answerOf(raw: unknown): string | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { kind, replyTo } = raw as Record<string, unknown>;
-  return kind === "answer" &&
-    typeof replyTo === "string" &&
-    idShape.test(replyTo)
+  return kind === "answer" && typeof replyTo === "string" && isUuid(replyTo)
     ? replyTo
     : null;
 }
@@ -217,7 +218,7 @@ export async function listMessageFiles(
     return code(error) === "ENOENT" ? new Map() : null;
   }
   const out = new Map<string, MessageFileInfo>();
-  const named = entries.filter((e) => /^[a-f0-9-]{36}\.json$/.test(e.name));
+  const named = entries.filter((e) => isMessageFile(e.name));
   for (const entry of named)
     if (!entry.isFile()) out.set(entry.name, { bytes: 0, isRegular: false });
   const regular = named.filter((e) => e.isFile());
@@ -293,9 +294,7 @@ export function createMessageReader(
     const startedAt = now();
     let names: string[];
     try {
-      names = (await fs.readdir(directory)).filter((name) =>
-        /^[a-f0-9-]{36}\.json$/.test(name),
-      );
+      names = (await fs.readdir(directory)).filter(isMessageFile);
     } catch (error) {
       if (code(error) === "ENOENT") names = [];
       else throw new ReadFailed();
