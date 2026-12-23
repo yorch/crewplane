@@ -136,11 +136,13 @@ export function niceMax(value) {
   return Math.ceil(value / 2) * 2;
 }
 
-/** "14:00" in the viewer's local time. */
+/** "14:00" in the viewer's local time ("14:30" where the zone is off the hour). */
 export function hourLabel(iso) {
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return "";
-  return `${String(at.getHours()).padStart(2, "0")}:00`;
+  return [at.getHours(), at.getMinutes()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
 }
 
 /**

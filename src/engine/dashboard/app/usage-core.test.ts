@@ -220,7 +220,7 @@ it("describes the chart in one accessible sentence", () => {
   expect(label).toMatch(
     /^Runs per hour, last 24 hours: 8 runs in 2 recorded hours;/,
   );
-  expect(label).toMatch(/busiest hour \d\d:00 with 6/);
+  expect(label).toMatch(/busiest hour \d\d:\d\d with 6/);
   expect(label).toMatch(/22 hours not recorded\.$/);
 });
 
@@ -233,7 +233,7 @@ it("gives the table alternative the same values, with null kept as null", () => 
   ]);
   expect(rows[0]?.start).toBe(starts[0]);
   expect(hourLabel("not a date")).toBe("");
-  expect(hourLabel(starts[0])).toMatch(/^\d\d:00$/);
+  expect(hourLabel(starts[0])).toMatch(/^\d\d:\d\d$/);
   expect(seriesRows(undefined, undefined)).toEqual([]);
 });
 
@@ -304,4 +304,17 @@ it("states coverage honestly", () => {
     /could not be read/,
   );
   expect(coverageNotes(undefined)[3]?.text).toMatch(/not reported/);
+});
+
+it("labels hours with their minutes where the zone is off the hour", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Kolkata";
+    expect(hourLabel("2026-11-01T09:00:00.000Z")).toBe("14:30");
+    process.env.TZ = "UTC";
+    expect(hourLabel("2026-11-01T09:00:00.000Z")).toBe("09:00");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
