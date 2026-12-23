@@ -302,6 +302,15 @@ export function supervisorControls() {
 function syncRunActions() {
   const host = $("run-actions");
   if (!host) return;
+  const focused = host.contains(document.activeElement);
+  drawRunActions(host);
+  // The button goes once its run has ended; the timeline is what remains.
+  if (focused)
+    (host.querySelector("button") ?? $("timeline-heading"))?.focus({
+      preventScroll: true,
+    });
+}
+function drawRunActions(host) {
   host.replaceChildren();
   if (!controlsActive() || !currentRun) return;
   const t = taskEntry(currentRun.lane, undefined, currentRun.runId);
@@ -360,6 +369,8 @@ function ensureDialog() {
       (returnKey
         ? document.querySelector(`[data-focus-key="${CSS.escape(returnKey)}"]`)
         : null) ??
+      // Cancel run is gone when the run ended before the dialog closed.
+      (returnKey?.endsWith(":run") ? $("timeline-heading") : null) ??
       $("view-title");
     target?.focus({ preventScroll: true });
     returnTo = null;

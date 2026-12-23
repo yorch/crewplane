@@ -1266,3 +1266,33 @@ it("says why an agent is paused above the controls, and keeps the table readable
     save({ ...load(), records: before.records });
   }
 });
+
+it("goes on at the timeline once the cancelled run is gone", async () => {
+  save(state());
+  nextOutcome = { outcome: "applied", code: "CANCEL_REQUESTED" };
+  const { page } = await open(
+    on,
+    `token=${session}&controls=${controls.token}`,
+    `/runs?run=${run}`,
+  );
+  const cancel = page
+    .locator("#run-actions")
+    .getByRole("button", { name: "Cancel run" });
+  await cancel.waitFor({ timeout: 15000 });
+  await cancel.click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("#control-typed").fill("runner");
+  await dialog.getByRole("button", { name: "Cancel run" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const current = load();
+  const record = current.records["runner:CP-301"];
+  record.status = "paused";
+  delete (record as { pid?: number }).pid;
+  save(current);
+  await cancel.waitFor({ state: "detached" });
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    "timeline-heading",
+  );
+  save(state());
+  await page.close();
+}, 40000);
