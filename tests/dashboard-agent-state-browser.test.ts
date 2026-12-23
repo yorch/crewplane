@@ -75,3 +75,30 @@ it("shows an agent that waits for a slot as queued, with the reason in words", a
   await shot(page, "queued");
   await page.context().close();
 }, 40000);
+
+it("says on a read-only page that an agent runs without a supervisor and how to end it", async () => {
+  const runId = "1794100000001-00000000-0000-4000-8000-000000000001";
+  const left = (verified: boolean) => ({
+    state: "stale",
+    unsupervisedRuns: [
+      { runId, lane: "builder", task: "CP-101", pid: 4242, verified },
+    ],
+  });
+  const stale = { status: "stale", pid: 4242, processAlive: true };
+  const page = await open("#/agents?agent=builder", stale, left(true));
+  const callout = page.locator("#agent-detail .agent-callout");
+  expect(await callout.textContent()).toContain(
+    "It is still running without a supervisor (PID 4242).No time limit applies to it, and the supervisor will not start until it has ended.",
+  );
+  expect(await callout.locator("code").textContent()).toBe(
+    `crewplane cancel --lane builder --run ${runId}`,
+  );
+  await page.context().close();
+  // A process that may be another program is not to be ended blindly.
+  const doubt = await open("#/agents?agent=builder", stale, left(false));
+  const text = doubt.locator("#agent-detail .agent-callout");
+  expect(await text.textContent()).toContain("It may still be running");
+  expect(await text.textContent()).toContain("cannot prove");
+  expect(await text.locator("code").count()).toBe(0);
+  await doubt.context().close();
+}, 40000);

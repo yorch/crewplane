@@ -61,6 +61,8 @@ export const isQueued = (headless, lane) =>
 
 /** One sentence for the agent's scheduling code; never the code alone. */
 export function scheduleText(lane) {
+  if (lane.unsupervised)
+    return "No supervisor is running, so nothing starts for it.";
   if (lane.status === "running") return "It is running now.";
   const code = lane.scheduling?.code;
   if (!code) return "No scheduling information was recorded.";

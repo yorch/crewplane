@@ -249,6 +249,23 @@ it("reports agents left by a killed supervisor and ends one from the page", asyn
       "crewplane start",
     ]);
     await shot(page, "system");
+    // Its own page says the same and offers only what somebody can apply.
+    await go(page, "#/agents?agent=runner");
+    const pane = page.locator("#agent-detail");
+    await pane.getByRole("button", { name: "Cancel run" }).waitFor();
+    expect(await pane.locator(".detail-tags").textContent()).toContain(
+      "Unsupervised",
+    );
+    const callout = await pane.locator(".agent-callout").textContent();
+    expect(callout).toContain(
+      `It is still running without a supervisor (PID ${pid}).`,
+    );
+    expect(callout).toContain("No time limit applies to it");
+    expect(callout).toContain("Cancel run ends it.");
+    expect(
+      await pane.locator(".control-actions button").allTextContents(),
+    ).toEqual(["Pause", "Cancel run"]);
+    await shot(page, "unsupervised-agent");
     await cancelRun(page);
     await page
       .locator("#control-feedback")

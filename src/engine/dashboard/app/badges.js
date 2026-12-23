@@ -27,6 +27,7 @@ export function processBadge(agent) {
   const { status } = agent;
   // "Idle" would say that it is free to work.
   if (atHourlyLimit(agent)) return badge("Hourly limit", "warning");
+  if (agent.unsupervised) return badge("Unsupervised", "danger");
   if (agent.queued) return badge("Queued", "info");
   if (holdPending(agent))
     return badge(`${processLabels[status]} · on hold`, "warning");

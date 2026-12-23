@@ -20,3 +20,23 @@ export function resolveCommand(lane, { task, pauseId }) {
     return null;
   return `crewplane resolve --lane ${lane}${task ? ` --task ${task}` : ""} --pause ${pauseId} --approve true --text "Your note"`;
 }
+
+/** Lifts a hold on one agent, or null. */
+export const resumeCommand = (lane) =>
+  plain(lane) ? `crewplane resume --lane ${lane}` : null;
+
+/** Lets an agent that failed or made no progress run again, or null. */
+export const retryCommand = (lane) =>
+  plain(lane) ? `crewplane retry --lane ${lane}` : null;
+
+/** The same once the operator has checked that the last run's processes ended. */
+export const confirmCleanupCommand = (lane, task) =>
+  plain(lane) && (!task || plain(task))
+    ? `crewplane retry --lane ${lane}${task ? ` --task ${task}` : ""} --confirm-cleanup true --text "Your note"`
+    : null;
+
+/** Ends one run, or null. */
+export const cancelCommand = (lane, runId) =>
+  plain(lane) && plain(runId)
+    ? `crewplane cancel --lane ${lane} --run ${runId}`
+    : null;

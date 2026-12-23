@@ -54,6 +54,7 @@ import {
   evidenceListDefaultLimit,
   evidenceListMaxLimit,
 } from "./dashboard/evidence-view.ts";
+import { leftRunning } from "./dashboard/headless.ts";
 import {
   createLiveHub,
   heartbeatOf,
@@ -638,7 +639,12 @@ export function createDashboard(
             Number.isFinite(Date.parse(state.checkedAt)) &&
             Date.now() - Date.parse(state.checkedAt) <=
               ((config?.intervalSeconds ?? 10) * 2 + 5) * 1000;
-          return json(controlsView(true, state, config, { running: fresh }));
+          return json(
+            controlsView(true, state, config, {
+              running: fresh,
+              left: leftRunning(controlDirectory(root)),
+            }),
+          );
         }
         if (url.pathname === "/api/messages") {
           const query = parseMessagesQuery(url.searchParams, {

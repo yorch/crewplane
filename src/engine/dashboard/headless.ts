@@ -371,7 +371,8 @@ export async function readIntentionalStop(
   }
 }
 
-const leftRunning = (control: string) => {
+/** What a dead supervisor left running, also when its state is damaged. */
+export const leftRunning = (control: string) => {
   try {
     return checkControlDirectory(control) ? unsupervisedRunsIn(control) : [];
   } catch {

@@ -729,7 +729,7 @@ Reports of `crewplane monitor` appear there only while it runs, and only when th
 
 **The board cannot be read** (its permissions changed, its disk is gone, a file stands where a folder should be). Nothing new starts, and running agents keep running until you halt them or they reach their time limit. `status`, `stop`, `pause`, `cancel`, `doctor`, `dashboard` and `recover` work without the board and say so on stderr; every other command fails. `doctor` reports `STORE_UNREADABLE`. A dashboard opened meanwhile still shows the agents and, with `--controls true`, their controls; task and message counts are shown as "–", never as zero.
 
-**The supervisor was killed** (`SIGKILL`, out of memory). Its agents run on with no time limit. `status` lists them in `unsupervisedRuns`, `doctor` reports `AGENTS_UNSUPERVISED`, and the dashboard shows them under "Needs attention". `start` refuses until they have ended, because two agents could write to one worktree. End them with:
+**The supervisor was killed** (`SIGKILL`, out of memory). Its agents run on with no time limit. `status` lists them in `unsupervisedRuns`, `doctor` reports `AGENTS_UNSUPERVISED`, and the dashboard shows them under "Needs attention"; each agent's page shows it as "Unsupervised", says how to end it and no longer offers what only a supervisor could apply. `start` refuses until they have ended, because two agents could write to one worktree. End them with:
 
 ```bash
 crewplane cancel --all true
