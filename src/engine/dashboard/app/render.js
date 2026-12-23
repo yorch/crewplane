@@ -6,9 +6,9 @@ import { el } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
 import { leaveMessages, renderMessages } from "./messages.js";
 import {
-  openCount,
   unreadableOpen,
   unreadableOpenText,
+  waitingCount,
 } from "./messages-core.js";
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
@@ -48,7 +48,7 @@ function renderChrome() {
   const hiddenOpen = unreadableOpen(store.data);
   setCount(
     "messages",
-    openCount(store.data),
+    waitingCount(store.data),
     "open",
     hiddenOpen ? "danger" : "warning",
     hiddenOpen,

@@ -17,6 +17,7 @@ import {
   recordBytes,
 } from "./message-window.ts";
 import { isUuid } from "./sanitize.ts";
+import { reviewRequests } from "./task-reviews.ts";
 
 /**
  * The dashboard's view of a snapshot. Core reads the raw, whole board; only
@@ -205,7 +206,9 @@ export function dashboardSnapshot(
       runtime,
       context.acceptedTasks,
       movedAway(configured, context.taskOwners),
+      context.taskOwners && new Set(view.unanswered.map((m) => m?.id)),
     ),
+    reviewRequests: reviewRequests(view, runtime, configured ?? policy),
     graphs,
     ...(graphModels ? { graphModels } : {}),
     graphCoverage: {

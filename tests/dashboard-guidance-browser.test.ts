@@ -263,7 +263,7 @@ it("gives complete commands to answer a question and a decision", async () => {
   await page
     .locator("#questions")
     .getByText(
-      `crewplane resolve --lane builder --task T1 --pause ${pauseId} --approve true --text "Your note"`,
+      `crewplane resolve --lane builder --task T1 --pause ${pauseId} --approve true --text 'Your note'`,
     )
     .waitFor();
   const row = page.locator("[data-message-id]").first();
@@ -272,7 +272,7 @@ it("gives complete commands to answer a question and a decision", async () => {
   const command = page.locator(".answer-command .command-text");
   await command.waitFor();
   expect(await command.textContent()).toBe(
-    `crewplane agents send --agent coordinator --to builder --kind answer --reply-to ${id} --text "Your answer"`,
+    `crewplane agents send --agent coordinator --to builder --kind answer --reply-to ${id} --text 'Your answer'`,
   );
   await shot(page, "g-answer");
   await page.context().close();

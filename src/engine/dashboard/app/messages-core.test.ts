@@ -32,6 +32,8 @@ import {
   retainOpen,
   retainSlidOut,
   retryDelayMs,
+  reviewNote,
+  settledRequest,
   taskCount,
   taskCountLabel,
   taskOpen,
@@ -42,6 +44,7 @@ import {
   unreadableOpenText,
   validThreadId,
   WINDOW_LIMITS,
+  waitingCount,
   windowGap,
   windowNote,
 } from "./messages-core.js";
@@ -705,4 +708,32 @@ describe("notes about records the dashboard leaves out", () => {
       }),
     ).toEqual([]);
   });
+});
+
+it("counts and describes review requests that nobody will answer", () => {
+  const review = {
+    task: "T1",
+    reviewer: "pi",
+    pinned: "1".repeat(40),
+    submitted: "2".repeat(40),
+  };
+  const data = {
+    unanswered: [],
+    messageCounts: { unanswered: 5 },
+    reviewRequests: {
+      a: { ...review, state: "taken-over" },
+      b: { ...review, state: "replaced" },
+      c: { ...review, state: "wrong-commit" },
+      d: { ...review, state: "no-submission", submitted: null },
+    },
+  };
+  expect(waitingCount(data)).toBe(3);
+  expect(reviewNote(data, "a")).toContain("You took over these findings");
+  expect(reviewNote(data, "b")).toContain("review 22222222");
+  expect(reviewNote(data, "c")).toBe(
+    "Will not start: pinned to 11111111, but T1 was submitted at 22222222.",
+  );
+  expect(reviewNote(data, "d")).toContain("T1 has no submission");
+  expect(reviewNote(data, "constructor")).toBeNull();
+  expect(settledRequest({}, "a")).toBe(false);
 });
