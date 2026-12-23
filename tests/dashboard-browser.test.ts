@@ -724,9 +724,11 @@ it("uses plain status labels with stable filter values and readable exact times"
   expect(JSON.stringify(options)).not.toMatch(/Needs decision|disposition/);
   await page.goto(`${base}#/overview`);
   await title(page, "Overview");
-  expect(await page.locator("#view-overview").textContent()).toContain(
-    "Blocked or awaiting review",
-  );
+  // The Overview counts each state by itself, in the same plain words.
+  const counts = await page.locator("#metrics").textContent();
+  expect(counts).toContain("Blocked");
+  expect(counts).toContain("Awaiting review");
+  expect(counts).not.toMatch(/Needs decision|disposition/);
   // Exact time is real text, not only a tooltip.
   await page.goto(`${base}#/tasks?task=WEB-1`);
   await page.locator("#task-detail time .time-exact").first().waitFor({

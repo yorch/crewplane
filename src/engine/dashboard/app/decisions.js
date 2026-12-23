@@ -39,6 +39,15 @@ export function decisionNote(lane, decision) {
     : `These are a reviewer's findings. Neither answer accepts ${task}.`;
 }
 
+/** What both answers do, next to the buttons; the dialog says it in full. */
+export function decisionConsequence(lane, decision) {
+  if (!decision?.advisory)
+    return `Either answer asks for a note first. ${lane} gets it with your answer and can then run again.`;
+  return decision.outdated
+    ? `Either answer asks for a note first: the coordinator gets it, or ${lane} does with its next review.`
+    : `Either answer asks for a note first: the coordinator gets it, or ${lane} reviews once more with it.`;
+}
+
 /** The decision a control entry refers to, tied to the exact pause it pins. */
 export const decisionFor = (lane, entry) =>
   decisions().find(

@@ -501,6 +501,60 @@ it("a decision is asked once: its agent is not listed again as paused", async ()
   await close(page);
 });
 
+it("what a decision card says is not listed again, but anything it leaves out is", async () => {
+  const asked = "May I change the schema? It needs a new column.";
+  const question = (id: string, text: string) => ({
+    id,
+    kind: "question",
+    from: "builder",
+    to: "captain",
+    task: "CP-101",
+    text,
+    at: new Date().toISOString(),
+  });
+  const board = (decisions: Json[]) =>
+    editSnapshot((real) => ({
+      ...paused(real, { pauseKind: "decision", reason: "Waits for you" }),
+      tasks: (real.tasks as Json[]).map((task) =>
+        task.id === "CP-101"
+          ? { ...task, owner: "builder", state: "blocked" }
+          : task,
+      ),
+      unanswered: [
+        question("00000000-0000-4000-8000-00000000000a", asked),
+        question(
+          "00000000-0000-4000-8000-00000000000b",
+          "May I change the schema? It drops a table.",
+        ),
+      ],
+      decisions,
+    }));
+  const decision = {
+    lane: "builder",
+    task: "CP-101",
+    pauseId: "00000000-0000-4000-8000-000000000001",
+    question: `${asked}\n\nI recommend it.`,
+    questionTruncated: false,
+    accepted: false,
+  };
+  const rows = (page: Page) =>
+    page.locator("#attention .attention-title").allTextContents();
+  const shown = await open("#/overview", { prepare: board([decision]) });
+  await shown.locator("#attention .decision-block").waitFor();
+  const listed = await rows(shown);
+  expect(listed).toContain("May I change the schema? It drops a table.");
+  expect(listed).not.toContain(asked);
+  expect(listed.some((title) => title.startsWith("CP-101"))).toBe(false);
+  await close(shown);
+  // Without the card, every row is back.
+  const plain = await open("#/overview", { prepare: board([]) });
+  await plain.locator("#attention").getByText(asked).waitFor();
+  const all = await rows(plain);
+  expect(all).toContain("builder is paused");
+  expect(all.some((title) => title.startsWith("CP-101"))).toBe(true);
+  await close(plain);
+});
+
 it("a stale watchdog check does not report its old findings as current", async () => {
   const page = await open("#/overview", {
     prepare: editSnapshot((real) => ({

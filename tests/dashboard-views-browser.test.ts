@@ -2624,7 +2624,8 @@ it("adds configuration problems, refused commands and the new views to the overv
     hasText: "Commands that were not applied",
   });
   expect(await audit.getAttribute("href")).toBe("#/audit");
-  const shortcuts = await names(page, "#shortcuts a");
+  // The sidebar is the one list of views; the Overview does not repeat it.
+  const links = await names(page, "#primary-nav a");
   for (const label of [
     "Setup & config",
     "Usage & cost",
@@ -2632,7 +2633,7 @@ it("adds configuration problems, refused commands and the new views to the overv
     "Control log",
   ])
     expect(
-      shortcuts.some((text) => text.startsWith(label)),
+      links.some((text) => text.startsWith(label)),
       label,
     ).toBe(true);
   expect(await page.locator('[data-count="setup"]').innerText()).toContain("1");

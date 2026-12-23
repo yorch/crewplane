@@ -101,41 +101,33 @@
           <div id="loading" class="loading" role="status">Loading the coordination snapshot…</div>
 
           <section id="view-overview" class="view" aria-labelledby="view-title" hidden>
-            <div id="metrics" class="metrics"></div>
-            <div class="overview-grid">
-              <section class="panel" aria-labelledby="attention-heading">
+            <section class="progress" aria-labelledby="progress-heading">
+              <h2 id="progress-heading" class="sr-only">Task progress</h2>
+              <div id="task-summary"></div>
+              <div id="metrics" class="metrics"></div>
+            </section>
+            <div id="overview-hold"></div>
+            <div id="overview-grid" class="overview-grid">
+              <section class="panel overview-attention" aria-labelledby="attention-heading">
                 <div class="panel-head">
                   <h2 id="attention-heading">Needs attention</h2>
                   <span id="attention-count" class="count"></span>
                 </div>
                 <div id="attention"></div>
               </section>
-              <div class="overview-side">
-                <section class="panel" aria-labelledby="health-heading">
-                  <div class="panel-head">
-                    <h2 id="health-heading">System health</h2>
-                    <a class="panel-link" href="#/system">Details</a>
-                  </div>
-                  <div id="health-summary"></div>
-                </section>
-                <section class="panel shortcuts-panel" aria-labelledby="shortcuts-heading">
-                  <div class="panel-head"><h2 id="shortcuts-heading">Shortcuts</h2></div>
-                  <ul id="shortcuts" class="shortcuts"></ul>
-                </section>
-              </div>
-              <section class="panel" aria-labelledby="progress-heading">
+              <section class="panel overview-crew" aria-labelledby="agents-glance-heading">
                 <div class="panel-head">
-                  <h2 id="progress-heading">Task progress</h2>
-                  <a class="panel-link" href="#/tasks">All tasks</a>
-                </div>
-                <div id="task-summary"></div>
-              </section>
-              <section class="panel" aria-labelledby="agents-glance-heading">
-                <div class="panel-head">
-                  <h2 id="agents-glance-heading">Agents</h2>
+                  <h2 id="agents-glance-heading">Crew</h2>
                   <a class="panel-link" href="#/agents">All agents</a>
                 </div>
                 <div id="agent-summary"></div>
+              </section>
+              <section class="panel overview-health" aria-labelledby="health-heading">
+                <div class="panel-head">
+                  <h2 id="health-heading">System health</h2>
+                  <a class="panel-link" href="#/system">Details</a>
+                </div>
+                <div id="health-summary"></div>
               </section>
             </div>
           </section>

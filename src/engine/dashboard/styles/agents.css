@@ -1,5 +1,15 @@
 .agent-name {
-  font-weight: 600;
+  font-weight: 700;
+}
+.agent-task-title {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* The pane repeats these, so the list beside it keeps to one line per agent. */
+.split.has-detail .agents-table [data-label="Last run"],
+.split.has-detail .agent-task-title {
+  display: none;
 }
 /* One line per name in the table; the cards of a narrow screen wrap instead. */
 @media (min-width: 721px) {
@@ -15,6 +25,11 @@
     max-width: 100%;
   }
 }
+@media (max-width: 720px) {
+  .agents-table td > .agent-task-title {
+    grid-column: 2;
+  }
+}
 .pair {
   display: grid;
   gap: 2px;
@@ -25,11 +40,56 @@
   gap: 0 6px;
 }
 .pair-label {
+  min-width: 66px;
   color: var(--muted);
   font-size: 12px;
 }
 .pair-value {
   min-width: 0;
+}
+/* The one framed thing in a pane: why the agent does not work, and what helps. */
+.agent-callout {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-soft-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.agent-callout > * + * {
+  margin-top: 6px;
+}
+.agent-callout-reason {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* A link styled like the buttons beside it (Close, Download file). */
+a.control-button {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+a.control-button:hover {
+  background: var(--accent-weak);
+  text-decoration: none;
+}
+.detail-outcome {
+  margin: 6px 0 10px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--border-strong);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.detail-outcome.is-attention {
+  border-left-color: var(--danger-edge);
+  background: var(--danger-row);
+}
+@media (forced-colors: active) {
+  .detail-outcome.is-attention {
+    border-left: 8px solid CanvasText;
+  }
 }
 @media (pointer: coarse) {
   a.agent-name {
@@ -37,16 +97,7 @@
     align-items: center;
     min-height: 44px;
   }
-}
-.agent-callout {
-  margin: 10px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--warn-soft-border);
-  border-radius: var(--radius-sm);
-  background: var(--warn-soft-bg);
-}
-.agent-callout-reason {
-  margin: 0 0 4px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  a.control-button {
+    min-height: 44px;
+  }
 }
