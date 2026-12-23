@@ -1,6 +1,6 @@
 # Crewplane status
 
-Updated 2026-12-22. Steps 1–5 are implemented; no real project has been activated or migrated. The current version in `package.json` is 0.10.0 (tag `v0.10.0`). The extraction engine baseline was `b44221e`. `975f07a` (2026-11-08) is the tree this summary previously reported as fully verified in hosted CI; releases 0.3.0 through 0.10.0 came after it, so that result does not describe the current tree. Test and file counts below are those recorded when each section was written, not current totals; the current result is whatever the Verify workflow reports for the commit in question. Commit ids are on `main` and need a full (not shallow) clone to resolve.
+Updated 2026-12-22. Steps 1–5, 8 and 9 are implemented (see [PLAN.md](PLAN.md)); no real project has been activated or migrated. The current version in `package.json` is 0.10.0 (tag `v0.10.0`). The extraction engine baseline was `b44221e`. `975f07a` (2026-11-08) is the tree this summary previously reported as fully verified in hosted CI; releases 0.3.0 through 0.10.0 came after it, so that result does not describe the current tree. Test and file counts below are those recorded when each section was written, not current totals; the current result is whatever the Verify workflow reports for the commit in question. Commit ids are on `main` and need a full (not shallow) clone to resolve.
 
 ## Validation
 
