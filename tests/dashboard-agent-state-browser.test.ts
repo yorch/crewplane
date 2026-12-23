@@ -125,3 +125,55 @@ it("does not list a cancelled run as a failure", async () => {
   );
   await page.context().close();
 }, 40000);
+
+it("gives a read-only page the command that lets a stopped agent run again", async () => {
+  const paused = (pauseKind: string, extra: object = {}) => ({
+    status: "paused",
+    pauseKind,
+    held: pauseKind === "operator",
+    task: "CP-101",
+    ...extra,
+  });
+  const all = { instanceHeld: true };
+  const own = { held: ["builder"] };
+  for (const [lane, headless, commands] of [
+    [paused("failure"), {}, ["crewplane retry --lane builder"]],
+    [paused("no-progress"), {}, ["crewplane retry --lane builder"]],
+    [
+      paused("failure", { cleanupUnverified: true }),
+      {},
+      [
+        'crewplane retry --lane builder --task CP-101 --confirm-cleanup true --text "Your note"',
+      ],
+    ],
+    [paused("operator"), own, ["crewplane resume --lane builder"]],
+    [
+      paused("operator"),
+      { ...own, ...all },
+      ["crewplane resume --all true", "crewplane resume --lane builder"],
+    ],
+    // Still at work: the hold can be lifted all the same.
+    [
+      { status: "running", held: true, pauseKind: null },
+      own,
+      ["crewplane resume --lane builder"],
+    ],
+  ] as const) {
+    const page = await open("#/agents?agent=builder", lane, headless);
+    const callout = page.locator("#agent-detail .agent-callout");
+    expect(await callout.locator("code").allTextContents()).toEqual(commands);
+    expect(await callout.locator("button").count()).toBe(commands.length);
+    expect(await callout.textContent()).toContain("This page is read-only.");
+    expect(await callout.textContent()).not.toContain("Start it first");
+    await page.context().close();
+  }
+  // A command sent to a supervisor that is not there would be refused later.
+  const page = await open("#/agents?agent=builder", paused("failure"), {
+    state: "stopped",
+  });
+  expect(
+    await page.locator("#agent-detail .agent-callout").textContent(),
+  ).toContain("Start it first with crewplane start");
+  await shot(page, "recovery");
+  await page.context().close();
+}, 90000);

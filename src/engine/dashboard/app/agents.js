@@ -1,4 +1,9 @@
-import { cancelCommand } from "./answer-core.js";
+import {
+  cancelCommand,
+  confirmCleanupCommand,
+  resumeCommand,
+  retryCommand,
+} from "./answer-core.js";
 import {
   atHourlyLimit,
   holdPending,
@@ -19,7 +24,7 @@ import {
 } from "./dom.js";
 import { clearButton, syncClear } from "./filters.js";
 import { formatCount } from "./format.js";
-import { instanceHoldNotice } from "./hold-notice.js";
+import { instanceHoldNotice, RESUME_ALL_COMMAND } from "./hold-notice.js";
 import { PROCESS_ORDER, progressLabels } from "./labels.js";
 import { taskLink } from "./links.js";
 import { hrefFor } from "./route.js";
@@ -238,6 +243,57 @@ function unsupervisedNotes(agent) {
   }
   return nodes;
 }
+/** On a page without controls: the commands that let the agent run again. */
+function recoveryNotes(agent) {
+  if (controlsActive() || agent.unsupervised) return [];
+  const { headless } = store.data;
+  const steps = [];
+  const step = (text, command, what) =>
+    command && steps.push(el("p", text), commandLine(command, what));
+  if (agent.held) {
+    if (headless.instanceHeld)
+      step(
+        "To lift the hold on all agents:",
+        RESUME_ALL_COMMAND,
+        "the resume command for all agents",
+      );
+    if (headless.held?.includes(agent.lane))
+      step(
+        "To lift the hold on this agent:",
+        resumeCommand(agent.lane),
+        "the resume command",
+      );
+  } else if (["failure", "no-progress"].includes(agent.pauseKind)) {
+    if (agent.cleanupUnverified)
+      step(
+        "Make sure that no process of its last run is left. Then, to let it run again:",
+        confirmCleanupCommand(agent.lane, agent.task),
+        "the retry command",
+      );
+    else
+      step(
+        "To let it run again:",
+        retryCommand(agent.lane),
+        "the retry command",
+      );
+  }
+  if (!steps.length) return [];
+  if (headless.state !== "running")
+    steps.unshift(
+      el(
+        "p",
+        "The supervisor is not running. Start it first with crewplane start: it does not accept a command from before its start.",
+      ),
+    );
+  steps.push(
+    el(
+      "p",
+      "This page is read-only. Run the command in the project's terminal, or use the controls URL that crewplane dashboard --controls true prints.",
+      "note",
+    ),
+  );
+  return steps;
+}
 /** Why the agent is not working and what it asks, above the controls that answer it. */
 function attentionCallout(agent) {
   const left = agent.unsupervised;
@@ -293,6 +349,7 @@ function attentionCallout(agent) {
             : undefined,
       }),
     );
+  box.append(...recoveryNotes(agent));
   if (stopped || left)
     box.append(link(hrefFor("runs", { lane: agent.lane }), "See its runs"));
   return box;

@@ -716,7 +716,7 @@ CLI run failed (exit code 7); see failure-logs/RUN_ID.log in the control directo
 
 ### What "Needs attention" lists
 
-The overview lists what is true now, most urgent first: a lost board or supervisor, agents that stopped after a failure or without progress, configuration problems, then held agents, blocked tasks, questions and submissions. An agent on hold that still finishes a run shows as "Running · on hold". A task whose owner used `agents checkpoint` shows as "Checkpoint", not as blocked: its handoff note says how to go on. A decision or an open question shows the full command that answers it, ready to copy.
+The overview lists what is true now, most urgent first: a lost board or supervisor, agents that stopped after a failure or without progress, configuration problems, then held agents, blocked tasks, questions and submissions. An agent on hold that still finishes a run shows as "Running · on hold". A task whose owner used `agents checkpoint` shows as "Checkpoint", not as blocked: its handoff note says how to go on. A decision or an open question shows the full command that answers it, ready to copy. On a read-only dashboard, the page of an agent that is on hold or paused after a failure shows the `resume` or `retry` command in the same way.
 
 An agent that is ready and only waits for a run slot shows as "Queued" instead of "Idle"; its page says what it waits for. Two entries explain an agent that looks free but does nothing:
 

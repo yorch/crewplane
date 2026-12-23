@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { answerCommand, resolveCommand } from "./answer-core.js";
+import {
+  answerCommand,
+  cancelCommand,
+  confirmCleanupCommand,
+  resolveCommand,
+  resumeCommand,
+  retryCommand,
+} from "./answer-core.js";
 
 const id = "00000000-0000-4000-8000-0000000000a1";
 
@@ -38,4 +45,22 @@ it("offers no command when a part of it could mean something to a shell", () => 
     expect(resolveCommand("worker", { task: "T1", pauseId: bad })).toBeNull();
     if (bad) expect(resolveCommand("w", { task: bad, pauseId: id })).toBeNull();
   }
+});
+
+it("names one agent and one run, and nothing a shell could act on", () => {
+  const run = "1794100000001-00000000-0000-4000-8000-000000000001";
+  expect(cancelCommand("worker", run)).toBe(
+    `crewplane cancel --lane worker --run ${run}`,
+  );
+  expect(confirmCleanupCommand("worker", null)).toBe(
+    'crewplane retry --lane worker --confirm-cleanup true --text "Your note"',
+  );
+  for (const bad of ["a b", "$(id)", "--all", "", null, undefined]) {
+    expect(cancelCommand(bad, run)).toBeNull();
+    expect(retryCommand(bad)).toBeNull();
+    expect(resumeCommand(bad)).toBeNull();
+    expect(confirmCleanupCommand(bad, "T1")).toBeNull();
+  }
+  expect(cancelCommand("worker", null)).toBeNull();
+  expect(confirmCleanupCommand("worker", "T1; id")).toBeNull();
 });
