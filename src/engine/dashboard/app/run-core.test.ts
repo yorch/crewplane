@@ -12,6 +12,8 @@ import {
   KIND_ORDER,
   kindCounts,
   MAX_EVENTS,
+  runAftermath,
+  runOutcome,
   toJson,
 } from "./run-core.js";
 
@@ -322,5 +324,42 @@ describe("comparison window", () => {
     // Unknown or nonsense totals fall back to what was shown.
     const odd = compareRuns(make(2), make(2), { a: -4, b: Number.NaN });
     expect(odd.window.a.total).toBe(2);
+  });
+});
+
+describe("how a run ended", () => {
+  it("names the run's own outcome, not the agent's pause", () => {
+    const label = (run: object) => runOutcome(run)[0];
+    expect(label({ status: "running" })).toBe("Running");
+    expect(label({ status: "paused", outcome: "finished" })).toBe("Finished");
+    expect(runOutcome({ status: "paused", outcome: "failed" })).toEqual([
+      "Failed",
+      "danger",
+    ]);
+    expect(runOutcome({ status: "paused", outcome: "cancelled" })).toEqual([
+      "Cancelled",
+      "neutral",
+    ]);
+    expect(label({ status: "paused", outcome: "timed-out" })).toBe("Timed out");
+    expect(label({ status: "finished", outcome: "decision" })).toBe(
+      "Asked for a decision",
+    );
+  });
+  it("does not guess for a trace that does not say it", () => {
+    expect(runOutcome({ status: "paused" })[0]).toBe(
+      "Ended, outcome not recorded",
+    );
+    expect(runOutcome({ status: "finished" })[0]).toBe("Finished");
+    expect(runOutcome({ status: "paused", outcome: "toString" })[0]).toBe(
+      "Ended, outcome not recorded",
+    );
+    expect(runOutcome(undefined)[0]).toBe("Unknown");
+  });
+  it("says the pause and the report beside it", () => {
+    expect(runAftermath({ status: "paused", finalState: "waiting" })).toBe(
+      "reported waiting · the agent paused after it",
+    );
+    expect(runAftermath({ status: "running" })).toBe("no final report yet");
+    expect(runAftermath({ status: "finished" })).toBe("no final report");
   });
 });

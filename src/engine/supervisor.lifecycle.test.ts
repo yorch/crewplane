@@ -1663,3 +1663,63 @@ it("keeps nothing from a run that succeeds", () =>
       await rm(f.root, { recursive: true, force: true });
     }
   }));
+
+it("records how each run itself ended, apart from the pause that follows", () =>
+  withEnv(async () => {
+    const result = (state: string) =>
+      `import {writeFileSync} from 'node:fs';\n${drain}const args=process.argv.slice(2);\nconsole.log(JSON.stringify({type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000001'}));\nwriteFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({state:'${state}',summary:'Synthetic'}));\nconsole.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));\n`;
+    const cases: Array<[string, string, Parameters<typeof serve>[3]?]> = [
+      ["failed", `${drain}process.exit(7);\n`],
+      ["failed", `${drain}process.exit(0);\n`],
+      [
+        "timed-out",
+        "setInterval(()=>{},1000);\n",
+        { runTimeoutMs: 100, cleanupGraceMs: 500 },
+      ],
+      ["decision", result("needs_operator")],
+      // Held while it ran: it finished, and the agent pauses all the same.
+      ["finished", `setTimeout(()=>{},2500);\n${result("waiting")}`],
+    ];
+    for (const [outcome, script, options] of cases) {
+      const f =
+        outcome === "finished"
+          ? await heldRun(script)
+          : await failedRun(script, options);
+      try {
+        const trace = JSON.parse(
+          await readFile(
+            join(
+              f.root,
+              ".crewplane-state/operational-traces",
+              `${f.record?.runId}.meta.json`,
+            ),
+            "utf8",
+          ),
+        );
+        expect([trace.status, trace.outcome]).toEqual(["paused", outcome]);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+      }
+    }
+  }));
+
+/** A run the operator put on hold while it was working. */
+const heldRun = async (script: string) => {
+  const f = await fixture();
+  await writeFile(f.config.binary, `#!/usr/bin/env node\n${script}`, {
+    mode: 0o700,
+  });
+  const controller = new AbortController();
+  const running = serve(f.config, f.directory, controller.signal);
+  const record = async () =>
+    (await f.load().catch(() => null))?.records["coordinator:control"];
+  try {
+    await until(async () => (await record())?.status === "running");
+    await f.command("pause");
+    await until(async () => (await record())?.status === "paused");
+  } finally {
+    controller.abort();
+    await running;
+  }
+  return { ...f, record: await record() };
+};

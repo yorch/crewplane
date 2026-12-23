@@ -10,6 +10,7 @@ import {
   writeFailureLog,
 } from "../failure-log.ts";
 import { type FinalResult, validFinal } from "../harness.ts";
+import type { RunOutcome } from "../operational-traces.ts";
 import {
   awaitsReply,
   evaluateTurnWait,
@@ -140,6 +141,15 @@ const isClean = (run: Run, v: Verdict): v is Verdict & { final: FinalResult } =>
   !v.forcedDrain &&
   !v.deniedReady &&
   !v.budgetReached;
+
+/** How the run itself ended, whatever the lane does next. */
+function outcomeOf(run: Run, v: Verdict): RunOutcome {
+  if (v.cancelled) return "cancelled";
+  if (run.timedOut) return "timed-out";
+  if (v.budgetReached) return "budget";
+  if (!isClean(run, v)) return "failed";
+  return v.final.state === "needs_operator" ? "decision" : "finished";
+}
 
 /** Why the lane pauses after the run, for the operator; null when it does not. */
 function pauseReason(
@@ -334,6 +344,7 @@ export async function settleRun(
         !!reason &&
         !verdict.budgetReached &&
         (record.pauseKind === "failure" || record.pauseKind === "no-progress"),
+      outcome: outcomeOf(run, verdict),
     },
   );
   logFinished(run);
@@ -358,7 +369,7 @@ async function recordFindings(
   record.pauseId ??= randomUUID();
   transition(ctx.state, record, "paused", "decision");
   record.reason = `Advisory output recorded; operator review required. Approve: you take the findings over and this review is not run again. Deny: it runs once more with your note. Findings: ${final.summary.slice(0, 500)}`;
-  await trace.finish("finished", final.state);
+  await trace.finish("finished", final.state, { outcome: "decision" });
   logFinished(run);
   await save(ctx);
   await rotateLogs(run.logs);
@@ -382,7 +393,9 @@ export async function settleFault(ctx: Supervisor, run: Run, error: unknown) {
   if (!record.failureLog)
     await keepErrorOutput(ctx, run, "result handling failed");
   // Retain unverified group identity; retry must not overlap it.
-  await trace.finish("paused", null, { failure: true }).catch(() => {});
+  await trace
+    .finish("paused", null, { failure: true, outcome: "failed" })
+    .catch(() => {});
   await save(ctx);
 }
 

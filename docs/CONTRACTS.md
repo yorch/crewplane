@@ -199,6 +199,10 @@ The dashboard serves public embedded assets and a set of data routes under `/api
 
 Existing routes keep their paths (the snapshot gained the additive fields `graphModels`, `headless.intentionalStop`, `decisions` and `tasksPath`, and its `messages` and `unanswered` became bounded with exact aggregates beside them; see "Snapshot message window"; `GET /api/messages` is new): `GET /api/snapshot`, `GET /api/runs[?task&lane&harness&before&limit]`, `GET /api/runs/:runId[?after&limit]`.
 
+### Run `outcome` (additive)
+
+A run's metadata (in both runs routes and in `operational-traces/*.meta.json`) can have `outcome`: `finished`, `failed`, `cancelled`, `timed-out`, `budget` (it reached its cost cap) or `decision` (it asked the operator). It says how the run itself ended, while `status` says whether the agent paused after it, which a run that finished well can also lead to. It is absent while the run works, in traces of earlier versions, and when no supervisor saw the run end; readers must then not guess it.
+
 ### Snapshot `graphModels` (additive)
 
 `graphs.{dependencies,communication}` keep their shape and the 50 node and 100 edge display cap. Beside them the snapshot carries `graphModels.{dependencies,communication}`, the same explicit relationships without that cap, in a compact form (`version: 2`) for the page's clusters, focus and paging. It is built from the same single validation and projection per view as `graphs` (`buildGraphBundle`). Fields:

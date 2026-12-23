@@ -54,6 +54,19 @@ const tools = new Set([
   "other-tool",
 ]);
 const statuses = ["running", "succeeded", "failed", "finished", "paused"];
+/**
+ * How the run itself ended. `status` says whether the agent paused after it,
+ * which a run that finished well can also lead to (a hold, no progress).
+ */
+const outcomes = [
+  "finished",
+  "failed",
+  "cancelled",
+  "timed-out",
+  "budget",
+  "decision",
+] as const;
+export type RunOutcome = (typeof outcomes)[number];
 const states = ["working", "waiting", "ready", "needs_operator"];
 export interface TraceInput {
   kind: Kind;
@@ -81,6 +94,8 @@ export interface TraceMeta {
   truncated: boolean;
   omitted: number;
   finalState: string | null;
+  /** Absent while it runs, and in traces nobody could or did record it for. */
+  outcome?: RunOutcome;
 }
 export interface TraceEvent {
   version: 1;
@@ -469,6 +484,9 @@ export async function createTraceStore(
       truncated: m.truncated === true,
       omitted: bounded(m.omitted) ?? 0,
       finalState: states.includes(m.finalState ?? "") ? m.finalState : null,
+      ...(m.outcome && outcomes.includes(m.outcome)
+        ? { outcome: m.outcome }
+        : {}),
     };
   }
   async function list(
@@ -769,7 +787,7 @@ export async function createTraceStore(
           async finish(
             status: "finished" | "paused",
             finalState: unknown,
-            options: { failure?: boolean } = {},
+            options: { failure?: boolean; outcome?: RunOutcome } = {},
           ) {
             await emit({
               kind:
@@ -787,6 +805,7 @@ export async function createTraceStore(
                 typeof finalState === "string" && states.includes(finalState)
                   ? finalState
                   : null;
+              if (options.outcome) meta.outcome = options.outcome;
               await atomic(meta);
               await prune();
             });

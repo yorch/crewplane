@@ -28,6 +28,39 @@ const str = (value, limit = 600) =>
 const num = (value) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
+const OUTCOMES = {
+  finished: ["Finished", "success"],
+  failed: ["Failed", "danger"],
+  cancelled: ["Cancelled", "neutral"],
+  "timed-out": ["Timed out", "danger"],
+  budget: ["Reached its cost cap", "warning"],
+  decision: ["Asked for a decision", "warning"],
+};
+/**
+ * How a run ended, as `[label, tone]`. Its `status` only says whether the agent
+ * paused after it, and a run of an earlier version or of a supervisor that was
+ * lost recorded nothing more: that is said, not guessed.
+ */
+export function runOutcome(run) {
+  if (Object.hasOwn(OUTCOMES, run?.outcome ?? "")) return OUTCOMES[run.outcome];
+  if (run?.status === "running") return ["Running", "info"];
+  if (run?.status === "paused")
+    return ["Ended, outcome not recorded", "unknown"];
+  if (run?.status === "finished") return ["Finished", "neutral"];
+  return [run?.status ?? "Unknown", "unknown"];
+}
+/** What the agent did after the run and what it reported, beside the outcome. */
+export function runAftermath(run) {
+  const report = run?.finalState
+    ? `reported ${run.finalState}`
+    : run?.status === "running"
+      ? "no final report yet"
+      : "no final report";
+  return run?.status === "paused"
+    ? `${report} · the agent paused after it`
+    : report;
+}
+
 /** One event reduced to the fields the timeline displays. */
 export function exportEvent(event) {
   return {
@@ -53,6 +86,7 @@ export function exportRun(meta, events, filter) {
     task: str(meta?.task, 96),
     harness: str(meta?.harness, 32),
     status: str(meta?.status, 32),
+    outcome: str(meta?.outcome, 32),
     finalState: str(meta?.finalState, 32),
     exportedEvents: Math.min(events.length, MAX_EVENTS),
     ...(filter

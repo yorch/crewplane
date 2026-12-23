@@ -13,6 +13,8 @@ import {
   formatSpan,
   kindCounts,
   MAX_EVENTS,
+  runAftermath,
+  runOutcome,
   toJson,
 } from "./app/run-core.js";
 
@@ -20,13 +22,6 @@ import {
   const get = (id) => document.getElementById(id);
   const RUN_ID =
     /^\d{13}-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-  const statusTones = {
-    running: "info",
-    succeeded: "success",
-    finished: "neutral",
-    paused: "warning",
-    failed: "danger",
-  };
   let selected = null;
   let cursor = 0;
   let before = null;
@@ -120,6 +115,7 @@ import {
     const signature = JSON.stringify([
       meta.runId,
       meta.status,
+      meta.outcome,
       meta.finalState,
     ]);
     if (summary.dataset.signature !== signature) {
@@ -130,14 +126,8 @@ import {
           ? anchor("tasks", { task: meta.task }, meta.task, "mono")
           : make("span", "coordination", "mono"),
         make("span", meta.harness, "badge tone-neutral"),
-        badge(meta.status, statusTones[meta.status] ?? "unknown"),
-        make(
-          "span",
-          meta.finalState
-            ? `reported ${meta.finalState}`
-            : "no final report yet",
-          "count",
-        ),
+        badge(...runOutcome(meta)),
+        make("span", runAftermath(meta), "count"),
       );
       // Evidence captured for this run's task (filtered gallery, with a count).
       const evidence = meta.task
@@ -319,7 +309,7 @@ import {
     for (const run of choices)
       select.add(
         new Option(
-          `${run.lane} · ${run.task ?? "coordination"} · ${run.status} · ${stamp(run.startedAt)}`,
+          `${run.lane} · ${run.task ?? "coordination"} · ${runOutcome(run)[0]} · ${stamp(run.startedAt)}`,
           run.runId,
         ),
       );
@@ -557,7 +547,7 @@ import {
     );
     const meta = make("span", undefined, "run-row-meta");
     meta.append(
-      badge(run.status, statusTones[run.status] ?? "unknown"),
+      badge(...runOutcome(run)),
       make("span", run.harness),
       timeNode(run.startedAt),
     );
@@ -603,9 +593,10 @@ import {
         button = runRow(run);
         buttons.set(run.runId, button);
       } else {
+        const [label, tone] = runOutcome(run);
         const status = button.querySelector(".badge");
-        status.className = `badge tone-${statusTones[run.status] ?? "unknown"}`;
-        status.lastElementChild.textContent = run.status;
+        status.className = `badge tone-${tone}`;
+        text(status.lastElementChild, label);
       }
       button.setAttribute("aria-pressed", String(selected === run.runId));
       if (history.children[index] !== button)
