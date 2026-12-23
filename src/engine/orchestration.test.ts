@@ -963,3 +963,46 @@ it("does not wait on a question the lane asked under an assignment that was rele
   expect(runs(new Date(now - 100000).toISOString())).toBe(false);
   expect(runs()).toBe(false);
 });
+it("frees a lane from a paused run once its task moved to another lane, but not on reassignment to itself", () => {
+  const s = state();
+  const first = must(
+    evaluateOrchestration(board([task("P1-01")]), s, config, now).work.find(
+      (w) => w.lane === "B",
+    ),
+  );
+  remember(s, first, { status: "paused" });
+  const reasons = (owner: string) => {
+    const moved = task("P1-01", owner);
+    Object.assign(moved.live.assignment, { id: "second-assignment" });
+    const { queue } = evaluateOrchestration(
+      board([moved, task("P1-02", "B", "working")]),
+      s,
+      config,
+      now,
+    ).queue;
+    return Object.fromEntries(queue.map((q) => [q.taskId, q.reason]));
+  };
+  expect(reasons("C")).toMatchObject({
+    "P1-01": "SELECTED",
+    "P1-02": "SELECTED",
+  });
+  expect(reasons("B")["P1-02"]).toBe("FAILURE_PAUSED");
+});
+it("keeps a reviewer paused for a task that it reviews and never owns", () => {
+  const b = board([task("P1-01", "B", "ready")]);
+  const review = message("review", "P1-01", "reviewer");
+  b.messages.push(review);
+  b.unanswered.push(review);
+  const s = state();
+  const work = must(
+    evaluateOrchestration(b, s, config, now).work.find(
+      (w) => w.lane === "reviewer",
+    ),
+  );
+  remember(s, { ...work, key: "reviewer:earlier" }, { status: "paused" });
+  expect(
+    evaluateOrchestration(b, s, config, now).queue.queue.find(
+      (q) => q.lane === "reviewer",
+    )?.reason,
+  ).toBe("FAILURE_PAUSED");
+});

@@ -555,12 +555,22 @@ export function evaluateOrchestration(
     for (const [id, task] of required) projectedTasks.set(id, task);
     projectedCandidates.push(candidate);
   }
+  // A pause stops its lane while the lane still owns the task. Once the task
+  // moved to another lane, the old run is nothing this lane could still retry;
+  // assigned to the same lane again, it still needs the operator's decision.
+  // Reviewers never own the tasks they review.
   const failurePaused = (lane: string) =>
     Object.values(state.records).some(
       (r) =>
         r.lane === lane &&
         r.status === "paused" &&
-        (!r.task || active.some((t) => t.id === r.task)),
+        (!r.task ||
+          active.some(
+            (t) =>
+              t.id === r.task &&
+              (reviewersOf(config).includes(lane) ||
+                t.live?.assignment.owner === lane),
+          )),
     );
   const result = evaluateSchedule({
     version: 1,
