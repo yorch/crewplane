@@ -319,3 +319,19 @@ describe("the snapshot and the paging API follow one rule", () => {
     expect(open.body.total).toBe(view.messageCounts.unanswered);
   });
 });
+
+describe("records that must not break the snapshot's views", () => {
+  it("draws the graphs although a message has no sender or recipient", async () => {
+    const { root, dir } = await project("crewplane-graph-partial-");
+    raw(dir, `${uuid(1)}.json`, record(1));
+    raw(dir, `${uuid(2)}.json`, record(2, { to: undefined }));
+    raw(dir, `${uuid(3)}.json`, record(3, { from: "", task: "" }));
+    raw(dir, `${uuid(4)}.json`, record(4, { task: "", replyTo: "" }));
+    const view = await dashboardView(root);
+    expect(view.graphCoverage.state).toBe("available");
+    expect(view.graphCoverage.messagesIncluded).toBe(2);
+    // They are still messages: listed and counted as before.
+    expect(view.messagesTotal).toBe(4);
+    expect(view.messagesInvalid).toBe(0);
+  });
+});

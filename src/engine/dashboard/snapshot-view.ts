@@ -104,13 +104,14 @@ export function dashboardSnapshot(
   }
   hiddenIds.sort();
   const window = boundMessages(all, open, context.assignmentIds);
-  const graphSelection = graphMessages(all, open, [
-    "question",
-    "request",
-    "answer",
-    "update",
-    "handoff",
-  ]);
+  // A record without a sender or recipient is still a message, but it joins
+  // nobody: left in, the graph validator would refuse the whole input.
+  const drawable = (m: Message) => m.from !== "" && m.to !== "";
+  const graphSelection = graphMessages(
+    all.filter(drawable),
+    open.filter(drawable),
+    ["question", "request", "answer", "update", "handoff"],
+  );
   const graphInput: GraphInput = {
     version: 1,
     tasks: tasks
@@ -166,8 +167,8 @@ export function dashboardSnapshot(
       from: m.from,
       to: m.to,
       kind: m.kind as GraphInput["messages"][number]["kind"],
-      task: m.task,
-      replyTo: m.replyTo,
+      task: m.task || null,
+      replyTo: m.replyTo || null,
       at: m.at,
     })),
     unansweredIds: graphSelection.unansweredIds,
