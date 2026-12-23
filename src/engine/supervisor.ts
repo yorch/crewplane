@@ -6,14 +6,7 @@ import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { adapters } from "../adapters.ts";
 import { snapshot } from "../board.ts";
-import type {
-  Config,
-  ControlLogEntry,
-  Lane,
-  RecordState,
-  State,
-  Work,
-} from "../contracts.ts";
+import type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 import { bindControl, ensureControlDirectory } from "../control.ts";
 import { harnessEnvironment } from "../environment.ts";
 import { durableMkdir, publishJson } from "../io.ts";
@@ -31,15 +24,7 @@ import {
 import { registerSupervisor } from "../update.ts";
 import { evaluateSchedulingReload } from "./config-reload.ts";
 import { createHistoryWriter } from "./control-history.ts";
-import {
-  control,
-  maxNotes,
-  noteAppliesTo,
-  operatorNote,
-  recordOutcome,
-  recoveryTarget,
-  validState,
-} from "./control-policy.ts";
+import { noteAppliesTo, validState } from "./control-policy.ts";
 import {
   credentialValues,
   describeExit,
@@ -52,7 +37,6 @@ import {
   assertSwitch,
   type HarnessStream,
   harnessName,
-  isAdvisoryRun,
   validFinal,
 } from "./harness.ts";
 import {
@@ -66,11 +50,17 @@ import {
 } from "./orchestration.ts";
 import { loadedScheduling } from "./scheduling.ts";
 import { workdir } from "./supervisor/checkout.ts";
+import {
+  isStale,
+  readCommands,
+  serveCommands,
+  settleCommand,
+} from "./supervisor/commands.ts";
 import { validateConfig } from "./supervisor/config.ts";
 import type { Board, ServeOptions, Supervisor } from "./supervisor/context.ts";
 import { causeOf, gitLocation } from "./supervisor/git.ts";
+import { recordStart, recordStop } from "./supervisor/intent.ts";
 import {
-  boundNotes,
   fromOperator,
   keepNotes,
   returnNotes,
@@ -78,6 +68,7 @@ import {
 } from "./supervisor/notes.ts";
 import {
   cancelRuns,
+  cancelTargets,
   clearCancelTimer,
   groupTarget,
   signalGroup,
@@ -85,12 +76,10 @@ import {
 import { progress } from "./supervisor/progress.ts";
 import { boundedNotes, prompt } from "./supervisor/prompt.ts";
 import {
-  bumpLane,
   compactHistory,
   emptyState,
   save,
   transition,
-  unverified,
 } from "./supervisor/state.ts";
 import {
   awaitsReply,
@@ -98,7 +87,6 @@ import {
   takenOverRequests,
 } from "./wait-policy.ts";
 import { acquire } from "./watch.ts";
-import { isWatchdogNote } from "./watchdog/policy.ts";
 
 export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 export { validateConfig } from "./supervisor/config.ts";
@@ -107,14 +95,6 @@ export { progress } from "./supervisor/progress.ts";
 export { boundedNotes } from "./supervisor/prompt.ts";
 export { compactHistory, emptyState } from "./supervisor/state.ts";
 
-async function read<T>(path: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as T;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
-    throw error;
-  }
-}
 const atomic = publishJson;
 export function plan(
   board: Board,
@@ -241,73 +221,6 @@ export async function serve(
     cancelTimers: new Map(),
   };
   const { children, settling } = ctx;
-  /** Commands not consumed yet, oldest first. */
-  const readCommands = async () => {
-    const queuedFiles = (await readdir(commandsDir)).filter((f) =>
-      /^[a-f0-9-]{36}\.json$/.test(f),
-    );
-    // A command file whose id is already recorded was consumed: a writer
-    // that raced the unlink (an exclusive create after consumption) must
-    // not leave a file that is never read again. Also covers a crash
-    // between recording the id and removing the file.
-    const consumed = new Set(state.commands);
-    for (const f of queuedFiles)
-      if (consumed.has(f)) await unlink(join(commandsDir, f)).catch(() => {});
-    const pending = await Promise.all(
-      queuedFiles
-        .filter((f) => !consumed.has(f))
-        .map(async (file) => ({
-          file,
-          value: await read<unknown>(join(commandsDir, file), null)
-            .then(control)
-            .catch(() => ({ action: "invalid" }) as ReturnType<typeof control>),
-        })),
-    );
-    return pending.sort(
-      (a, b) =>
-        (a.value.at ?? "").localeCompare(b.value.at ?? "") ||
-        a.file.localeCompare(b.file),
-    );
-  };
-  const isStale = (c: ReturnType<typeof control>) => {
-    if (c.action === "pause") return false;
-    const currentGeneration = c.generation
-      ? c.generation === state.generation
-      : c.at
-        ? c.at >= startedAt
-        : c.v === 1 && ["nudge", "stop", "rollout"].includes(c.action);
-    const previousGenCommand =
-      !!c.generation &&
-      c.generation === ctx.previousGeneration &&
-      !!c.at &&
-      c.at >= startedAt;
-    return !(currentGeneration || previousGenCommand);
-  };
-  const recordStop = (at: string) =>
-    atomic(join(directory, "desired.json"), {
-      version: 1,
-      desiredRunning: false,
-      reason: "intentional-stop",
-      at,
-    });
-  const cancelTargets =
-    (c: ReturnType<typeof control>) => (record: RecordState) =>
-      !!c.all || (c.lane === record.lane && c.run === record.runId);
-  /** Persists the command's one outcome and only then consumes its file. */
-  const settleCommand = async (
-    file: string,
-    c: ReturnType<typeof control>,
-    outcome: ControlLogEntry["outcome"],
-    code: string,
-    at: string,
-  ) => {
-    recordOutcome(state, file, c, outcome, code, at);
-    await save(ctx);
-    // The outcome is persisted; copy it to the history file (best effort,
-    // never throws) and only then consume the command.
-    await history.sync(state.controlLog ?? []);
-    await unlink(join(commandsDir, file)).catch(() => {});
-  };
   /**
    * After a fault nothing new starts, but live runs may continue for up to
    * their time budget, so the operator must still be able to end them. Storage
@@ -318,16 +231,22 @@ export async function serve(
     let stopRecorded = false;
     while (children.size) {
       if (signal.aborted && !stopRecorded)
-        stopRecorded = await recordStop(new Date().toISOString()).then(
+        stopRecorded = await recordStop(
+          directory,
+          new Date().toISOString(),
+        ).then(
           () => true,
           () => false,
         );
-      for (const { file, value: c } of await readCommands().catch(() => [])) {
-        if (isStale(c)) continue;
+      for (const { file, value: c } of await readCommands(ctx).catch(
+        () => [],
+      )) {
+        if (isStale(ctx, c)) continue;
         const at = c.at ?? new Date().toISOString();
         if (c.action === "cancel") {
           const count = cancelRuns(ctx, cancelTargets(c));
           await settleCommand(
+            ctx,
             file,
             c,
             count ? "applied" : "refused",
@@ -336,9 +255,10 @@ export async function serve(
           ).catch(() => {});
         } else if (c.action === "stop") {
           if (c.cancelActive) cancelRuns(ctx, () => true);
-          await recordStop(at)
+          await recordStop(directory, at)
             .then(() =>
               settleCommand(
+                ctx,
                 file,
                 c,
                 "applied",
@@ -383,12 +303,7 @@ export async function serve(
     }
     await traces.reconcile([]);
     state.scheduling = loadedScheduling(ctx.config);
-    await atomic(join(directory, "desired.json"), {
-      version: 1,
-      desiredRunning: true,
-      reason: "start",
-      at: new Date().toISOString(),
-    });
+    await recordStart(directory, "start", new Date().toISOString());
     ctx.previousGeneration = state.generation;
     state.generation = randomUUID();
     state.running = true;
@@ -436,7 +351,7 @@ export async function serve(
       }
       if (signal.aborted && !stopRecorded) {
         stopRecorded = true;
-        await recordStop(new Date().toISOString());
+        await recordStop(directory, new Date().toISOString());
         state.draining = true;
       }
       // Re-verify retained process identities of runs this supervisor no longer owns.
@@ -456,337 +371,7 @@ export async function serve(
       }
       // Retry any history append that failed earlier (no I/O when current).
       await history.sync(state.controlLog ?? []);
-      for (const { file, value: c } of await readCommands()) {
-        const at = c.at ?? new Date().toISOString();
-        const lane = c.lane;
-        const laneRecords = lane
-          ? Object.values(state.records).filter((r) => r.lane === lane)
-          : [];
-        const laneKnown =
-          !!lane &&
-          (Object.hasOwn(ctx.config.lanes, lane) ||
-            laneRecords.length > 0 ||
-            state.held.includes(lane));
-        const revision = (name: string) => state.laneRev?.[name as Lane] ?? 0;
-        const queueNote = (text: string, task?: string, to = lane) => {
-          if (!to) return;
-          state.noticeQueuedAt ??= {};
-          state.noticeQueuedAt[to] ??= at;
-          boundNotes(state, to, [
-            ...(state.notices[to] ?? []),
-            operatorNote(text, task),
-          ]);
-        };
-        let outcome: ControlLogEntry["outcome"] = "invalid";
-        let code = "INVALID";
-        if (isStale(c)) {
-          outcome = "stale";
-          code = "STALE_GENERATION";
-        } else if (
-          c.expectRev !== undefined &&
-          lane &&
-          c.expectRev !== revision(lane)
-        ) {
-          outcome = "stale";
-          code = "STALE_REVISION";
-        } else if (c.action === "pause") {
-          if (c.all) {
-            state.instanceHeld = true;
-            outcome = "applied";
-            code = "HELD";
-          } else if (lane && laneKnown) {
-            if (state.held.includes(lane)) {
-              outcome = "noop";
-              code = "ALREADY_HELD";
-            } else {
-              state.held.push(lane);
-              bumpLane(state, lane);
-              outcome = "applied";
-              code = "HELD";
-            }
-          } else code = "UNKNOWN_TARGET";
-        } else if (c.action === "resume") {
-          if (c.all) {
-            state.instanceHeld = false;
-            for (const record of Object.values(state.records))
-              if (
-                record.pauseKind === "operator" ||
-                record.reason === "Operator hold"
-              ) {
-                const changed = transition(state, record, "idle", null, false);
-                record.noProgress = 0;
-                if (changed) bumpLane(state, record.lane);
-              }
-            outcome = "applied";
-            code = "RELEASED";
-          } else if (lane && laneKnown) {
-            const wasHeld = state.held.includes(lane);
-            state.held = state.held.filter((l) => l !== lane);
-            let moved = wasHeld;
-            for (const record of laneRecords)
-              if (
-                record.pauseKind === "operator" ||
-                record.reason === "Operator hold"
-              ) {
-                if (transition(state, record, "idle", null, false))
-                  moved = true;
-                record.noProgress = 0;
-              }
-            if (moved) bumpLane(state, lane);
-            outcome = wasHeld || laneRecords.length ? "applied" : "noop";
-            code = "RELEASED";
-          } else code = "UNKNOWN_TARGET";
-        } else if (c.action === "stop") {
-          await recordStop(at);
-          state.draining = true;
-          if (c.cancelActive === true) cancelRuns(ctx, () => true);
-          outcome = "applied";
-          code = c.cancelActive === true ? "STOP_CANCEL" : "DRAINING";
-        } else if (c.action === "rollout") {
-          const desired = await read<{ desiredRunning?: boolean }>(
-            join(directory, "desired.json"),
-            {},
-          );
-          if (desired.desiredRunning === false) {
-            outcome = "refused";
-            code = "STOP_WINS";
-          } else {
-            await atomic(join(directory, "desired.json"), {
-              version: 1,
-              desiredRunning: true,
-              reason: "authorized-rollout",
-              at,
-            });
-            state.draining = true;
-            outcome = "applied";
-            code = "ROLLOUT";
-          }
-        } else if (c.action === "cancel") {
-          const count = cancelRuns(ctx, cancelTargets(c));
-          outcome = count ? "applied" : "refused";
-          code = count ? "CANCEL_REQUESTED" : "RUN_NOT_ACTIVE";
-        } else if (c.action === "retry") {
-          if (!lane || !laneKnown) code = "UNKNOWN_TARGET";
-          else if (state.instanceHeld || state.held.includes(lane))
-            code = "HELD";
-          else if (c.expectRev !== undefined && c.expectRev !== revision(lane))
-            code = "STALE_REVISION";
-          else if (c.newSession === true && c.task) {
-            const targetRecord = recoveryTarget(
-              laneRecords.filter((r) => r.task === c.task),
-              c,
-              [
-                (r) => r.status !== "idle" || unverified(r),
-                (r) => !!r.sessionId,
-              ],
-            );
-            const configured = ctx.config.lanes[lane];
-            if (typeof targetRecord === "string") code = targetRecord;
-            else if (
-              targetRecord.status === "running" ||
-              targetRecord.pid ||
-              targetRecord.processGroupId
-            )
-              code = "LIVE_OWNERSHIP";
-            else if (
-              targetRecord.pauseKind === "decision" ||
-              targetRecord.pauseKind === "operator"
-            )
-              code =
-                targetRecord.pauseKind === "operator"
-                  ? "HELD"
-                  : "DECISION_NEEDS_RESOLVE";
-            else if (
-              laneRecords.some(
-                (r) =>
-                  r.pid ||
-                  r.processGroupId ||
-                  r.status === "running" ||
-                  r.cleanupUnverified,
-              )
-            )
-              code = "CLEANUP_UNVERIFIED";
-            else if (!targetRecord.sessionId) code = "NOTHING_TO_RECOVER";
-            else if (c.expectRun && targetRecord.runId !== c.expectRun)
-              code = "STALE_RUN";
-            else if (
-              c.expectSession !== undefined &&
-              c.expectSession !== targetRecord.sessionId
-            )
-              code = "STALE_REVISION";
-            else if (
-              !configured ||
-              (targetRecord.harness ?? "codex") !== harnessName(configured) ||
-              targetRecord.sessionEpoch !== configured.sessionEpoch
-            )
-              code = "STALE_REVISION";
-            else {
-              targetRecord.lastSessionReset = {
-                at,
-                previousSessionId: targetRecord.sessionId,
-                note: (c.text ?? "").slice(0, 32768),
-              };
-              delete targetRecord.sessionId;
-              transition(state, targetRecord, "idle", null, false);
-              targetRecord.noProgress = 0;
-              delete targetRecord.pauseId;
-              targetRecord.reason = "Operator requested a fresh native session";
-              bumpLane(state, lane);
-              queueNote(c.text ?? "Fresh native session", c.task);
-              outcome = "applied";
-              code = "NEW_SESSION";
-            }
-          } else if (c.confirmCleanup === true) {
-            const targetRecord = c.task
-              ? recoveryTarget(
-                  laneRecords.filter((r) => r.task === c.task),
-                  c,
-                  [unverified, (r) => r.status !== "idle"],
-                )
-              : undefined;
-            const matches =
-              typeof targetRecord === "object" ? [targetRecord] : laneRecords;
-            if (typeof targetRecord === "string") code = targetRecord;
-            else if (
-              c.expectRun &&
-              (!targetRecord || targetRecord.runId !== c.expectRun)
-            )
-              code = "STALE_RUN";
-            else if (
-              matches.some(
-                (r) => r.status === "running" || r.pid || r.processGroupId,
-              )
-            )
-              code = "LIVE_OWNERSHIP";
-            else if (!matches.length) code = "NOTHING_TO_RECOVER";
-            else {
-              for (const record of matches) {
-                delete record.cleanupUnverified;
-                if (
-                  record.status === "paused" &&
-                  ["failure", "no-progress"].includes(record.pauseKind ?? "")
-                ) {
-                  transition(state, record, "idle", null, false);
-                  record.noProgress = 0;
-                  delete record.pauseId;
-                }
-              }
-              bumpLane(state, lane);
-              queueNote(c.text ?? "Cleanup acknowledged", c.task);
-              outcome = "applied";
-              code = "CLEANUP_ACKNOWLEDGED";
-            }
-          } else if (
-            laneRecords.some(
-              (r) =>
-                r.pid ||
-                r.processGroupId ||
-                r.status === "running" ||
-                r.cleanupUnverified,
-            )
-          )
-            code = "CLEANUP_UNVERIFIED";
-          else {
-            const recoverable = laneRecords.filter(
-              (record) =>
-                record.status === "paused" &&
-                (!record.pauseKind ||
-                  ["failure", "no-progress"].includes(record.pauseKind)) &&
-                (!c.task || record.task === c.task),
-            );
-            if (!recoverable.length) {
-              outcome = "noop";
-              code = "NOTHING_TO_RECOVER";
-            } else {
-              for (const record of recoverable) {
-                transition(state, record, "idle", null, false);
-                record.noProgress = 0;
-                delete record.pauseId;
-              }
-              bumpLane(state, lane);
-              queueNote(c.text ?? "Operator requested retry", c.task);
-              outcome = "applied";
-              code = "RETRY";
-            }
-          }
-        } else if (c.action === "resolve") {
-          const matches = laneRecords.filter(
-            (r) => r.task === (c.task ?? null),
-          );
-          // One task can have several records; the pause id names the decision.
-          const targetRecord = matches.find(
-            (r) =>
-              r.status === "paused" &&
-              r.pauseKind === "decision" &&
-              !!r.pauseId &&
-              r.pauseId === c.pauseId,
-          );
-          if (!lane || !laneKnown || !matches.length) code = "UNKNOWN_TARGET";
-          else if (!targetRecord) code = "DECISION_NEEDS_RESOLVE";
-          else if (c.expectRev !== undefined && c.expectRev !== revision(lane))
-            code = "STALE_REVISION";
-          else {
-            transition(state, targetRecord, "idle", null, false);
-            targetRecord.noProgress = 0;
-            delete targetRecord.pauseId;
-            bumpLane(state, lane);
-            outcome = "applied";
-            if (c.resolution === "approve" && isAdvisoryRun(targetRecord)) {
-              // The reviewer cannot act on an approval: its request is served.
-              // Older releases understand waitingForEvent alone.
-              const requestId = targetRecord.seen
-                .find((event) => event.startsWith("review:"))
-                ?.slice("review:".length);
-              if (requestId && targetRecord.runId)
-                targetRecord.takenOver = {
-                  requestId,
-                  runId: targetRecord.runId,
-                };
-              targetRecord.waitingForEvent = true;
-              targetRecord.reason =
-                "The operator took the findings over; this review runs again only after a new message or a nudge";
-              queueNote(
-                `The operator took over the findings of ${lane}'s no-tools review${c.task ? ` of ${c.task}` : ""}${requestId ? ` (request ${requestId})` : ""}. ${lane} will not answer that request: if it is still open, do not wait for a reply and decide the next step from the operator's note. The note: ${c.text ?? ""}`,
-                c.task,
-                coordinatorOf(ctx.config),
-              );
-              code = "FINDINGS_TAKEN_OVER";
-            } else {
-              queueNote(
-                `${c.resolution === "approve" ? "Approved" : "Denied"}: ${c.text ?? ""}`,
-                c.task,
-              );
-              code = c.resolution === "approve" ? "APPROVED" : "DENIED";
-            }
-          }
-        } else if (
-          c.action === "nudge" &&
-          lane &&
-          c.text !== undefined &&
-          isWatchdogNote(c.text) &&
-          state.notices[lane]?.includes(c.text)
-        ) {
-          outcome = "noop";
-          code = "NOTICE_QUEUED";
-        } else if (c.action === "nudge") {
-          // Notes in flight count: they come back if their run fails.
-          const waiting = laneRecords.reduce(
-            (sum, r) => sum + (r.deliveredNotes?.length ?? 0),
-            lane ? (state.notices[lane]?.length ?? 0) : 0,
-          );
-          if (!lane || !laneKnown) code = "UNKNOWN_TARGET";
-          else if (waiting >= maxNotes) {
-            outcome = "refused";
-            code = "NOTES_FULL";
-          } else {
-            queueNote(c.text ?? "Operator nudge", c.task);
-            outcome = "applied";
-            code = "NOTICE_QUEUED";
-          }
-        }
-        await settleCommand(file, c, outcome, code, at);
-        if (outcome === "applied") ctx.rescan = true;
-      }
+      await serveCommands(ctx);
       if (!state.draining) {
         let candidate: unknown = null;
         try {

@@ -1,4 +1,5 @@
 import type { RecordState } from "../../contracts.ts";
+import type { Control } from "../control-policy.ts";
 import type { Supervisor } from "./context.ts";
 import { bumpLane } from "./state.ts";
 
@@ -52,6 +53,10 @@ const armCancelKill = (
     }, options.cleanupGraceMs ?? 1000),
   );
 };
+
+/** The runs a cancel command means. */
+export const cancelTargets = (c: Control) => (record: RecordState) =>
+  !!c.all || (c.lane === record.lane && c.run === record.runId);
 
 /** TERM, then KILL, every live run of this supervisor that matches; how many. */
 export const cancelRuns = (
