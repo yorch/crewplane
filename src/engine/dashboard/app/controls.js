@@ -227,7 +227,7 @@ export function laneControls(lane) {
   nodes.push(
     el(
       "p",
-      "Each control asks for confirmation, is queued for the supervisor and then shows the outcome it recorded. The supervisor can still refuse it.",
+      "Each control asks for confirmation and then shows the recorded outcome. It can still be refused.",
       "note",
     ),
   );

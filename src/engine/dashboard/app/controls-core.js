@@ -77,7 +77,7 @@ const KINDS = {
     note: "none",
     destructive: true,
     effect: (c) =>
-      `Asks the supervisor to terminate run ${c.runId} of ${c.lane} now. The work in progress is lost.`,
+      `Ends run ${c.runId} of ${c.lane} now. The work in progress is lost.`,
     confirmWord: (c) => c.lane,
   },
   stop: {
