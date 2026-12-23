@@ -153,14 +153,10 @@ export function validateConfig(
   options: { checkBinary?: boolean } = {},
 ) {
   const checkBinary = options.checkBinary !== false;
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    value.version !== 1 ||
-    !isAbsolute(value.root) ||
-    (checkBinary && !isAbsolute(value.binary))
-  )
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("The configuration must be one JSON object");
+  if (value.version !== 1) throw new Error('Configuration needs "version": 1');
+  if (!isAbsolute(value.root) || (checkBinary && !isAbsolute(value.binary)))
     throw new Error(
       "Configuration requires an absolute CLI binary and repository root",
     );
@@ -173,7 +169,7 @@ export function validateConfig(
     !Number.isFinite(Date.parse(value.confirmedStoppedAt))
   )
     throw new Error(
-      "Confirm old harnesses stopped before enabling replacements",
+      'Confirm old harnesses stopped before enabling replacements: end every earlier agent and supervisor, then add "confirmedStoppedAt" with the current ISO time (such as "2026-01-31T09:00:00Z") to the configuration, or run crewplane setup with --confirm-stopped true',
     );
   if (
     !Array.isArray(value.allowedTasks) ||

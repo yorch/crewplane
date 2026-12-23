@@ -713,6 +713,24 @@ if (mode === 'malformed') process.stdout.write('{"type":"broken');
   },
   20000,
 );
+it("names the configuration field to add when version or confirmedStoppedAt is missing", () => {
+  const { version: _version, ...unversioned } = config;
+  expect(() => validateConfig(unversioned as Config)).toThrow(
+    'Configuration needs "version": 1',
+  );
+  expect(() => validateConfig([] as unknown as Config)).toThrow(
+    "must be one JSON object",
+  );
+  const { confirmedStoppedAt: _at, ...unconfirmed } = config;
+  expect(() =>
+    validateConfig({
+      ...unconfirmed,
+      root: process.cwd(),
+      binary: process.execPath,
+    } as Config),
+  ).toThrow(/add "confirmedStoppedAt".*--confirm-stopped true/);
+});
+
 it("rejects no-tools lanes outside review, loose budgets and unknown lane fields", () => {
   const base = {
     ...config,
