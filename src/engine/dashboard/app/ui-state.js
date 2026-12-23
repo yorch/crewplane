@@ -31,6 +31,7 @@ export function captureUi() {
   let focusKey = null;
   let focusIndex = 0;
   let summaryKey = null;
+  const inDetail = Boolean(active?.closest?.(".detail-pane"));
   if (active && active !== document.body) {
     focusKey = active.dataset?.focusKey ?? null;
     if (focusKey) focusIndex = keyed(focusKey).indexOf(active);
@@ -42,6 +43,7 @@ export function captureUi() {
     focusKey,
     focusIndex,
     summaryKey,
+    inDetail,
     x: window.scrollX,
     y: window.scrollY,
     row: rowInView(),
@@ -78,13 +80,16 @@ export function restoreUi(ui) {
       target = view.querySelector(
         `details[data-key="${CSS.escape(ui.summaryKey)}"] > summary`,
       );
-    // A decision that was answered takes its buttons with it: go on to the next
-    // one, or to the page title, rather than lose the place altogether.
+    // A decision that was answered takes its buttons with it: go on to the next.
     if (!target && ui.focusKey?.startsWith("control:"))
-      target =
-        view?.querySelector('.decision-block [data-focus-key^="control:"]') ??
-        $("view-title");
-    target?.focus({ preventScroll: true });
+      target = view?.querySelector(
+        '.decision-block [data-focus-key^="control:"]',
+      );
+    // What was focused is gone (a row that left the list, a button that did its
+    // work): go to the nearest heading rather than to the top of the document.
+    if (!target && ui.inDetail)
+      target = view?.querySelector("[data-focus-key='detail-heading']");
+    (target ?? $("view-title")).focus({ preventScroll: true });
   }
   window.scrollTo(ui.x, ui.y);
   if (!ui.row || ui.row.first === firstRowId()) return;

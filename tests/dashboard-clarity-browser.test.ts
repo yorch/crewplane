@@ -384,3 +384,80 @@ it("control-log targets are links named by what they open", async () => {
   expect(await target.getAttribute("href")).toBe("#/agents?agent=builder");
   await close(page);
 });
+
+const focused = (page: Page) =>
+  page.evaluate(() => document.activeElement?.id ?? "");
+
+it("a comparison that brings nothing new keeps its tables, and the place in them", async () => {
+  let reads = 0;
+  const page = await open("#/runs", {
+    prepare: async (p) => {
+      p.on("request", (request) => {
+        if (/\/api\/runs\/[^/]+$/.test(new URL(request.url()).pathname))
+          reads += 1;
+      });
+    },
+  });
+  await page.locator("#run-events .timeline-row").first().waitFor();
+  await page.locator("#run-compare-toggle").click();
+  await page.locator("#run-compare-select").selectOption({ index: 1 });
+  const table = page.locator("#run-compare-body .compare-scroll").first();
+  await table.waitFor();
+  await table.evaluate((node) => {
+    node.dataset.kept = "yes";
+    (node as HTMLElement).focus();
+  });
+  const before = reads;
+  await expect
+    .poll(() => reads, { timeout: 12000 })
+    .toBeGreaterThan(before + 1);
+  await settleView(page);
+  expect(await table.getAttribute("data-kept")).toBe("yes");
+  expect(
+    await page.evaluate(() => document.activeElement?.className),
+  ).toContain("compare-scroll");
+  await close(page);
+}, 30000);
+
+it("a run that is gone is said once in its timeline, not as a failure of the list", async () => {
+  const gone = "1794100000009-00000000-0000-4000-8000-0000000000ff";
+  let reads = 0;
+  let lists = 0;
+  const page = await open(`#/runs?run=${gone}`, {
+    prepare: async (p) => {
+      p.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.endsWith(gone)) reads += 1;
+        if (pathname === "/api/runs") lists += 1;
+      });
+    },
+  });
+  await page
+    .locator("#run-events .timeline-empty")
+    .filter({ hasText: "Selected run unavailable or no longer retained" })
+    .waitFor();
+  await expect.poll(() => lists, { timeout: 12000 }).toBeGreaterThan(2);
+  expect(await page.locator("#runs-status").textContent()).toMatch(
+    /^\d+ runs?/,
+  );
+  expect(reads).toBe(1);
+  await close(page);
+}, 30000);
+
+it("keyboard focus moves to the title when the focused row leaves the list", async () => {
+  let gone = false;
+  const page = await open("#/tasks?layout=list", {
+    prepare: editSnapshot((real) => ({
+      ...real,
+      tasks: gone
+        ? (real.tasks as Json[]).filter((task) => task.id !== "CP-101")
+        : real.tasks,
+    })),
+  });
+  const row = page.locator("#view-tasks [data-focus-key='task:CP-101']");
+  await row.focus();
+  gone = true;
+  await row.waitFor({ state: "detached", timeout: 15000 });
+  await expect.poll(() => focused(page)).toBe("view-title");
+  await close(page);
+}, 30000);

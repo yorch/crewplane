@@ -478,6 +478,10 @@ it("relationship graph at scale: never more than the cap in the DOM; focus, clus
     "Page 2 of 20",
   );
   await page.locator("#graph-prev").click();
+  // The first page disables Previous: focus goes on to Next, not to nowhere.
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    "graph-next",
+  );
   // Clusters
   await page.locator("#graph-group").selectOption("owner");
   await page.waitForFunction(() =>

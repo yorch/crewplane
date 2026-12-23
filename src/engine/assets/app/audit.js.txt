@@ -201,6 +201,7 @@ function detailPane(model) {
         body = emptyState("The command could not be read.", looked.message);
         const again = el("button", "Try again", "text-button");
         again.type = "button";
+        again.dataset.focusKey = "audit-lookup-retry";
         again.addEventListener("click", () => {
           lookUpCommand(number, true);
           view.detailKey = null;
