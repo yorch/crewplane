@@ -141,7 +141,10 @@ function attentionItems() {
       headless.configReload.errorCode ?? "Invalid configuration",
       system,
     );
-  for (const code of store.data.watchdog?.codes ?? [])
+  const watchdog = store.data.watchdog;
+  const watchdogStale = watchdog?.stale === true || watchdog?.state === "stale";
+  // A stale check says what was true then: only its age is news.
+  for (const code of watchdogStale ? [] : (watchdog?.codes ?? []))
     add(
       0,
       "danger",
@@ -150,13 +153,13 @@ function attentionItems() {
       "The watchdog keeps reporting this. Check it before you retry.",
       system,
     );
-  if (store.data.watchdog?.state === "stale")
+  if (watchdogStale)
     add(
       1,
       "warning",
       "Watchdog",
       "Watchdog check is stale",
-      `Last check ${date(store.data.watchdog.checkedAt)}`,
+      `It is not running, so nothing checks the supervisor independently. Last check ${date(watchdog.checkedAt)}`,
       system,
     );
   for (const alert of currentMonitorAlerts(
@@ -171,6 +174,8 @@ function attentionItems() {
       alert.task ?? "General",
       alert.task ? hrefFor("tasks", { task: alert.task }) : system,
     );
+  // The decision block above the list asks these already.
+  const deciding = new Set(pendingDecisions().map((d) => d.lane));
   for (const lane of headless?.lanes ?? []) {
     if (lane.status === "stale")
       add(
@@ -210,7 +215,7 @@ function attentionItems() {
         firstLine(lane.reason, 120),
         hrefFor("agents", { agent: lane.lane }),
       );
-    else if (lane.status === "paused")
+    else if (lane.status === "paused" && !deciding.has(lane.lane))
       add(
         2,
         "warning",
@@ -328,17 +333,20 @@ function attentionRow(item) {
 }
 function renderAttention() {
   const items = attentionItems();
-  const total = items.reduce((sum, item) => sum + item.count, 0);
+  const total = items.reduce(
+    (sum, item) => sum + item.count,
+    pendingDecisions().length,
+  );
   $("attention-count").textContent = total ? String(total) : "";
   const host = $("attention");
   const decisions = decisionBlock();
   if (!items.length) {
     host.replaceChildren(
-      ...(decisions ? [decisions] : []),
-      emptyState(
-        "Nothing needs attention in this snapshot.",
-        "No blocked tasks, open questions, submissions or health alerts were reported.",
-      ),
+      decisions ??
+        emptyState(
+          "Nothing needs attention in this snapshot.",
+          "No blocked tasks, open questions, submissions or health alerts were reported.",
+        ),
     );
     return;
   }
@@ -366,7 +374,11 @@ function renderMetrics() {
   const lanes = store.data.headless?.lanes ?? [];
   const supervised = lanes.filter((lane) => lane.status === "running").length;
   const left = unsupervisedText(store.data.headless)?.count ?? 0;
-  const running = supervised + left;
+  // Nor can a state that cannot be read say that nothing runs.
+  const running =
+    store.data.headless?.state === "unavailable" && !left
+      ? "–"
+      : supervised + left;
   // A zero read from a board that cannot be read would be a claim.
   $("metrics").replaceChildren(
     ...[
@@ -520,9 +532,7 @@ function renderShortcuts() {
     ["Project notes", null, hrefFor("system")],
     [
       "Setup & config",
-      configResource.state.data
-        ? configResource.state.data.problems.length
-        : null,
+      configResource.state.data?.problems.length || null,
       hrefFor("setup"),
     ],
     ["Usage & cost", null, hrefFor("usage")],

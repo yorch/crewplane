@@ -143,6 +143,7 @@ export function createLiveSession({
             ? value.error
             : "Dashboard data unavailable.",
           "automatically",
+          { answered: true },
         );
       } else if (event.event === "resync") {
         setMode("polling");

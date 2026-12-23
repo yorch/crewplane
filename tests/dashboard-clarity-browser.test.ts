@@ -461,3 +461,100 @@ it("keyboard focus moves to the title when the focused row leaves the list", asy
   await expect.poll(() => focused(page)).toBe("view-title");
   await close(page);
 }, 30000);
+
+const paused = (real: Json, change: Json) => {
+  const headless = real.headless as Json;
+  return {
+    ...real,
+    headless: {
+      ...headless,
+      held: [],
+      instanceHeld: false,
+      lanes: (headless.lanes as Json[]).map((lane) =>
+        lane.lane === "builder"
+          ? { ...lane, status: "paused", held: false, ...change }
+          : lane,
+      ),
+    },
+  };
+};
+
+it("a decision is asked once: its agent is not listed again as paused", async () => {
+  const page = await open("#/overview", {
+    prepare: editSnapshot((real) => ({
+      ...paused(real, { pauseKind: "decision", reason: "Waits for you" }),
+      decisions: [
+        {
+          lane: "builder",
+          task: "CP-101",
+          pauseId: "00000000-0000-4000-8000-000000000001",
+          question: "May I change the schema?",
+          questionTruncated: false,
+          accepted: false,
+        },
+      ],
+    })),
+  });
+  const attention = page.locator("#attention");
+  await attention.getByText("May I change the schema?").waitFor();
+  expect(await attention.getByText("builder is paused").count()).toBe(0);
+  await close(page);
+});
+
+it("a stale watchdog check does not report its old findings as current", async () => {
+  const page = await open("#/overview", {
+    prepare: editSnapshot((real) => ({
+      ...real,
+      watchdog: {
+        state: "stale",
+        stale: true,
+        ageSeconds: 7200,
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        nextCheck: "2026-11-01T00:03:00.000Z",
+        codes: ["review-stalled"],
+        unavailableSignals: [],
+      },
+    })),
+  });
+  await page
+    .locator("#attention")
+    .getByText("Watchdog check is stale")
+    .waitFor();
+  expect(await page.locator("#attention").textContent()).not.toContain(
+    "review-stalled",
+  );
+  await gotoRoute(page, "#/system");
+  const alerts = page.locator("#watchdog-alerts");
+  await alerts.getByText("The watchdog is not running.").waitFor();
+  expect(await alerts.textContent()).toContain("review-stalled");
+  expect(await alerts.textContent()).not.toContain("keeps seeing");
+  await close(page);
+});
+
+it("a state that cannot be read is no claim that nothing runs", async () => {
+  const page = await open("#/overview", {
+    prepare: editSnapshot((real) => ({
+      ...real,
+      headless: {
+        ...(real.headless as Json),
+        state: "unavailable",
+        lanes: [],
+        unsupervisedRuns: [],
+      },
+    })),
+  });
+  const tile = page
+    .locator("#metrics .metric")
+    .filter({ hasText: "Running processes" });
+  expect(await tile.locator("strong").textContent()).toBe("–");
+  await close(page);
+});
+
+it("a link to an agent nobody knows says so, not that a task names it", async () => {
+  const page = await open("#/agents?agent=nobody");
+  await page
+    .locator("#agent-detail")
+    .getByText("No agent of this name is known.")
+    .waitFor();
+  await close(page);
+});

@@ -172,6 +172,10 @@ it("offers the controls on a page opened while the board cannot be read", async 
     await expect
       .poll(() => page.locator("#error").textContent(), slow)
       .toContain("tasks and messages are not shown");
+    // The dashboard answers; only the board cannot be read.
+    expect(await page.locator("#connection").textContent()).toBe(
+      "Board unreadable",
+    );
     // Nothing is known about tasks, so no count claims that there are none.
     expect(await page.locator("#metrics").textContent()).toContain(
       "–Tracked tasks",
