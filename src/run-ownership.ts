@@ -5,14 +5,12 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
 } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { State } from "./contracts.ts";
 import { validState } from "./engine/control-policy.ts";
+import { publishJsonSync, syncDirectorySync } from "./io.ts";
 import { isProcessAlive, type Liveness, probeProcess } from "./liveness.ts";
 import { readPrivateJson } from "./private-json.ts";
 
@@ -49,22 +47,16 @@ const ownedPath = (control: string, runId: string) => {
 
 /**
  * Synchronous on purpose: the record of a new process must be on its way to
- * disk before the supervisor yields. The write-ahead record is durable; the
- * update that adds the PID is backed by `state.json`, saved right after it.
+ * disk before the supervisor yields. Both the write-ahead record and the update
+ * that adds the PID survive a power loss.
  */
 export function recordOwnedRun(control: string, run: OwnedRun): void {
   const directory = ownedRunsDirectory(control);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  chmodSync(directory, 0o700);
   const path = ownedPath(control, run.runId);
-  const temporary = `${path}.tmp`;
-  rmSync(temporary, { force: true });
-  writeFileSync(temporary, `${JSON.stringify(run)}\n`, {
-    flag: "wx",
-    mode: 0o600,
-    flush: true,
-  });
-  renameSync(temporary, path);
+  const created = mkdirSync(directory, { recursive: true, mode: 0o700 });
+  chmodSync(directory, 0o700);
+  if (created !== undefined) syncDirectorySync(control);
+  publishJsonSync(path, run);
 }
 /** Called only once the group is proven gone and its outcome is persisted. */
 export async function forgetOwnedRun(control: string, runId: string) {

@@ -3,8 +3,12 @@ import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
   openSync,
   readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
 import {
   link,
@@ -78,6 +82,36 @@ export async function publishJson(
       if (error.code !== "ENOENT") throw error;
     });
   }
+}
+
+/** Synchronous variant of syncDirectory. */
+export function syncDirectorySync(path: string) {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Synchronous variant of publishJson for a caller that must not yield. The
+ * directory must exist and be durable already.
+ */
+export function publishJsonSync(path: string, value: unknown) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(value)}\n`, {
+      flag: "wx",
+      mode: 0o600,
+      flush: true,
+    });
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  syncDirectorySync(dirname(path));
 }
 
 /** Size cap for small private state files (watchdog and health records). */
