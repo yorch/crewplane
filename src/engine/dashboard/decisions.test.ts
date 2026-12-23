@@ -80,3 +80,43 @@ it("reports a missing, empty or malformed request as none", () => {
   for (const summary of [undefined, "", " \n\u202E", 5, { a: 1 }])
     expect(question(summary)?.question).toBeNull();
 });
+
+it("marks review findings, and those whose request is closed", () => {
+  const seen = ["review:message-1"];
+  const of = (record: object, open: ReadonlySet<string> | null) =>
+    pendingDecisions(state(record), new Set(), () => false, open)[0];
+  expect(of({ harness: "codex", seen }, new Set())).not.toHaveProperty(
+    "advisory",
+  );
+  const waiting = of({ harness: "pi", seen }, new Set(["message-1"]));
+  expect(waiting?.advisory).toBe(true);
+  expect(waiting).not.toHaveProperty("outdated");
+  expect(of({ harness: "pi", seen }, new Set(["message-2"]))).toMatchObject({
+    advisory: true,
+    outdated: true,
+  });
+  // A board that was not read says nothing about it.
+  expect(of({ harness: "pi", seen }, null)).not.toHaveProperty("outdated");
+});
+
+it("keeps what waits for an answer when old decisions fill the list", () => {
+  const old = Array.from({ length: 150 }, (_, n) => [
+    `a:OLD-${n}`,
+    { lane: "a", task: `OLD-${n}`, status: "paused", pauseKind: "decision" },
+  ]);
+  const waiting = {
+    lane: "a",
+    task: "NOW",
+    status: "paused",
+    pauseKind: "decision",
+    pauseId,
+  };
+  const found = pendingDecisions(
+    {
+      records: { ...Object.fromEntries(old), "a:NOW": waiting },
+    } as unknown as State,
+    new Set(old.map(([, r]) => (r as { task: string }).task)),
+  );
+  expect(found).toHaveLength(100);
+  expect(found[0]?.task).toBe("NOW");
+});

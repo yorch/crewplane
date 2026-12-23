@@ -34,7 +34,7 @@ const KINDS = {
     verb: "Retry with new session",
     note: "required",
     effect: (c) =>
-      `Discards the native session ${c.sessionId} for ${c.task} on ${c.lane} and starts the next run with a fresh one. Your note is recorded and queued to the agent. It applies only if that session and revision are unchanged.`,
+      `Discards the native session ${c.sessionId} for ${c.task} on ${c.lane} and starts the next run with a fresh one. Your note is queued for the agent. It applies only if that session and revision are unchanged.`,
   },
   "retry-confirm-cleanup": {
     verb: "Confirm cleanup and retry",
@@ -44,20 +44,27 @@ const KINDS = {
       `Records that you verified the cleanup of run ${c.runId} for ${c.task} on ${c.lane} and clears its pause so it can run again. It applies only if that run is still the latest one.`,
   },
   "resolve-approve": {
-    verb: "Approve",
+    verb: (c) => (c.advisory ? "Take over findings" : "Approve"),
     note: "required",
     effect: (c) =>
       c.advisory
-        ? `You take over the findings ${c.lane} reported${c.task ? ` on ${c.task}` : ""}. This review is not run again unless you nudge the agent or it gets a new message. The request stays unanswered; your note goes to the coordinator. It applies only if the agent is still at revision ${c.rev}.`
+        ? `You decide what happens with the findings ${c.lane} reported${c.task ? ` on ${c.task}` : ""}. This does not accept ${c.task ?? "any work"}. The coordinator gets only your note, not the findings, so write in it what should be done. ${c.outdated ? "The review's request is closed already." : "This review is not run again unless you nudge the agent or it gets a new message, and its request stays unanswered on the board."} It applies only if the agent is still at revision ${c.rev}.`
         : `Approves the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the approval and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
   },
   "resolve-deny": {
-    verb: "Deny",
+    verb: (c) =>
+      !c.advisory
+        ? "Deny"
+        : c.outdated
+          ? "Keep note for next review"
+          : "Review again",
     note: "required",
     effect: (c) =>
-      c.advisory
-        ? `Runs this review${c.task ? ` of ${c.task}` : ""} on ${c.lane} once more with your note, then asks you again. It uses one run of the agent's budget. It applies only if the agent is still at revision ${c.rev}.`
-        : `Denies the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the reason and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
+      c.advisory && c.outdated
+        ? `This review's request is closed, so it is not run again. ${c.lane} gets your note with its next review${c.task ? ` of ${c.task}` : ""}, if there is one. It applies only if the agent is still at revision ${c.rev}.`
+        : c.advisory
+          ? `Runs this review${c.task ? ` of ${c.task}` : ""} on ${c.lane} once more with your note, then asks you again. It uses one run of the agent's budget. It applies only if the agent is still at revision ${c.rev}.`
+          : `Denies the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the reason and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
   },
   nudge: {
     verb: "Nudge",
@@ -84,14 +91,25 @@ const KINDS = {
 };
 export const kinds = Object.keys(KINDS);
 
+/** Who reads the note, and that Crewplane keeps no record to look it up in. */
+function noteHelp(kind, c) {
+  const reader =
+    kind === "resolve-approve" && c.advisory ? "The coordinator" : "The agent";
+  return kind === "retry-new-session"
+    ? "The agent gets the note with its next run, and it stays with the record of this new session. Do not paste secrets."
+    : `${reader} gets the note with its next run. Crewplane does not keep it after that, and the control log does not show it. Do not paste secrets.`;
+}
+
 /** The dialog plan for an action, from what the operator was looking at. */
 export function plan(kind, context) {
   const k = KINDS[kind];
   if (!k) throw new Error(`Unknown control ${kind}`);
+  const verb = typeof k.verb === "function" ? k.verb(context) : k.verb;
   return {
     kind,
-    verb: k.verb,
-    title: k.destructive ? `${k.verb}?` : k.verb,
+    verb,
+    title: k.destructive ? `${verb}?` : verb,
+    noteHelp: noteHelp(kind, context),
     effect: k.effect(context),
     noteRequired: k.note === "required",
     noteAllowed: k.note !== "none",
@@ -120,10 +138,13 @@ export function supervisorWarning(kind, state) {
 export const pinsRevision = (kind) => /^(resume|retry|resolve)/.test(kind);
 /**
  * What changed since the dialog opened, or null. `now` is the same target as
- * the server reports it at present (null when it is gone).
+ * the server reports it at present (null when it is gone); `settled` is whether
+ * nobody waits for the decision any more.
  */
-export function changedSince(p, now) {
+export function changedSince(p, now, settled = false) {
   const { rev, pauseId, runId } = p.context;
+  if (p.kind.startsWith("resolve-") && settled)
+    return "This decision is closed: the task was accepted or given to another agent while this was open. No agent waits for an answer.";
   if (p.kind.startsWith("resolve-") && now?.pauseId !== pauseId)
     return "This decision was answered or withdrawn while this was open. Sending this will not change it.";
   if (p.kind === "cancel" && now?.runId !== runId)
@@ -245,10 +266,14 @@ const CODES = {
   RETRY: "The pause was cleared; the agent can run again.",
   NEW_SESSION: "A fresh native session will be used for the next run.",
   CLEANUP_ACKNOWLEDGED: "Cleanup was recorded and the pause cleared.",
-  APPROVED: "The decision was approved and the agent was told.",
+  APPROVED:
+    "The decision was approved. Your note was queued for the agent's next run.",
   FINDINGS_TAKEN_OVER:
     "You took the findings over. The review will not run again on its own, and your note was queued for the coordinator.",
-  DENIED: "The decision was denied and the agent was told.",
+  DENIED:
+    "The decision was denied. Your note was queued for the agent's next run.",
+  DECISION_CLOSED:
+    "Nobody waits for this decision any more: the task was accepted or given to another agent. Your note was not sent to anyone.",
   NOTICE_QUEUED: "The note was queued for the agent.",
   NOTES_FULL:
     "100 notes are already waiting for this agent, so this one was not queued. Let it run and read them first.",

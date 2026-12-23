@@ -11,7 +11,7 @@ import {
 } from "./attention-core.js";
 import { processBadge, progressBadge } from "./badges.js";
 import { controlsActive, laneControls } from "./controls.js";
-import { pendingDecisions, requestBlock } from "./decisions.js";
+import { pendingDecisions, requestBlock, requestLabel } from "./decisions.js";
 import {
   closeLink,
   detailHeading,
@@ -345,7 +345,7 @@ function attentionCallout(agent) {
       requestBlock(agent.lane, decision, {
         title:
           decision.task && decision.task !== agent.task
-            ? `Agent's request (${decision.task})`
+            ? `${requestLabel(decision)} (${decision.task})`
             : undefined,
       }),
     );

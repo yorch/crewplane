@@ -15,6 +15,30 @@ const decisions = () => store.data?.decisions ?? [];
 export const pendingDecisions = () =>
   decisions().filter((d) => !d.accepted && !d.moved);
 
+/** Whether nobody waits for this decision any more. */
+export const decisionSettled = (decision) =>
+  decision?.accepted === true || decision?.moved === true;
+
+/** What the agent wrote: a question to the operator, or a review's findings. */
+export const requestLabel = (decision) =>
+  decision?.advisory ? "Review findings" : "Agent's request";
+
+/** What the decision is about, for its row. */
+export function decisionTitle(lane, decision) {
+  const task = decision?.task ?? "coordination";
+  if (!decision?.advisory)
+    return `${lane} · ${task} needs an approval or denial`;
+  return `Review findings from ${lane} on ${task}`;
+}
+/** What an answer to review findings does not do, or null for a question. */
+export function decisionNote(lane, decision) {
+  if (!decision?.advisory) return null;
+  const task = decision.task ?? "the work";
+  return decision.outdated
+    ? `Outdated: this review's request is closed, usually because ${task} was submitted again. This review will not run again. ${lane} starts no newer review of ${task} until you answer.`
+    : `These are a reviewer's findings. Neither answer accepts ${task}.`;
+}
+
 /** The decision a control entry refers to, tied to the exact pause it pins. */
 export const decisionFor = (lane, entry) =>
   decisions().find(
@@ -28,7 +52,7 @@ export const decisionFor = (lane, entry) =>
 export function requestBlock(lane, decision, { id, onLeave, title } = {}) {
   const box = el("div", undefined, "agent-request");
   if (id) box.id = id;
-  box.append(el("p", title ?? "Agent's request", "agent-request-label"));
+  box.append(el("p", title ?? requestLabel(decision), "agent-request-label"));
   if (decision?.question) {
     const text = el("p", decision.question, "agent-request-text");
     const key = `request:${lane}:${decision.task ?? ""}`;

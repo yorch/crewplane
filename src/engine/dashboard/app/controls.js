@@ -19,7 +19,14 @@ import {
   requestBody,
   supervisorWarning,
 } from "./controls-core.js";
-import { decisionFor, pendingDecisions, requestBlock } from "./decisions.js";
+import {
+  decisionFor,
+  decisionNote,
+  decisionSettled,
+  decisionTitle,
+  pendingDecisions,
+  requestBlock,
+} from "./decisions.js";
 import { anyDialogOpen, trapTab } from "./dialog-kit.js";
 import { el, section } from "./dom.js";
 import { readJson } from "./resource.js";
@@ -61,6 +68,7 @@ function context(lane, task, runId) {
     ...(t?.sessionId ? { sessionId: t.sessionId } : {}),
     ...(t?.pauseId ? { pauseId: t.pauseId } : {}),
     ...(t?.advisory ? { advisory: true } : {}),
+    ...(t?.pauseId && decisionFor(lane, t)?.outdated ? { outdated: true } : {}),
   };
 }
 
@@ -95,8 +103,9 @@ export async function loadControls(force = false) {
   // The live region must exist, empty, before the first outcome is written to
   // it: one inserted together with its text may not be announced.
   if (controlsActive()) feedbackHost();
+  // Also when only the board changed: it can close an open decision.
+  checkOpenDialog?.();
   if (changed) {
-    checkOpenDialog?.();
     hooks.render();
     syncRunActions();
   }
@@ -163,7 +172,14 @@ export function laneControls(lane) {
   ])
     if (entry.verbs.includes(verb)) add(text, verb, undefined);
   const nodes = [actions];
-  const rows = entry.tasks.filter((t) => t.verbs.length);
+  // Nobody waits for the answer to a decision whose task is gone.
+  const rows = entry.tasks
+    .map((t) =>
+      decisionSettled(decisionFor(lane, t))
+        ? { ...t, verbs: t.verbs.filter((verb) => verb !== "resolve") }
+        : t,
+    )
+    .filter((t) => t.verbs.length);
   if (rows.length) {
     const list = el("ul", undefined, "control-tasks");
     for (const t of rows) {
@@ -193,8 +209,8 @@ export function laneControls(lane) {
           ),
         );
       if (t.verbs.includes("resolve")) {
-        addTask("Approve", "resolve-approve");
-        addTask("Deny", "resolve-deny");
+        for (const kind of ["resolve-approve", "resolve-deny"])
+          addTask(plan(kind, context(lane, t.task, t.runId)).verb, kind);
       }
       if (t.verbs.includes("retry-new-session"))
         addTask("Retry with new session", "retry-new-session");
@@ -227,7 +243,11 @@ export function decisionBlock(headingTag = "h3") {
   const rows = active
     ? view.data.lanes.flatMap((lane) =>
         lane.tasks
-          .filter((t) => t.verbs.includes("resolve"))
+          .filter(
+            (t) =>
+              t.verbs.includes("resolve") &&
+              !decisionSettled(decisionFor(lane.lane, t)),
+          )
           .map((t) => [lane.lane, t]),
       )
     : pendingDecisions().map((d) => [d.lane, d]);
@@ -237,20 +257,17 @@ export function decisionBlock(headingTag = "h3") {
   const list = el("ul", undefined, "control-tasks");
   for (const [lane, t] of rows) {
     const row = el("li", undefined, "control-row");
+    const decision = decisionFor(lane, t) ?? t;
     row.append(
-      el(
-        "span",
-        `${lane} · ${t.task ?? "coordination"} needs an approval or denial`,
-        "control-task",
-      ),
+      el("span", decisionTitle(lane, decision), "control-task"),
       requestBlock(lane, decisionFor(lane, t)),
     );
+    const about = decisionNote(lane, decision);
+    if (about) row.append(el("p", about, "note"));
     if (active) {
       const buttons = el("span", undefined, "control-actions");
-      for (const [text, kind] of [
-        ["Approve", "resolve-approve"],
-        ["Deny", "resolve-deny"],
-      ]) {
+      for (const kind of ["resolve-approve", "resolve-deny"]) {
+        const text = plan(kind, context(lane, t.task, t.runId)).verb;
         const key = `${kind}:${lane}:${t.task ?? ""}:${t.runId ?? ""}:block`;
         const node = button(text, key, () =>
           open(kind, lane, t.task, t.runId, key),
@@ -274,7 +291,7 @@ export function decisionBlock(headingTag = "h3") {
     box.append(
       el(
         "p",
-        "This page is read-only. Run the command in the project's terminal with your own note (use --deny true to refuse), or answer from the controls URL that crewplane dashboard --controls true prints.",
+        "This page is read-only. Run the command in the project's terminal with your own note (use --deny true instead of --approve true to refuse, or to have a review run again), or answer from the controls URL that crewplane dashboard --controls true prints.",
         "note",
       ),
     );
@@ -490,11 +507,7 @@ function openDialog(p, key, decision) {
       "aria-describedby",
       "control-note-help control-note-count control-error",
     );
-    const help = el(
-      "p",
-      "The note is recorded and shown to the agent. Do not paste secrets.",
-      "field-help",
-    );
+    const help = el("p", p.noteHelp, "field-help");
     help.id = "control-note-help";
     wrap.append(lab, note, count, help);
     nodes.push(wrap);
@@ -583,7 +596,11 @@ function openDialog(p, key, decision) {
     const ended =
       p.kind === "cancel" &&
       !taskEntry(lane, task, runId)?.verbs.includes("cancel");
-    const text = changedSince(p, ended ? null : context(lane, task, runId));
+    const text = changedSince(
+      p,
+      ended ? null : context(lane, task, runId),
+      decisionSettled(decisionFor(lane, p.context)),
+    );
     changed.hidden = !text;
     changed.textContent = text ?? "";
   };

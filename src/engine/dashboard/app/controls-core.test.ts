@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { parseControlRequest } from "../controls.ts";
 import {
+  changedSince,
   errorText,
   explainOutcome,
   formProblem,
@@ -169,4 +170,39 @@ it("says what approving and denying a no-tools review does", () => {
   expect(requestBody(plan("resolve-approve", advisory), filled, rid)).toEqual(
     requestBody(plan("resolve-approve", ctx), filled, rid),
   );
+});
+
+it("says that review findings are no acceptance and what an answer does", () => {
+  const advisory = { ...ctx, advisory: true };
+  const take = plan("resolve-approve", advisory);
+  expect(take.verb).toBe("Take over findings");
+  expect(take.effect).toContain("This does not accept CP-101.");
+  expect(take.effect).toContain("only your note, not the findings");
+  expect(take.noteHelp).toMatch(/^The coordinator gets the note/);
+  expect(plan("resolve-deny", advisory).verb).toBe("Review again");
+  const outdated = { ...advisory, outdated: true };
+  const keep = plan("resolve-deny", outdated);
+  expect(keep.verb).toBe("Keep note for next review");
+  expect(keep.effect).toContain("it is not run again");
+  expect(keep.effect).not.toContain("once more");
+  expect(plan("resolve-approve", ctx).verb).toBe("Approve");
+});
+
+it("does not claim that a note is kept when it is not", () => {
+  for (const kind of kinds) {
+    const p = plan(kind, ctx);
+    expect(`${p.effect} ${p.noteHelp}`, kind).not.toMatch(/note is recorded/i);
+    if (kind !== "retry-new-session")
+      expect(p.noteHelp, kind).toContain("does not keep it after that");
+  }
+});
+
+it("says that a closed decision reached nobody", () => {
+  const p = plan("resolve-deny", ctx);
+  expect(changedSince(p, ctx, true)).toContain("This decision is closed");
+  expect(changedSince(p, ctx)).toBeNull();
+  expect(changedSince(plan("nudge", ctx), ctx, true)).toBeNull();
+  expect(
+    explainOutcome({ outcome: "refused", reason: "DECISION_CLOSED" }),
+  ).toContain("Your note was not sent to anyone");
 });
