@@ -201,10 +201,7 @@ export function dashboardSnapshot(
     ...view,
     // Where task cards are read from, so an empty board can say where to add one.
     tasksPath: policy.tasksPath,
-    decisions: pendingDecisions(
-      runtime,
-      new Set(tasks.filter((t) => t.live?.accepted).map((t) => t.id)),
-    ),
+    decisions: pendingDecisions(runtime, context.acceptedTasks),
     graphs,
     ...(graphModels ? { graphModels } : {}),
     graphCoverage: {

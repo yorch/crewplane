@@ -204,6 +204,8 @@ export interface SnapshotContext {
   policy: ReturnType<typeof projectPolicy>;
   /** Ids of the assignments not yet accepted (the board's, cards or not). */
   assignmentIds: string[];
+  /** Ids of the accepted tasks (the board's, cards or not). */
+  acceptedTasks: ReadonlySet<string>;
   /** The coordination store the board was read from (so a presentation layer never rediscovers it). */
   store: string;
 }
@@ -310,10 +312,13 @@ export async function snapshotWithContext(
     /** Whether the allowlist lets an agent run it; null when none is known. */
     allowed: taskAllowed(task.id, runtime, configured),
   }));
+  const acceptedTasks = new Set(
+    board.tasks.filter((t) => t.accepted).map((t) => t.task),
+  );
   const headless = await headlessStatus(
     control,
     board.tasks.filter((t) => !t.accepted).map((t) => t.assignment.owner),
-    new Set(board.tasks.filter((t) => t.accepted).map((t) => t.task)),
+    acceptedTasks,
   );
   // Branch names are decoration: a slow or failing git must not fail the snapshot.
   let worktreeList = "";
@@ -389,6 +394,7 @@ export async function snapshotWithContext(
     assignmentIds: board.tasks.flatMap((t) =>
       !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
     ),
+    acceptedTasks,
     store: board.store,
   };
   return { view, context };

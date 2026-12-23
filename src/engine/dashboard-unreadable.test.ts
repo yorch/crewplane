@@ -11,6 +11,7 @@ import {
 } from "../../tests/support/message-fixture.ts";
 import { snapshot } from "../board.ts";
 import type { Config, State } from "../contracts.ts";
+import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import {
   createDashboard,
@@ -333,5 +334,41 @@ describe("records that must not break the snapshot's views", () => {
     // They are still messages: listed and counted as before.
     expect(view.messagesTotal).toBe(4);
     expect(view.messagesInvalid).toBe(0);
+  });
+
+  it("marks a decision on an accepted task that has no card as accepted", async () => {
+    const { root } = await project("crewplane-decision-nocard-");
+    const task = join(discoverProject(root).store, "tasks", "CP-9");
+    mkdirSync(task, { recursive: true });
+    writeFileSync(
+      join(task, "assignment.json"),
+      JSON.stringify({ owner: "builder" }),
+    );
+    writeFileSync(
+      join(task, "accepted.json"),
+      JSON.stringify({ commit: "a".repeat(40) }),
+    );
+    const control = controlDirectory(root);
+    await ensureControlDirectory(control);
+    writeFileSync(
+      join(control, "state.json"),
+      JSON.stringify({
+        records: {
+          "builder:CP-9": {
+            lane: "builder",
+            task: "CP-9",
+            status: "paused",
+            pauseKind: "decision",
+            pauseId: uuid(5),
+            summary: "May I?",
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const view = await dashboardView(root);
+    expect(view.decisions).toEqual([
+      expect.objectContaining({ task: "CP-9", accepted: true }),
+    ]);
   });
 });
