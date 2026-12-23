@@ -905,7 +905,11 @@ details.info p {
   }
   .fleet {
     flex-basis: 100%;
-    margin: 6px 0 0;
+    gap: 0 12px;
+    margin: 0;
+  }
+  .fleet-item {
+    gap: 5px;
   }
   .toolbar-actions {
     flex: 1 1 100%;
