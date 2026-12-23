@@ -297,9 +297,18 @@ function controlProblem(verb: string, opts: Record<string, string>): string {
     if (!problem && !fresh && !cleanup && opts["--task"] !== undefined)
       problem =
         "--task applies to retry only with --new-session true or --confirm-cleanup true";
-  } else if (verb === "resolve")
-    problem = need(["--lane", "--pause", "--text"]);
-  else if (verb === "nudge") problem = need(["--lane", "--text"]);
+  } else if (verb === "resolve") {
+    const decisions = ["--approve", "--deny"].filter(
+      (name) => opts[name] !== undefined,
+    ).length;
+    const missing = ["--lane", "--pause", "--text"].filter(
+      (name) => opts[name] === undefined,
+    );
+    if (decisions === 0) missing.push("--approve true or --deny true");
+    if (decisions === 2)
+      problem = "resolve takes only one of --approve true or --deny true";
+    else if (missing.length) problem = `resolve needs ${missing.join(" and ")}`;
+  } else if (verb === "nudge") problem = need(["--lane", "--text"]);
   return `${problem ?? `${verb} was given a value it cannot accept (check the agent ID, task ID, run, pause ID and text)`}\n${commandHelp(verb)}`;
 }
 /** The command `--help` or `help COMMAND` asks about, else null. */
@@ -966,6 +975,10 @@ async function main() {
     } catch {
       throw new Error("Configuration file is not valid JSON");
     }
+    if (!value?.binary && !value?.binaries && value?.config && value?.mode)
+      throw new Error(
+        "This file is a setup report, not a configuration. Run setup again with --out FILE to write the configuration, then run configure --file FILE",
+      );
     if (!value?.binary && !value?.binaries)
       throw new Error(
         'Configuration needs "binary" or "binaries": the absolute path of each harness CLI (see docs/USAGE.md "Configure explicit execution")',
@@ -1426,14 +1439,10 @@ async function main() {
       issuer: "cli",
       at: new Date().toISOString(),
     });
-    if (
+    const undecided =
       command === "resolve" &&
-      (opts["--approve"] === undefined) === (opts["--deny"] === undefined)
-    )
-      throw new Error(
-        "Resolve requires exactly one of --approve true or --deny true",
-      );
-    if (value.action === "invalid")
+      (opts["--approve"] === undefined) === (opts["--deny"] === undefined);
+    if (value.action === "invalid" || undecided)
       throw new Error(controlProblem(command, opts));
     if (opts["--wait"] !== undefined) {
       const seconds = Number(opts["--wait"]);

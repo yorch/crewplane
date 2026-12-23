@@ -163,6 +163,20 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
     ).not.toContain("ROLE_UNFILLED");
   });
 
+  it("says a saved setup report is not a configuration", () => {
+    const p = project(runner);
+    p.run("init");
+    const file = join(p.base, "preview.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, mode: "non-interactive", config: {} }),
+    );
+    const refused = p.run("configure", "--file", file);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("setup report");
+    expect(refused.stderr).toContain("--out");
+  });
+
   it("does not wait for a control that the next start will refuse", () => {
     const p = project(runner);
     p.run("init");
@@ -203,6 +217,19 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
     expect(resumed.stderr).toContain("crewplane resume --lane ID");
     const lane = p.run("resume", "--lane", "coordinator");
     expect(lane.stderr).not.toContain("still held");
+  });
+
+  it("names what a bare resolve is missing", () => {
+    const p = project(runner);
+    p.run("init");
+    const bare = p.run("resolve");
+    expect(bare.status).toBe(1);
+    expect(bare.stderr).toContain(
+      "resolve needs --lane and --pause and --text and --approve true or --deny true",
+    );
+    expect(bare.stderr).toContain("Usage: crewplane");
+    const both = p.run("resolve", "--approve", "true", "--deny", "true");
+    expect(both.stderr).toContain("only one of --approve true or --deny true");
   });
 
   it("excludes the store from git however it was created", () => {
