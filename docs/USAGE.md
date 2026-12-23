@@ -531,6 +531,20 @@ crewplane evidence manifest --run qa_OPAQUE_ID
 Run metadata: `{ "task":"CP-101", "lane":"visual", "testedCommit":"FULL_40_CHARACTER_SHA" }`.
 Capture metadata: `{ "route":"dashboard", "scenario":"initial", "step":0, "browser":"chromium", "viewport":{"width":390,"height":844}, "mime":"image/png", "outcome":"captured", "findingIds":[], "recheckOf":null }`.
 
+Every capture field is required and no other is accepted:
+
+- `route`: a lowercase alias of letters, digits and hyphens, starting with a letter, at most 64 characters.
+- `scenario`: `initial`, `interaction`, `pending`, `error`, `success`, `responsive`, `finding` or `recheck`.
+- `step`: a whole number from 0 to 999.
+- `browser`: `chromium` or `chrome`.
+- `viewport`: `{"width":N,"height":N}`, each from 1 to 8192.
+- `mime`: `image/png`, `image/jpeg`, `image/webp` or `video/webm`; the file's content must match.
+- `outcome`: `captured`, `finding` or `recheck`.
+- `findingIds`: an array (may be empty) of up to 100 `finding_` IDs with 32 hex digits.
+- `recheckOf`: `null`, or the `ev_` ID of a stored artifact.
+
+A refusal names the field and what it takes, never the value you gave.
+
 Route values are logical lowercase aliases, never raw URLs, query strings or tokens. PNG/JPEG/WebP/WebM are bounded by store policy (16 MiB per artifact by default); manifests retain task/commit/viewport/recheck provenance. Read-only APIs are `/api/evidence`, `/api/evidence/runs/:opaqueRunId` and `/api/evidence/artifacts/:opaqueArtifactId`. No arbitrary filesystem routes or automatic recording exist.
 
 Normalized traces omit raw stdout/stderr (a failed run's error output is kept apart, see "Why an agent's run failed"), private reasoning and unclassified model/tool payloads. Token counters cover reported fields only; missing provider dimensions are not certified zero or billing totals. The extracted detailed usage ledger remains a separately tested module, not automatic cache/provider accounting in the runtime or UI.
