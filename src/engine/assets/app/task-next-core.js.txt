@@ -11,6 +11,7 @@ const ASSIGNABLE = "Do what the task card says";
 /** Marks a task whose agent needs somebody, by the code of its scheduling. */
 const AGENT_MARKS = {
   "agent-decision": { text: "Needs your decision", tone: "warning" },
+  "agent-cancelled": { text: "Run cancelled", tone: "warning" },
   "agent-failed": { text: "Agent failed", tone: "danger" },
   "agent-no-progress": { text: "Agent stopped", tone: "danger" },
   paused: { text: "Agent on hold", tone: "warning" },
@@ -90,6 +91,14 @@ export function nextStep(task, step) {
   const { coordinator } = step;
   if (step.kind === "assign") {
     if (!plain(step.owner)) return null;
+    if (step.overlapsWith)
+      return {
+        title: "What happens next",
+        text: `This task is not assigned. It changes the same files as ${step.overlapsWith}; assign it when that is accepted.`,
+        note: null,
+        commands: [],
+        reviews: [],
+      };
     if (step.busyWith)
       return {
         title: "What happens next",
@@ -153,7 +162,10 @@ export function unassignedRow(data) {
   const ids = Object.entries(data?.taskSteps ?? {})
     .filter(
       ([, step]) =>
-        step.kind === "assign" && step.turn === "operator" && !step.busyWith,
+        step.kind === "assign" &&
+        step.turn === "operator" &&
+        !step.busyWith &&
+        !step.overlapsWith,
     )
     .map(([id]) => id);
   if (!ids.length) return null;

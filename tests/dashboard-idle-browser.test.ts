@@ -153,6 +153,25 @@ it("pushes nothing and leaves the page alone while a supervisor idles", async ()
   await page.close();
 }, 120000);
 
+it("notices on a quiet board that a setup problem was solved", async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(25000);
+  await page.goto(`${base}#token=${token}`);
+  await page.goto(`${base}#/setup`);
+  const file = join(root, "crewplane.json");
+  const problem = page.locator("#setup-body", {
+    hasText: "crewplane.json does not exist",
+  });
+  await problem.waitFor();
+  writeFileSync(file, '{"version":1}\n');
+  await page.locator("#refresh").click();
+  await problem.waitFor({ state: "detached" });
+  rmSync(file);
+  // Without a click: at the latest at the second look, 15 seconds later.
+  await problem.waitFor();
+  await page.close();
+}, 60000);
+
 it("leaves the page alone when it polls, too", async () => {
   const page = await browser.newPage();
   await page.addInitScript(() => {

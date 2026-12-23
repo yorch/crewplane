@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { gitEnvironment } from "../../environment.ts";
 import { coordinatorOf, reviewersOf } from "../../project.ts";
 import { cardOwner } from "../../task-card.ts";
+import { readBounded } from "../board/records.ts";
+import { overlaps, scopePaths } from "../board/scope.ts";
 import type { SnapshotContext, snapshot } from "../read-model.ts";
 
 /**
@@ -46,12 +49,15 @@ export interface AssignStep {
   owner: string;
   /** Another open task of the owner, which must be accepted first. */
   busyWith: string | null;
+  /** An open task whose published scope overlaps with this one's. */
+  overlapsWith: string | null;
   /** Whose move it is: a coordinator that has yet to look at it comes first. */
   turn: "coordinator" | "operator";
 }
 export type TaskStep = AcceptStep | AssignStep;
 
 const maxSteps = 50;
+const maxScopeBytes = 65536;
 const maxKept = 500;
 const sha = /^[a-f0-9]{40}$/;
 const kept = new Map<string, Promise<unknown>>();
@@ -223,6 +229,42 @@ async function acceptStep(
   };
 }
 
+/** A task's published paths; null without a scope that could be read. */
+async function publishedScope(store: string, id: string) {
+  try {
+    const path = join(store, "tasks", id, "scope.json");
+    return scopePaths(JSON.parse(await readBounded(path, maxScopeBytes)).paths);
+  } catch {
+    return null;
+  }
+}
+/**
+ * What makes `agents assign` refuse the task: its owner has another open task,
+ * unless that is submitted and both scopes are known to be apart, or its scope
+ * overlaps with that of somebody else's open task.
+ */
+async function assignmentBlockers(
+  id: string,
+  owner: string,
+  view: View,
+  { store, taskOwners }: SnapshotContext,
+): Promise<Pick<AssignStep, "busyWith" | "overlapsWith">> {
+  const mine = await publishedScope(store, id);
+  for (const [other, lane] of taskOwners ?? []) {
+    if (other === id) continue;
+    const ready =
+      view.tasks.find((t) => t.id === other)?.live?.status?.state === "ready";
+    if (lane === owner && !ready)
+      return { busyWith: other, overlapsWith: null };
+    const theirs = mine && (await publishedScope(store, other));
+    if (mine && theirs) {
+      if (overlaps(mine, theirs))
+        return { busyWith: null, overlapsWith: other };
+    } else if (lane === owner) return { busyWith: other, overlapsWith: null };
+  }
+  return { busyWith: null, overlapsWith: null };
+}
+
 /** The next step of submitted tasks and of allowed ones nobody was given. */
 export async function taskSteps(
   root: string,
@@ -275,14 +317,12 @@ export async function taskSteps(
       !configured?.lanes[owner]?.enabled
     )
       continue;
-    const busy = [...(context.taskOwners ?? [])].find(
-      ([, lane]) => lane === owner,
-    );
+    const blocked = await assignmentBlockers(task.id, owner, view, context);
     steps[task.id] = {
       kind: "assign",
       coordinator,
       owner,
-      busyWith: busy?.[0] ?? null,
+      ...blocked,
       turn:
         !configured.lanes[coordinator]?.enabled || seen(task.id)
           ? "operator"

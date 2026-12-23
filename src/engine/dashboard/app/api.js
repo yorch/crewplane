@@ -175,6 +175,7 @@ export function markFresh(at, heartbeat) {
   }
   store.lastSuccess = Date.now();
   beat(heartbeat);
+  hooks.unchanged();
   // A quiet board sends only heartbeats; its "5m ago" texts must still age.
   refreshRelativeTimes();
   setConnection("live", "Live");
@@ -235,7 +236,10 @@ export function applySnapshot(next, { stream = false } = {}) {
     // The graph viewer (a separate module) draws synchronously in the event
     // above, so anything that depends on final page height belongs here.
     hooks.afterGraphs?.(firstLoad);
-  } else beat(heartbeatOf(next));
+  } else {
+    beat(heartbeatOf(next));
+    hooks.unchanged();
+  }
   if (Number.isFinite(at)) store.appliedAt = Math.max(store.appliedAt, at);
   store.lastSuccess = Date.now();
   refreshRelativeTimes();

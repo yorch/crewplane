@@ -148,10 +148,15 @@ function agentStopped(task: SchedulingTask, state: State): Reason | null {
           code: "agent-no-progress",
           label: `${owner} stopped: its runs made no progress. It starts again after a retry`,
         }
-      : {
-          code: "agent-failed",
-          label: `${owner} stopped after a failure. It starts again after a retry`,
-        };
+      : stopped.runId && stopped.cancelledRun === stopped.runId
+        ? {
+            code: "agent-cancelled",
+            label: `The run of ${owner} was cancelled. It starts again after a retry`,
+          }
+        : {
+            code: "agent-failed",
+            label: `${owner} stopped after a failure. It starts again after a retry`,
+          };
   return null;
 }
 /** Why the agent may not start although nothing is wrong with it, or null. */

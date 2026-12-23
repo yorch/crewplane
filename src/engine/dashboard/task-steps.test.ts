@@ -49,6 +49,7 @@ const step = async (id: string, extra: object = {}) => {
     policy: defaultPolicy,
     runtime: null,
     taskOwners: new Map(owners),
+    store: join(root, ".crewplane-state"),
     ...extra,
   } as unknown as Parameters<typeof taskSteps>[2]);
   const task = view.tasks.find((t) => t.id === id);
@@ -129,6 +130,37 @@ it("suggests no assignment that would be refused", async () => {
   expect(steps.T2).toMatchObject({ busyWith: "T1" });
   expect(nextStep({ id: "T2" }, steps.T2)?.commands).toEqual([]);
 });
+
+it("follows the board's rules for a second task and for overlapping scopes", async () => {
+  commit("tasks/T2.md", "# T2: second\nOwner: builder.\n");
+  commit("tasks/T3.md", "# T3: third\nOwner: writer.\n");
+  const scope = (task: string, path: string) =>
+    run(
+      `crewplane agents scope --agent coordinator --task ${task} --paths-json '["${path}"]'`,
+    );
+  const withWriter = {
+    configured: { lanes: { ...lanes, writer: { enabled: true } } },
+  };
+  commit("tasks/T4.md", "# T4: no scope\nOwner: builder.\n");
+  scope("T1", "src/one");
+  scope("T2", "src/one/deep");
+  scope("T3", "src/one");
+  await submit();
+  // T1 is submitted, but nothing proves that the two are apart.
+  expect((await step("T4")).found).toMatchObject({ busyWith: "T1" });
+  const overlapping = await step("T2", withWriter);
+  expect(overlapping.found).toMatchObject({ overlapsWith: "T1" });
+  expect(overlapping.next?.commands).toEqual([]);
+  expect((await step("T3", withWriter)).found).toMatchObject({
+    busyWith: null,
+    overlapsWith: "T1",
+  });
+  scope("T2", "src/two");
+  const { next } = await step("T2");
+  expect(next?.commands).toHaveLength(1);
+  run(next?.commands[0]?.command ?? "false");
+  expect((await step("T2")).found).toBeUndefined();
+}, 30000);
 
 it("suggests a fast-forward while the main checkout has not moved", async () => {
   await submit();

@@ -248,6 +248,20 @@ it("says what stopped the task's agent, whether or not the supervisor runs", () 
       code: "agent-failed",
       label: "F stopped after a failure. It starts again after a retry",
     });
+    const [[key, failed]] = Object.entries(paused("failure")) as [
+      [string, object],
+    ];
+    const ended = (cancelledRun: string) =>
+      at({
+        running,
+        records: { [key]: { ...failed, runId: "r2", cancelledRun } },
+      });
+    expect(ended("r2")).toMatchObject({
+      code: "agent-cancelled",
+      label: "The run of F was cancelled. It starts again after a retry",
+    });
+    // An earlier run was cancelled; the last one failed by itself.
+    expect(ended("r1").code).toBe("agent-failed");
     expect(at({ running, records: paused("no-progress") }).code).toBe(
       "agent-no-progress",
     );
