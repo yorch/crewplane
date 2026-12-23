@@ -1,4 +1,5 @@
 import { renderAgents } from "./agents.js";
+import { runningProcesses } from "./attention-core.js";
 import { openAudit, renderAudit } from "./audit.js";
 import { configResource } from "./aux.js";
 import { el } from "./dom.js";
@@ -52,10 +53,12 @@ function renderChrome() {
     hiddenOpen ? "danger" : "warning",
     hiddenOpen,
   );
-  const running = (store.data.headless?.lanes ?? []).filter(
-    (lane) => lane.status === "running",
-  ).length;
-  setCount("agents", running, "running", "");
+  setCount(
+    "agents",
+    runningProcesses(store.data.headless).count,
+    "running",
+    "",
+  );
   const problems = configResource.state.data?.problems?.length ?? 0;
   setCount("setup", problems, "problems", "danger");
 }
