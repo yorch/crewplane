@@ -362,7 +362,9 @@ it.runIf(linux)(
     );
     const status = p.run([compiled], "status");
     const [cleanup] = JSON.parse(status.stdout).unconfirmedCleanups;
-    expect(cleanup).toMatchObject({ lane: "coordinator", searched: true });
+    // Whether every process could be read depends on what else runs here (a
+    // sandboxed browser cannot be); run-ownership.test.ts covers both answers.
+    expect(cleanup).toMatchObject({ lane: "coordinator" });
     expect(cleanup.pids).toHaveLength(1);
     const pid = cleanup.pids[0] as number;
     agents.add(pid);
