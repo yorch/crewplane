@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/yorch/crewplane/compare/v0.11.0...v0.11.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* tell the truth about running agents, decisions and totals; guide each next step ([#52](https://github.com/yorch/crewplane/issues/52)) ([1f21b6a](https://github.com/yorch/crewplane/commit/1f21b6aec8725c6d86daeac62ee515538277f7c4))
+
 ## [0.11.0](https://github.com/yorch/crewplane/compare/v0.10.0...v0.11.0) (2026-12-23)
 
 
