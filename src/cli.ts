@@ -69,7 +69,11 @@ import { recoverControl } from "./recover.ts";
 import { unsupervisedNotice, unsupervisedRunsIn } from "./run-ownership.ts";
 import { runSetup, terminalIO } from "./setup/command.ts";
 import { loadPrior } from "./setup/epochs.ts";
-import { installConfig, stoppedProblem } from "./setup/install.ts";
+import {
+  applyPolicyRoles,
+  installConfig,
+  stoppedProblem,
+} from "./setup/install.ts";
 import { makeStyle, shouldColor } from "./setup/style.ts";
 import {
   compareVersions,
@@ -1717,12 +1721,7 @@ async function main() {
     if (stored.root !== root)
       throw new Error("Configuration belongs to another project");
     // Roles come from committed policy, exactly as `configure` derives them.
-    const config = validateConfig({
-      ...stored,
-      coordinator: policy.coordinator,
-      reviewers: policy.reviewers,
-      reviewerRoles: policy.reviewerRoles,
-    } as unknown as Config);
+    const config = validateConfig(applyPolicyRoles(stored, policy));
     process.env.CREWPLANE_EXECUTABLE = process.execPath;
     const controller = new AbortController();
     // Stay handled until the drain finishes: a repeated signal must not fall
