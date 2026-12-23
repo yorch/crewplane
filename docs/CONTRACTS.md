@@ -367,7 +367,7 @@ Revision pin: `laneRev[lane]` is incremented exactly when a record's status or p
 
 ### Cost totals in `state.json`
 
-`costs` (optional) is `{since, lanes: {[lane]: {runs, reported, partial, microUsd, models[]}}, other?}`; money is whole micro-dollars. A record's `costRun` names its last counted run and is saved in the same write as the totals, so a run counts once whichever save a crash follows; a run that ended unseen (crash, `crewplane cancel` without a supervisor, `recover --ignore-pid`) counts as one that reported no cost. A record's `sessionCost {sessionId, microUsd, exact, models?}` is what its native session had cost, the base for Claude Code's session-wide figures. All are optional: 0.11.0 reads such a state, keeps the fields and adds nothing to them. Damaged totals do not invalidate the state; they start again.
+`costs` (optional) is `{since, lanes: {[lane]: {runs, reported, partial, microUsd, models[]}}, other?}`; money is whole micro-dollars. A record's `costRun` names its last counted run and is saved in the same write as the totals, so a run counts once whichever save a crash follows; a run that ended unseen (crash, `crewplane cancel` without a supervisor, `recover --ignore-pid`) counts as one that reported no cost. A record's `sessionCost {sessionId, microUsd, exact, models?}` is the cost its Claude Code session had saved (`null` when unknown, an upper bound unless `exact`), the base for session-wide figures; an unusable value counts as unknown. All are optional: 0.11.0 reads such a state, keeps the fields and adds nothing to them. Damaged totals do not invalidate the state; they start again.
 
 ### `GET /api/usage`
 

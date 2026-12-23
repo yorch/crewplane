@@ -251,7 +251,10 @@ export async function settleRun(
   recordCost(
     ctx,
     run,
-    exitSignal === null && !run.timedOut && record.cancelRequested !== true,
+    code === 0 &&
+      exitSignal === null &&
+      !run.timedOut &&
+      record.cancelRequested !== true,
   );
   // However the harness reacted to SIGTERM, a cancelled run is not a
   // completed turn and must wait for the operator.

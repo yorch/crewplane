@@ -52,9 +52,39 @@ export interface RunCost {
   models: Record<string, number> | null;
 }
 
+/** A session that starts now: nothing is spent and nothing saved. */
+const freshSession = (sessionId: string): SessionCost => ({
+  sessionId,
+  microUsd: 0,
+  exact: true,
+  models: {},
+});
+const isSessionCost = (value: unknown): value is SessionCost => {
+  const cost = value as SessionCost | null;
+  return (
+    !!cost &&
+    typeof cost === "object" &&
+    typeof cost.sessionId === "string" &&
+    (cost.microUsd === null || isCount(cost.microUsd)) &&
+    typeof cost.exact === "boolean" &&
+    (cost.models === undefined ||
+      (!!cost.models &&
+        typeof cost.models === "object" &&
+        !Array.isArray(cost.models) &&
+        Object.values(cost.models).every(isCount)))
+  );
+};
+
+/** Notes that the harness has just started the record's session. */
+export function startSessionCost(record: RecordState) {
+  if (record.sessionId && record.harness === "claude")
+    record.sessionCost = freshSession(record.sessionId);
+}
+
 /**
- * Remembers, before a resumed run starts, what its session had cost. A session
- * older than these totals has only its record's latest cost, if any.
+ * Makes sure, before a resumed run starts, that what its session had cost is
+ * noted, or noted as unknown. A record of a version without totals has at most
+ * its latest run's cost.
  */
 export function openSessionCost(record: RecordState) {
   // Only Claude Code reports a figure for the whole session.
@@ -62,14 +92,20 @@ export function openSessionCost(record: RecordState) {
     delete record.sessionCost;
     return;
   }
-  if (record.sessionCost?.sessionId === record.sessionId) return;
+  const noted: unknown = record.sessionCost;
+  if (isSessionCost(noted) && noted.sessionId === record.sessionId) return;
+  const earlier =
+    (noted === undefined || isSessionCost(noted)) &&
+    // This version notes the run's own cost, which says nothing here.
+    (record.costRun === undefined || record.costRun !== record.runId) &&
+    record.costKnown === true &&
+    usable(record.reportedCostUsd)
+      ? micros(record.reportedCostUsd)
+      : null;
+  // Never exact: it may have been that run's cost alone.
   record.sessionCost = {
     sessionId: record.sessionId,
-    microUsd:
-      record.costKnown === true && usable(record.reportedCostUsd)
-        ? micros(record.reportedCostUsd)
-        : null,
-    // It may have been that run's cost alone.
+    microUsd: earlier,
     exact: false,
   };
 }
@@ -77,13 +113,13 @@ export function openSessionCost(record: RecordState) {
 /**
  * The run's own cost, and the session's cost for the next run. Null when it
  * reported none. A zero is not a report: Claude zeroes the result of a crashed
- * session, and OpenCode writes 0 for a model it has no price for.
+ * session, and OpenCode and Pi write 0 for a model they have no price for.
  */
 export function settleRunCost(
   record: RecordState,
   stream: HarnessStream,
   harness: string,
-  /** It ended by itself, so that the harness could save its session. */
+  /** It ended normally, so that the harness saved its session. */
   clean: boolean,
 ): RunCost | null {
   const reported =
@@ -97,43 +133,32 @@ export function settleRunCost(
     : null;
   if (harness !== "claude")
     return reported ? { microUsd: reported, partial: false, models } : null;
-  const before = record.sessionCost;
+  const { sessionId } = record;
+  // Without a session there is nothing to count on from.
+  if (!sessionId)
+    return reported ? { microUsd: reported, partial: false, models } : null;
+  const before = record.sessionCost ?? freshSession(sessionId);
+  record.sessionCost = before;
+  if (!reported) return null;
   const scope = claudeCostScope(stream.harnessVersion);
-  const sessionId = record.sessionId;
-  const remember = (cost: Omit<SessionCost, "sessionId">) => {
-    if (sessionId) record.sessionCost = { sessionId, ...cost };
-  };
-  if (!reported) {
-    // Nothing was saved to the session, or nobody knows what was.
-    if (!before) remember({ microUsd: 0, exact: true });
-    return null;
-  }
-  if (!before) {
-    remember({
-      microUsd: reported,
-      exact: clean && scope === "session",
-      ...(models ? { models } : {}),
-    });
-    return { microUsd: reported, partial: false, models };
-  }
-  if (scope === "run") {
-    remember({
-      microUsd: addTokens(before.microUsd ?? 0, reported),
-      exact: false,
-    });
-    return { microUsd: reported, partial: false, models };
-  }
+  // Before 2.1.277 a run neither read nor saved its session's cost, so what the
+  // session has saved is unchanged.
+  if (scope === "run") return { microUsd: reported, partial: false, models };
   const base = before.microUsd;
-  remember({
-    // Never lower: whatever was counted once stays below the mark.
-    microUsd: Math.max(base ?? 0, reported),
-    exact: clean && scope === "session" && reported >= (base ?? 0),
+  const saved = clean && scope === "session";
+  record.sessionCost = {
+    sessionId,
+    // What the next run starts from: this figure when it was surely saved,
+    // else at most the higher of the two.
+    microUsd: saved ? reported : Math.max(base ?? 0, reported),
+    exact: saved,
     ...(models ? { models } : {}),
-  });
+  };
   if (base === null) return { microUsd: 0, partial: true, models: null };
   return {
     microUsd: Math.max(0, reported - base),
-    partial: scope === "unknown" || !before.exact || reported < base,
+    partial:
+      !before.exact || reported < base || (scope === "unknown" && base > 0),
     models: modelShares(models, before.models),
   };
 }

@@ -108,12 +108,12 @@ export interface RetiredUsage {
   /** Records that had reported a cost. The amounts are in `costs`, if counted. */
   costRecords: number;
 }
-/** What a native session had cost when its last run ended. */
+/** The cost a native session has saved, from which its next run counts on. */
 export interface SessionCost {
   sessionId: string;
   /** Null when the session is older than the totals and its cost unknown. */
   microUsd: number | null;
-  /** The harness continues from exactly this amount. */
+  /** The harness continues from exactly this amount, not at most from it. */
   exact: boolean;
   models?: Record<string, number>;
 }

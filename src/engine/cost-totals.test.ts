@@ -10,6 +10,7 @@ import {
   openSessionCost,
   settleRunCost,
   startCosts,
+  startSessionCost,
 } from "./cost-totals.ts";
 import { usageView } from "./dashboard/usage-view.ts";
 import { consumeEvent, type Harness, type HarnessStream } from "./harness.ts";
@@ -236,15 +237,15 @@ it("keeps the cost of a cancelled run, and never counts it twice when its sessio
   // Restored from 0.30 (0.50 was never saved): this run really cost 0.10.
   run(state, r, { says: [0.4] });
   expect(total(state)).toMatchObject({ partialRuns: 1, costUsd: 0.5 });
-  // Restored from 0.40, cost 0.35: 0.25 of it is above everything counted.
+  // 0.40 was saved at its end, so the next run's 0.35 counts in full.
   run(state, r, { says: [0.75] });
-  expect(total(state)).toMatchObject({ partialRuns: 2, costUsd: 0.75 });
+  expect(total(state)).toMatchObject({ partialRuns: 1, costUsd: 0.85 });
   run(state, r, { says: [0.8] });
   expect(total(state)).toEqual({
     runs: 5,
     reportedRuns: 5,
-    partialRuns: 2,
-    costUsd: 0.8,
+    partialRuns: 1,
+    costUsd: 0.9,
   });
 });
 
@@ -417,4 +418,78 @@ it("shows no totals for an old state and starts damaged ones again", () => {
       lanes: {},
     });
   }
+});
+
+it("counts on from zero when a session crosses Claude Code 2.1.277", () => {
+  const state = started();
+  const r = record("builder");
+  // Ten runs of 3.00 that saved no session cost, then six of 4.00.
+  for (let i = 0; i < 10; i++) run(state, r, { says: [3], version: perRun });
+  for (const says of [4, 8, 12, 16, 20, 24])
+    run(state, r, { says: [says], version: "2.1.300" });
+  expect(total(state)).toEqual({
+    runs: 16,
+    reportedRuns: 16,
+    partialRuns: 0,
+    costUsd: 54,
+  });
+  // An older version in between neither uses nor changes the saved 24.00.
+  run(state, r, { says: [2], version: perRun });
+  run(state, r, { says: [25] });
+  expect(total(state)).toMatchObject({ partialRuns: 0, costUsd: 57 });
+});
+
+it("says at least after a run that reported and then failed", () => {
+  const state = started();
+  const r = record("builder");
+  run(state, r, { says: [3] });
+  run(state, r, { says: [5], clean: false });
+  // From the saved 3.00 this run cost 4.00, so 9.00 were spent.
+  run(state, r, { says: [7] });
+  expect(total(state)).toEqual({
+    runs: 3,
+    reportedRuns: 3,
+    partialRuns: 1,
+    costUsd: 7,
+  });
+});
+
+it("counts the session of a first run whose supervisor crashed", () => {
+  const state = started();
+  const r = record("builder", { sessionId: uuid(77), runId: "run-crashed" });
+  startSessionCost(r);
+  countRun(state, r, null);
+  run(state, r, { says: [7] });
+  expect(total(state)).toEqual({
+    runs: 2,
+    reportedRuns: 1,
+    partialRuns: 0,
+    costUsd: 7,
+  });
+});
+
+it.each([
+  "abc",
+  {},
+  null,
+  [],
+  { microUsd: -5_000_000, exact: true },
+  { microUsd: 1.5, exact: true },
+  { microUsd: 0, exact: "yes" },
+  { microUsd: 0, exact: true, models: { a: -1 } },
+])("takes an unusable session cost %j as unknown", (damaged) => {
+  const state = started();
+  const r = record("builder");
+  run(state, r, { says: [2] });
+  r.sessionCost = (
+    damaged && typeof damaged === "object" && "exact" in damaged
+      ? { sessionId: r.sessionId, ...damaged }
+      : damaged
+  ) as never;
+  run(state, r, { says: [3] });
+  expect(costTotals(state)).not.toBeNull();
+  expect(total(state)).toMatchObject({ partialRuns: 1, costUsd: 2 });
+  // Known again from here on.
+  run(state, r, { says: [3.5] });
+  expect(total(state)).toMatchObject({ partialRuns: 1, costUsd: 2.5 });
 });

@@ -27,7 +27,7 @@ type Harness = "claude" | "opencode" | "codex";
 /** A run's script: the costs it reports, then how it ends. */
 interface Turn {
   says?: number[];
-  end?: "exit" | "hang";
+  end?: "exit" | "hang" | "fail";
 }
 async function project(harness: Harness, turns: Turn[], version = "2.1.319") {
   const root = await mkdtemp(join(tmpdir(), "crewplane-costs-"));
@@ -73,6 +73,7 @@ if(harness==='claude'){
   writeFileSync(after('--output-last-message'),JSON.stringify(result));
   say({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}});
 }
+if(turn.end==='fail')process.exitCode=1;
 if(turn.end==='hang')setInterval(()=>{},1000);
 `,
     { mode: 0o700 },
@@ -140,6 +141,16 @@ if(turn.end==='hang')setInterval(()=>{},1000);
         join(directory, "commands", `${id}.json`),
         JSON.stringify({ v: 2, at: new Date().toISOString(), ...value }),
       );
+    },
+    retry: async () => {
+      const { laneRev, generation } = await load();
+      await f.command({
+        action: "retry",
+        lane: "coordinator",
+        expectRev: laneRev?.coordinator ?? 0,
+        generation,
+        text: "Synthetic",
+      });
     },
     nudge: () =>
       f.command({ action: "nudge", lane: "coordinator", text: "Synthetic" }),
@@ -225,14 +236,7 @@ it("counts the cost a cancelled and a timed-out run had reported", async () => {
   expect(await f.total()).toMatchObject({ reportedRuns: 1, costUsd: 0.4 });
   await stop();
   await f.start({ runTimeoutMs: 1500 });
-  const { laneRev, generation } = await f.load();
-  await f.command({
-    action: "retry",
-    lane: "coordinator",
-    expectRev: laneRev?.coordinator ?? 0,
-    generation,
-    text: "Synthetic",
-  });
+  await f.retry();
   await f.counted(2);
   // Whether the cancelled session was saved is unknown: 0.50 is the least.
   expect(await f.total()).toEqual({
@@ -284,6 +288,53 @@ it("counts a run once from whichever saved state a crash leaves behind", async (
   // Both sides of the save occurred.
   expect(seen).toEqual(new Set([null, 0.4]));
 }, 90000);
+
+it("says at least after a run that reported 5 and exited with an error", async () => {
+  const f = await project("claude", [
+    { says: [3] },
+    { says: [5], end: "fail" },
+    { says: [7] },
+  ]);
+  await f.start();
+  await f.nudge();
+  await f.counted(1);
+  await f.nudge();
+  await f.counted(2);
+  expect(await f.total()).toMatchObject({ partialRuns: 0, costUsd: 5 });
+  await f.retry();
+  await f.counted(3);
+  // 9.00 if the 5.00 was never saved to the session.
+  expect(await f.total()).toEqual({
+    runs: 3,
+    reportedRuns: 3,
+    partialRuns: 1,
+    costUsd: 7,
+  });
+}, 60000);
+
+it("counts what the next run reports after a crash in the session's first run", async () => {
+  const f = await project("claude", [{}, { says: [7] }]);
+  const stop = await f.start();
+  await f.nudge();
+  await f.counted(1);
+  await stop();
+  const crashed = f.saved.find((state) =>
+    Object.values(state.records).some(
+      (r) => r.status === "running" && r.sessionId,
+    ),
+  );
+  expect(crashed).toBeDefined();
+  await publishJson(f.statePath, { ...crashed, running: false });
+  await f.start();
+  await f.retry();
+  await f.counted(2);
+  expect(await f.total()).toEqual({
+    runs: 2,
+    reportedRuns: 1,
+    partialRuns: 0,
+    costUsd: 7,
+  });
+}, 60000);
 
 it("starts the totals on a state of an earlier version, without its earlier cost", async () => {
   const f = await project("claude", []);
