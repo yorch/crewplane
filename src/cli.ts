@@ -1340,6 +1340,7 @@ async function main() {
     )) as {
       generation?: string;
       laneRev?: Record<string, number>;
+      held?: string[];
       records?: Record<
         string,
         {
@@ -1510,23 +1511,45 @@ async function main() {
     // A fresh heartbeat left by a killed supervisor is not a running one.
     const killed =
       state?.running === true && !isProcessAlive(state.pid) && !also.length;
-    if (!anyRunning || killed)
+    const unsupervised = !anyRunning || killed;
+    // A pause still applies at the next start; every other verb goes stale.
+    const willBeStale = unsupervised && command !== "pause";
+    if (unsupervised)
       console.error(
-        command === "pause"
-          ? "crewplane: no supervisor is running; the pause applies when a supervisor starts"
-          : `crewplane: no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start`,
+        willBeStale
+          ? `crewplane: no supervisor is running; this ${command} is bound to the current generation and will be refused as stale by the next start. ${
+              isNarrowingAction(command)
+                ? "No supervisor needs it"
+                : `Run crewplane start, then run ${command} again`
+            }`
+          : "crewplane: no supervisor is running; the pause applies when a supervisor starts",
       );
     const leftRunning = unsupervisedNotice(unsupervisedRunsIn(controlDir));
     if (leftRunning) console.error(`crewplane: ${leftRunning}`);
+    // `resume --all` lifts the instance hold only; say which agents stay held.
+    const releasing = command === "resume" && value.all === true;
+    const noteHeld = (held: string[] | undefined) => {
+      if (!releasing || !held?.length) return;
+      console.error(
+        `crewplane: still held individually: ${held.map(printablePath).join(", ")}. Release each with crewplane resume --lane ID`,
+      );
+    };
+    if (opts["--wait"] !== undefined && willBeStale) {
+      noteHeld(state?.held);
+      process.exitCode = 3;
+      return output({ id, outcome: "queued", activation: false });
+    }
     if (opts["--wait"] !== undefined) {
       const seconds = Number(opts["--wait"]);
       const deadline = Date.now() + seconds * 1000;
       while (Date.now() < deadline) {
         const current = (await readIn(join(directory, "state.json"))) as {
+          held?: string[];
           controlLog?: Array<{ id: string; outcome: string; code: string }>;
         } | null;
         const entry = current?.controlLog?.find((item) => item.id === id);
         if (entry) {
+          noteHeld(current?.held);
           process.exitCode =
             entry.outcome === "applied" || entry.outcome === "noop"
               ? 0
@@ -1542,9 +1565,11 @@ async function main() {
         }
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
+      noteHeld(state?.held);
       process.exitCode = 124;
       return output({ id, outcome: "queued", activation: false });
     }
+    noteHeld(state?.held);
     return output({ queued: command, id, activation: false });
   }
   if (command === "recover") {

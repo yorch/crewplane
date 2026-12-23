@@ -59,7 +59,9 @@ release-pin mismatch; `2` a supervisor
 problem (the JSON report is still printed to stdout). The meaning of `2` depends
 on the command; `doctor` on an unconfigured project exits `2` with
 `CONFIG_MISSING` (it used to exit `0`); `3` a `stale` outcome under
-`--wait`; `124` a `--wait` timeout, where the command remains queued and may
+`--wait`, or, returned at once, `--wait` with no supervisor running for any verb
+but `pause` (the printed `outcome` is `queued`; the next start records it
+`stale`); `124` a `--wait` timeout, where the command remains queued and may
 still apply.
 
 **Help and new fields.** `COMMAND --help`, `COMMAND -h` and `help COMMAND`

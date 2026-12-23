@@ -719,7 +719,7 @@ Limits: a process that an agent moved out of its process group is not found. On 
 
 ### Control plane semantics
 
-Operator controls are queued as private command files in the control directory and applied only by the supervisor loop. Every command records exactly one outcome (`applied`, `noop`, `refused`, `stale` or `invalid`) in `state.controlLog` with a monotonic `seq`; `--wait N` reports the outcome and exits 0 for applied/noop, 2 for refused/invalid and 3 for stale.
+Operator controls are queued as private command files in the control directory and applied only by the supervisor loop. Every command records exactly one outcome (`applied`, `noop`, `refused`, `stale` or `invalid`) in `state.controlLog` with a monotonic `seq`; `--wait N` reports the outcome and exits 0 for applied/noop, 2 for refused/invalid and 3 for stale. With no supervisor running, every verb but `pause` is still queued but `--wait` returns at once with exit 3: the next start records it stale, so run `crewplane start` and then the command again. `resume --all true` lifts the instance-wide hold and operator pauses only; it names on stderr the agents held with `pause --lane`, which stay held until `resume --lane`.
 
 - `pause --lane ID` holds one lane; `pause --all true` holds the whole instance without draining or stopping it. `resume` releases only the requested hold and clears operator pauses, never failures or decisions.
 - `cancel --lane ID --run RUN_ID` or `cancel --all true` terminates live runs with SIGTERM, then SIGKILL after the cleanup grace. Cancellation never resets budgets, and a cancelled run always leaves a paused failure (`Cancelled by operator; retry when ready`), even when the harness exits cleanly: only an explicit `retry` starts it again.

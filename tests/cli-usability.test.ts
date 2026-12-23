@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -160,6 +161,48 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
     expect(
       p.json("doctor").warnings.map((w: { code: string }) => w.code),
     ).not.toContain("ROLE_UNFILLED");
+  });
+
+  it("does not wait for a control that the next start will refuse", () => {
+    const p = project(runner);
+    p.run("init");
+    p.configure();
+    const started = Date.now();
+    const retried = p.run("retry", "--lane", "coordinator", "--wait", "30");
+    expect(retried.status, retried.stderr).toBe(3);
+    expect(Date.now() - started).toBeLessThan(15000);
+    expect(JSON.parse(retried.stdout)).toMatchObject({ outcome: "queued" });
+    expect(retried.stderr).toContain(
+      "Run crewplane start, then run retry again",
+    );
+    expect(readdirSync(join(p.control, "commands"))).toHaveLength(1);
+    // A pause still applies at the next start, so it is still waited for.
+    const paused = p.run("pause", "--all", "true", "--wait", "1");
+    expect(paused.status, paused.stderr).toBe(124);
+  });
+
+  it("names the agents that stay held after resume --all", () => {
+    const p = project(runner);
+    p.run("init");
+    p.configure();
+    writeFileSync(
+      join(p.control, "state.json"),
+      JSON.stringify({
+        version: 2,
+        running: false,
+        draining: false,
+        held: ["coordinator"],
+        commands: [],
+        records: {},
+        notices: {},
+      }),
+    );
+    const resumed = p.run("resume", "--all", "true");
+    expect(resumed.status, resumed.stderr).toBe(0);
+    expect(resumed.stderr).toContain("still held individually: coordinator");
+    expect(resumed.stderr).toContain("crewplane resume --lane ID");
+    const lane = p.run("resume", "--lane", "coordinator");
+    expect(lane.stderr).not.toContain("still held");
   });
 
   it("excludes the store from git however it was created", () => {

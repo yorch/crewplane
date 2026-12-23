@@ -26,7 +26,9 @@ Usage: crewplane [--project PATH] COMMAND
   start                        Run the supervisor in the foreground
   status                       Show persisted supervisor state (never starts it)
   pause|resume --lane ID       Hold/release one lane without stopping it
-  pause|resume --all true      Hold/release every lane without stopping
+  pause|resume --all true      Set/lift the instance-wide hold without stopping;
+                               agents held with --lane stay held until
+                               resume --lane
   nudge --lane ID --text TEXT  Prompt a lane without starting a new run
   retry --lane ID [--text TEXT]
                                Requeue one lane after a failure pause
@@ -57,7 +59,9 @@ Usage: crewplane [--project PATH] COMMAND
 Control verbs also accept --wait N (1-60) to await the supervisor outcome, and
 --expect-rev N, --expect-run RUN or --expect-session ID to pin the observed
 state a widening verb must match. Boolean flags take an explicit true; the
-forms above are the accepted grammar, not shorthand.
+forms above are the accepted grammar, not shorthand. --wait exits 0 when
+applied or nothing to do, 2 when refused or invalid, 3 when stale (at once if no
+supervisor is running, except for pause) and 124 when still undecided.
 
 Git and configured harnesses are external dependencies. No automatic merge,
 provider login, budget increase, legacy-state adoption or service activation.
