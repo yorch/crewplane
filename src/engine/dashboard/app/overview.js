@@ -333,7 +333,7 @@ function attentionItems(decisions) {
     if (task.state === "review")
       add(
         5,
-        "info",
+        "warning",
         "Awaiting review",
         `${task.id} · ${taskTitle(task)}`,
         task.scheduling?.label ?? "Waiting for the coordinator's decision",

@@ -186,6 +186,25 @@
     grid-template: "attention" auto "crew" auto "health" auto / minmax(0, 1fr);
   }
 }
+/* On a phone the counts take several touch rows: what needs a person is first. */
+@media (max-width: 560px) {
+  #view-overview:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .progress {
+    display: contents;
+  }
+  .stack {
+    margin-bottom: 20px;
+  }
+  .metrics {
+    order: 1;
+    margin-top: 20px;
+    padding-top: 8px;
+    border-top: 1px solid var(--text);
+  }
+}
 /* A count beside its state, as the control log's summary uses it. */
 .legend-link {
   display: flex;

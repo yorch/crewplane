@@ -326,7 +326,7 @@ async function build(browser: Browser) {
     "question",
     "HB-212",
     37,
-    "How long should the old key keep working after a rotation?\n\nA) 24 hours: simple, but weekend deploys could miss it.\nB) 7 days: safer for customers, one extra index on api_keys.\n\nI recommend B. The migration is the only part that depends on this.",
+    "How long should the old key keep working after a rotation?\n\nA) 24 hours: simple, but weekend deploys could miss it.\nB) 7 days: safer for customers, one extra index on api_keys.\n\nI recommend B.",
   );
   say("birch", "captain", "handoff", "HB-211", 22, cards[4]?.report ?? "");
   say(
