@@ -11,6 +11,8 @@ import {
 } from "../doctor.ts";
 import { type Harness, instructionFileProblem } from "../engine/harness.ts";
 import {
+  assignCommand,
+  coordinatorOf,
   type ProjectPolicy,
   printablePath,
   validId,
@@ -673,6 +675,7 @@ function doneBlock(
     }
     steps.push(
       `Commit crewplane.json and ${tasksPath}/`,
+      `Assign each task to an agent, for example: \`${assignCommand(coordinatorOf(deps.policy), answers.allowedTasks[0] ?? "T1", answers.implementers[0] ?? defaultImplementerId)}\``,
       "Run `crewplane doctor` to check the setup",
       deps.standalone === false
         ? `Run start from the compiled executable: build it in your crewplane checkout (bun run build) and run \`<checkout>/dist/crewplane --project ${shellQuote(printablePath(deps.root))} start\`; start refuses to run from source`

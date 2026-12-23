@@ -91,6 +91,20 @@ crewplane start
 
 An `AGENTS.md` with your project's instructions is worth adding first: every agent reads it. The sections below explain each step.
 
+### Take the finished work
+
+Crewplane never merges. An agent works on its own branch, and the task reads `ready` (the dashboard says "Awaiting review") when it has committed. `crewplane task list` shows that state, the branch and the commit. Then, in the project directory on your own branch:
+
+```sh
+branch=$(git branch --list 'headless/implementer-T1-*' --format='%(refname:short)')
+git diff HEAD..."$branch"
+git merge --ff-only "$branch"
+crewplane agents accept --agent coordinator --task T1 --commit HEAD --text "Reviewed the diff"
+crewplane stop
+```
+
+`agents accept` records that the task is done; it must run after the merge. `--ff-only` fails if your branch has moved since the task was assigned: note your branch's commit (`git rev-parse HEAD`), rebase the task branch in its worktree (`git -C WORKTREE rebase YOUR_BRANCH`, `WORKTREE` as `crewplane task list` shows it), merge, and add `--strategy rebase --integration-base THAT_COMMIT` to `agents accept` (see [Assign and supervise](#assign-and-supervise)).
+
 ## Initialize a project
 
 Run `crewplane --project /path/to/repo init` in a non-bare Git project. This creates a `crewplane.json` policy if absent, a task directory and private shared file store. It adds private runtime directories to Git's local exclude file, as does any other command that creates the store. Existing instructions and configuration are preserved. Commit policy and task cards; never commit runtime state.

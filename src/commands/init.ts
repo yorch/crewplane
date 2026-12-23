@@ -1,6 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { defaultPolicy } from "../project.ts";
+import {
+  assignCommand,
+  coordinatorOf,
+  defaultImplementerId,
+  defaultPolicy,
+} from "../project.ts";
 import { type Invocation, output } from "./shared.ts";
 
 export async function initCommand(invocation: Invocation) {
@@ -22,6 +27,13 @@ export async function initCommand(invocation: Invocation) {
     store,
     configuration: "crewplane.json",
     running: false,
-    next: ["crewplane setup", "crewplane doctor", "crewplane start"],
+    next: [
+      `write a task card such as ${policy.tasksPath}/T1.md with a line \`Owner: ${defaultImplementerId}\``,
+      `git add crewplane.json ${policy.tasksPath} && git commit -m "Add Crewplane policy and a first task"`,
+      "crewplane setup",
+      assignCommand(coordinatorOf(policy), "T1", defaultImplementerId),
+      "crewplane doctor",
+      "crewplane start",
+    ],
   });
 }

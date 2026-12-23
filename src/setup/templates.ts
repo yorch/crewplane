@@ -8,7 +8,12 @@ import {
   type LaneHarness,
   validateHarness,
 } from "../engine/harness.ts";
-import { type ReviewerRole, validId, validTaskId } from "../project.ts";
+import {
+  defaultImplementerId,
+  type ReviewerRole,
+  validId,
+  validTaskId,
+} from "../project.ts";
 
 /** Preset role-to-harness mappings. `custom` is wizard-only. */
 export const templates = ["codex", "claude", "opencode", "mixed"] as const;
@@ -46,7 +51,7 @@ const all = (harness: Harness): RoleHarnesses => ({
 });
 
 /** Documentation-level default only; real projects name implementers in task cards. */
-export const defaultImplementerId = "implementer";
+export { defaultImplementerId };
 
 export const limitBounds = {
   maxParallel: { min: 1, max: 4, default: 2 },

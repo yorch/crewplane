@@ -19,7 +19,7 @@ bun run verify
 
 ## Use in a project
 
-New here? Follow the [quick start](docs/USAGE.md#quick-start): from a Git repository to a supervised agent.
+New here? Follow the [quick start](docs/USAGE.md#quick-start): from a Git repository to a supervised agent and its merged work.
 
 Recommended: generate the runtime configuration with the guided setup, which needs a terminal. The wizard offers to install only after you confirm the supervisor is stopped, and setup refuses that confirmation while the control state or liveness evidence says a supervisor is running. Setup records only executables that users outside your own groups cannot replace, nor any directory or link on their path (it checks owner, write bits and group membership along the whole resolved path; ACLs, mounts, attributes, capabilities and check-to-use races are not covered, `doctor` applies the same check to configured binaries and reports `BINARY_UNSAFE`, and the exact rules are in [Binary safety checks](docs/USAGE.md#binary-safety-checks)). Otherwise it can write the JSON to a file, which you install later with `configure --file` once the stop is recorded.
 
@@ -27,9 +27,12 @@ Recommended: generate the runtime configuration with the guided setup, which nee
 crewplane --project /path/to/repo init
 crewplane --project /path/to/repo setup
 crewplane --project /path/to/repo doctor
+crewplane --project /path/to/repo agents assign --agent coordinator --task T1 --owner implementer --ref HEAD --text "Do what the task card says"
 crewplane --project /path/to/repo task list
 crewplane --project /path/to/repo start
 ```
+
+`T1` stands for a task card committed in `tasks/`. An agent's finished work stays on its own branch until you merge it and record that with `agents accept`; the quick start shows how.
 
 Scripts can run `crewplane setup --non-interactive true --template codex|claude|opencode|mixed --tasks ID,ID` with flags instead (`--tasks` is required; task cards on disk never authorize tasks); see [guided setup](docs/USAGE.md#guided-setup). Writing the runtime JSON by hand remains supported:
 
