@@ -418,6 +418,18 @@ it("shows in the Control log what was asked and answered, by keyboard and on a p
     await page.keyboard.press("Enter");
     await pane.getByText("May I drop it?").waitFor();
     expect(requested).toHaveLength(1);
+    // Nothing of the narrowed row runs into the next column.
+    expect(
+      await page
+        .locator('#audit-list td[data-label="Action"] .cross-link')
+        .evaluateAll((links) =>
+          links.every(
+            (a) =>
+              a.getBoundingClientRect().right <=
+              (a.closest("td")?.getBoundingClientRect().right ?? 0),
+          ),
+        ),
+    ).toBe(true);
     const heading = (name: string) => pane.getByRole("heading", { name });
     await heading("Agent's request").waitFor();
     await heading("Operator's note").waitFor();

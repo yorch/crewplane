@@ -2197,6 +2197,10 @@ a.control-button:hover {
 .cross-link {
   font-size: 12px;
 }
+/* The link below the action would run into the next column. */
+.audit-table td[data-label="Action"] .cross-link {
+  white-space: normal;
+}
 .detail-outcome {
   margin: 6px 0 10px;
   padding: 8px 10px;

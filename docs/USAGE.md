@@ -716,11 +716,11 @@ CLI run failed (exit code 7); see failure-logs/RUN_ID.log in the control directo
 
 ### What was asked and answered
 
-Every approval or denial that took effect is kept, whether it came from `crewplane resolve` or the dashboard. In the dashboard's Control log, filter by agent and open the decision: it shows the agent's request, the answer, your note, the agent, task, run, time and where the answer came from. A read-only dashboard shows it too, so anyone with its URL can read it. No CLI command prints the request or the note.
+Every approval or denial that took effect is kept, whether it came from `crewplane resolve` or the dashboard. In the dashboard's Control log, filter by agent and open the decision: it shows the agent's request, the answer, your note, the agent, task, run, time and where the answer came from. A read-only dashboard shows it too, so anyone with its URL can read it. No CLI command prints this history.
 
 - **Where.** One file per decision in `decisions/` in the control directory (`crewplane doctor` prints its path as `controlDirectory`), readable only by your user account and never in the project. **It may contain secrets** if you or the agent wrote any: put none in a note.
 - **How much.** The newest 500 decisions, and at most 16 KiB each of the request and the note; a longer text is marked as cut. The supervisor removes older ones when it starts and after each decision, so they stay while it is stopped.
-- **Deleting.** Delete single files or the whole `decisions/` folder, also while the supervisor runs: it creates the folder again when needed and decides nothing from it. The Control log then says that the request and the note are not recorded; the command itself stays listed.
+- **Deleting.** Delete single files or the whole `decisions/` folder, also while the supervisor runs: it creates the folder again when needed and decides nothing from it. The Control log then says that the request and the note are not recorded; the command itself stays listed. The texts can also remain where they were before: the request in the last run results (`runs/` in the control directory), the note in the prompt your harness stored in its own session files.
 - **What is missing.** Answers that were refused, out of date or not applied are not kept. Neither are those recorded by a Crewplane version before this one. If a file cannot be written, the decision still takes effect; the supervisor's terminal and the Control log say that records may be missing.
 
 `crewplane recover` and `crewplane migrate --rebind` leave the files alone. After `recover` replaced a damaged `state.json`, the Control log starts anew, so earlier decisions are no longer listed there; their files stay in `decisions/` until newer ones replace them.

@@ -188,8 +188,6 @@ function decisionNodes(entry, model) {
       ["Answer", answerText(decision)],
       ["Agent", decision.lane],
       ["Task", decision.task, "None: the agent's own coordination"],
-      ["Run that asked", decision.run && el("code", decision.run, "mono")],
-      ["Pause id", decision.pauseId && el("code", decision.pauseId, "mono")],
     ]),
     keptBlock(
       decision.advisory ? "Review findings" : "Agent's request",
@@ -205,6 +203,10 @@ function decisionNodes(entry, model) {
       "audit-note-text",
       "The note was empty.",
     ),
+    fields([
+      ["Run that asked", decision.run && el("code", decision.run, "mono")],
+      ["Pause id", decision.pauseId && el("code", decision.pauseId, "mono")],
+    ]),
   ];
 }
 
