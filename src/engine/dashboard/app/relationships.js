@@ -40,10 +40,11 @@ export function renderRelationships() {
             fraction(coverage.messagesIncluded, coverage.messagesTotal),
           ],
         ];
+  const shown = rows
+    .filter(([, total]) => total !== 0)
+    .map(([label, , value]) => [label, value, "Not reported"]);
   const list = fields(
-    rows
-      .filter(([, total]) => total !== 0)
-      .map(([label, , value]) => [label, value, "Not reported"]),
+    shown.length ? shown : [["Assigned tasks", "None yet"]],
     "fields-inline",
   );
   $("graph-coverage").replaceChildren(...list.children);
