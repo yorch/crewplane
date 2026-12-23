@@ -290,17 +290,24 @@ function renderNote(loadedCount, filtered) {
     lines.push(
       `${unlisted} older open ${unlisted === 1 ? "question is" : "questions are"} counted but not listed (${store.data.unanswered.length + pagedOpen(store.data, store.openOlder).length} are shown).`,
     );
-  if (store.openOlder.error) lines.push(store.openOlder.error);
   lines.push(...unreadableNotes(store.data));
   if (filtered && window)
     lines.push(
       "Search and filters apply only to the messages loaded here, not the whole board.",
     );
-  if (store.older.error) lines.push(store.older.error);
-  else if (store.older.notice) lines.push(store.older.notice);
   note.hidden = !lines.length;
   const text = lines.join(" ");
   if (note.textContent !== text) note.textContent = text;
+  // Only the answer to a "Load older" is announced: the counts above change
+  // with every message, and a live region would read all of them out each time.
+  const notice = [
+    store.openOlder.error,
+    store.older.error || store.older.notice,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if ($("messages-notice").textContent !== notice)
+    $("messages-notice").textContent = notice;
 }
 function renderMessageList(index, list) {
   const params = store.route.params;

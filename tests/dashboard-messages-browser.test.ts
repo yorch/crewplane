@@ -326,9 +326,11 @@ it("says honestly how much is loaded, loads older messages and keeps selection a
   expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
   expect(await page.evaluate(() => window.location.hash)).toBe(selected);
   expect(await page.locator(".message-row.is-selected").count()).toBe(1);
-  expect(await page.locator("#messages-note").textContent()).toContain(
+  // Only the answer to the button is in the live region, not the counts.
+  expect(await page.locator("#messages-notice").textContent()).toBe(
     "Loaded 100 older messages.",
   );
+  expect(await page.locator("#messages-note").getAttribute("role")).toBeNull();
   expect(await page.locator("#message-count").textContent()).toBe(
     String(total),
   );
@@ -352,11 +354,11 @@ it("a busy server (503 with Retry-After) is retried instead of failing at once",
   await revealLoadOlder(page);
   await page.locator("#messages-load-older").click();
   await page
-    .locator("#messages-note", { hasText: "Loaded 100 older messages." })
+    .locator("#messages-notice", { hasText: "Loaded 100 older messages." })
     .waitFor();
   expect(refused).toBe(2);
   expect(requests.filter((r) => r.includes("before=")).length).toBe(2);
-  expect(await page.locator("#messages-note").textContent()).not.toContain(
+  expect(await page.locator("#messages-notice").textContent()).not.toContain(
     "Could not load",
   );
   // The refused attempt is the browser's own console line for a 503.
@@ -382,7 +384,7 @@ it("caps loaded history with a clear message", async () => {
           if (
             (label() !== before && !label().startsWith("Loading")) ||
             document
-              .querySelector("#messages-note")
+              .querySelector("#messages-notice")
               ?.textContent?.includes("Could not") ||
             Date.now() > end
           )
