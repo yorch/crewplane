@@ -309,6 +309,25 @@ function renderNote(loadedCount, filtered) {
   if ($("messages-notice").textContent !== notice)
     $("messages-notice").textContent = notice;
 }
+/**
+ * What a search or filter found. Empty without one, so new messages alone say
+ * nothing; rewritten only when the words change, so a poll is silent.
+ */
+function renderResult(count, { filtered, showOpen }) {
+  const noun = showOpen
+    ? `open ${count === 1 ? "question" : "questions"}`
+    : count === 1
+      ? "message"
+      : "messages";
+  const text =
+    filtered && !store.partial
+      ? count
+        ? `${count} ${noun} found`
+        : `No ${noun} found`
+      : "";
+  if ($("message-result").textContent !== text)
+    $("message-result").textContent = text;
+}
 function renderMessageList(index, list) {
   const params = store.route.params;
   const limitKey = JSON.stringify([params.q, params.agent, params.phase]);
@@ -333,6 +352,10 @@ function renderMessageList(index, list) {
     filtered ? messages.length : totalCount(store.data),
   );
   renderNote(list.length, filtered);
+  renderResult(showOpen ? questions.length : messages.length, {
+    filtered,
+    showOpen,
+  });
   $("messages-open").setAttribute("aria-pressed", String(showOpen));
   $("messages-all").setAttribute("aria-pressed", String(!showOpen));
   $("questions").hidden = !showOpen;

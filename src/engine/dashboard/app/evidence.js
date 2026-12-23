@@ -580,6 +580,11 @@ function ensureLightbox() {
       stepTo(event.key === "ArrowLeft" ? -1 : 1);
     }
   });
+  // Stays in the dialog across repaints, so a change of artifact is read out.
+  const position = el("p", undefined, "sr-only");
+  position.id = "lightbox-position";
+  position.setAttribute("role", "status");
+  lightbox.append(position);
   document.body.append(lightbox);
   return lightbox;
 }
@@ -774,6 +779,22 @@ function lightboxContent(artifact) {
   return nodes;
 }
 
+/** Replaces what the lightbox shows, leaving its live region in place. */
+function fillLightbox(dialog, nodes) {
+  const position = $("lightbox-position");
+  for (const child of [...dialog.children])
+    if (child !== position) child.remove();
+  position.before(...nodes);
+}
+
+/** "2 of 6, interaction · dashboard", for whoever cannot see which one it is. */
+function positionText(id) {
+  const at = gallery.artifacts.findIndex((item) => item.id === id);
+  if (at < 0) return "";
+  const { scenario, route } = gallery.artifacts[at];
+  return `${at + 1} of ${gallery.artifacts.length}, ${[scenario, route].filter(Boolean).join(" · ")}`;
+}
+
 function paintLightbox() {
   const id = store.route.params.artifact;
   if (store.route.view !== "evidence" || !id) return;
@@ -798,6 +819,7 @@ function paintLightbox() {
   const focusKey = dialog.contains(previous)
     ? previous.dataset?.focusKey
     : null;
+  const moved = !firstOpen && Boolean(shownId) && shownId !== id;
   if (shownId && shownId !== id) cache.unpin(shownId);
   shownId = id;
   if (!dialog.open) {
@@ -815,7 +837,7 @@ function paintLightbox() {
     const close = link(closeHref(), "Close", "control-button");
     close.dataset.focusKey = "lightbox-close";
     close.setAttribute("aria-label", "Close larger view");
-    dialog.replaceChildren(
+    fillLightbox(dialog, [
       title,
       missing
         ? loadingNote("Looking for this artifact…")
@@ -827,11 +849,11 @@ function paintLightbox() {
             "media-warning",
           ),
       close,
-    );
+    ]);
   } else {
     // A pinned preview is never evicted, so the open item stays loaded.
     cache.pin(id);
-    dialog.replaceChildren(...lightboxContent(artifact));
+    fillLightbox(dialog, lightboxContent(artifact));
     if (loadPolicy(artifact) === "auto" && stateOf(id).status === "idle")
       loadBlob(artifact);
   }
@@ -842,6 +864,9 @@ function paintLightbox() {
       )) ||
     dialog.querySelector("#lightbox-title");
   if (firstOpen || focusKey) target?.focus({ preventScroll: true });
+  const position = $("lightbox-position");
+  if (firstOpen) position.textContent = "";
+  else if (moved) position.textContent = positionText(id);
 }
 function closeLightbox() {
   if (lightbox?.open) lightbox.close();
