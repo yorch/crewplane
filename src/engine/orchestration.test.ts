@@ -1006,3 +1006,64 @@ it("keeps a reviewer paused for a task that it reviews and never owns", () => {
     )?.reason,
   ).toBe("FAILURE_PAUSED");
 });
+it("isolates a task with a malformed reported state while other tasks keep scheduling", () => {
+  // "accepted" in a status is a claim that only the coordinator's record can make.
+  for (const bad of ["done", "accepted", 7, { state: "ready" }]) {
+    const broken = task("P1-01", "B", "working");
+    must(broken.live.status).state = bad as string;
+    const dependent = task("P1-02", "C");
+    Object.assign(dependent.live, {
+      scheduling: {
+        version: 1,
+        priority: "normal",
+        dependsOn: [{ taskId: "P1-01", require: "accepted", commit: null }],
+        reviewOf: null,
+        enqueuedAt: now - 1000,
+        updatedBy: "coordinator",
+      },
+    });
+    const r = evaluateOrchestration(
+      board([broken, dependent, task("P1-03", "D")]),
+      state(),
+      {
+        ...config,
+        lanes: { ...config.lanes, D: { enabled: true } },
+      },
+      now,
+    );
+    expect(r.invalidSchedulingTaskIds).toEqual(["P1-01"]);
+    expect(
+      Object.fromEntries(r.queue.queue.map((q) => [q.taskId, q.reason])),
+    ).toMatchObject({
+      "P1-01": "INVALID_TASK_STATUS",
+      "P1-02": "DEPENDENCY_WAITING",
+      "P1-03": "SELECTED",
+    });
+  }
+});
+it("treats a malformed accepted commit as absent instead of faulting scheduling", () => {
+  const accepted = task("P1-01");
+  Object.assign(accepted.live, { accepted: { commit: { sha: 1 } } });
+  const next = task("P1-02", "C");
+  Object.assign(next.live, {
+    scheduling: {
+      version: 1,
+      priority: "normal",
+      dependsOn: [
+        { taskId: "P1-01", require: "accepted", commit: "a".repeat(40) },
+      ],
+      reviewOf: null,
+      enqueuedAt: now - 1000,
+      updatedBy: "coordinator",
+    },
+  });
+  const r = evaluateOrchestration(
+    board([accepted, next]),
+    state(),
+    config,
+    now,
+  );
+  expect(r.queue.queue.find((q) => q.taskId === "P1-02")?.reason).toBe(
+    "DEPENDENCY_WAITING",
+  );
+});

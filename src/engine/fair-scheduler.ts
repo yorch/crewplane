@@ -84,6 +84,7 @@ export type ScheduleReason =
   | "DEPENDENCY_MISSING"
   | "DEPENDENCY_WAITING"
   | "INVALID_SCHEDULING_METADATA"
+  | "INVALID_TASK_STATUS"
   | "SCHEDULE_INPUT_OVERFLOW";
 export interface ScheduleEntry {
   key: string;

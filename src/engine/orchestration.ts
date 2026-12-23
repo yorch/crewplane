@@ -139,21 +139,37 @@ export function evaluateOrchestration(
     /^[A-Za-z0-9][A-Za-z0-9:_./-]{0,199}$/.test(value)
       ? value
       : null;
-  // A task whose scheduling metadata is invalid is isolated (unschedulable), never allowed to fail the whole evaluation.
-  const invalidScheduling = new Set<string>();
-  for (const t of board.tasks)
-    if (t.live && needed.has(t.id) && !validMetadata(t.live.scheduling ?? null))
-      invalidScheduling.add(t.id);
+  // A task whose scheduling metadata or reported state is invalid is isolated
+  // (unschedulable), never allowed to fail the whole evaluation. Only the
+  // coordinator's record accepts a task, so a status saying so is invalid too.
+  const invalidScheduling = new Map<
+    string,
+    "INVALID_SCHEDULING_METADATA" | "INVALID_TASK_STATUS"
+  >();
+  for (const t of board.tasks) {
+    if (!t.live || !needed.has(t.id)) continue;
+    if (!validMetadata(t.live.scheduling ?? null))
+      invalidScheduling.set(t.id, "INVALID_SCHEDULING_METADATA");
+    else if (
+      !t.live.accepted &&
+      !["assigned", "working", "blocked", "ready"].includes(
+        t.live.status?.state ?? "assigned",
+      )
+    )
+      invalidScheduling.set(t.id, "INVALID_TASK_STATUS");
+  }
   const tasks: ScheduleTask[] = board.tasks
     .filter((t) => t.live && needed.has(t.id))
     .map((t) => ({
       id: t.id,
       state: t.live?.accepted
         ? "accepted"
-        : ((t.live?.status?.state ?? "assigned") as ScheduleTask["state"]),
+        : invalidScheduling.has(t.id)
+          ? "assigned"
+          : ((t.live?.status?.state ?? "assigned") as ScheduleTask["state"]),
       readyCommit: commitId(t.live?.status?.commit),
-      acceptedCommit: t.live?.accepted?.commit ?? null,
-      acceptedSourceCommit: t.live?.accepted?.sourceCommit ?? null,
+      acceptedCommit: commitId(t.live?.accepted?.commit),
+      acceptedSourceCommit: commitId(t.live?.accepted?.sourceCommit),
       metadata: invalidScheduling.has(t.id)
         ? null
         : (t.live?.scheduling ?? null),
@@ -629,7 +645,9 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "INVALID_SCHEDULING_METADATA" as const,
+      reason:
+        invalidScheduling.get(candidate.taskId) ??
+        ("INVALID_SCHEDULING_METADATA" as const),
       position: null,
       components: {
         priority: 0,
@@ -661,7 +679,7 @@ export function evaluateOrchestration(
   return {
     work: result.selected.flatMap((key) => works.filter((w) => w.key === key)),
     queue: result,
-    invalidSchedulingTaskIds: [...invalidScheduling].sort(),
+    invalidSchedulingTaskIds: [...invalidScheduling.keys()].sort(),
     planning: planningId
       ? {
           event: planningId,

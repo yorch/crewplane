@@ -161,6 +161,7 @@ it("never calls a blocked task queued", () => {
   for (const reason of [
     "PATH_OVERLAP",
     "INVALID_SCHEDULING_METADATA",
+    "INVALID_TASK_STATUS",
     "FAILURE_PAUSED",
     "TASK_MISSING",
     "LANE_HELD",

@@ -45,6 +45,8 @@ const labels: Record<ScheduleReason, string | null> = {
     "Scheduling window exceeded; task remains blocked with dependencies preserved",
   INVALID_SCHEDULING_METADATA:
     "Scheduling metadata is invalid; the coordinator must publish it again",
+  INVALID_TASK_STATUS:
+    "The task's status record is invalid; its owner must report the state again with agents status",
   DEPENDENCY_WAITING: "Waiting for explicit task dependencies",
   DEPENDENCY_CYCLE: "Dependency cycle requires coordinator correction",
   DEPENDENCY_MISSING: "Missing dependency metadata",
