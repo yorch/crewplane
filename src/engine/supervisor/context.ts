@@ -4,6 +4,7 @@ import type { Config, State } from "../../contracts.ts";
 import type { publishJson } from "../../io.ts";
 import type { probeProcess } from "../../liveness.ts";
 import type { createHistoryWriter } from "../control-history.ts";
+import type { createDecisionWriter } from "../decision-history.ts";
 
 export type Board = Awaited<ReturnType<typeof snapshot>>;
 
@@ -21,6 +22,8 @@ export interface ServeOptions {
   probe?: typeof probeProcess;
   /** Control history file limits and filesystem seam (tests inject failures and small bounds). */
   controlHistory?: Parameters<typeof createHistoryWriter>[1];
+  /** The same for the decision history. */
+  decisionHistory?: Parameters<typeof createDecisionWriter>[1];
 }
 
 /**
@@ -43,6 +46,7 @@ export interface Supervisor {
   readonly probe: typeof probeProcess;
   readonly readBoard: typeof snapshot;
   readonly history: ReturnType<typeof createHistoryWriter>;
+  readonly decisions: ReturnType<typeof createDecisionWriter>;
   /** Changed in place, never replaced; persisted by `save`. */
   readonly state: State;
   /** The last valid configuration; replaced by a reload. */

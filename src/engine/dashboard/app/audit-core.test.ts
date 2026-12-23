@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  answerText,
   distinct,
   emptyLog,
   entryLinks,
@@ -7,12 +8,14 @@ import {
   FETCH,
   filterEntries,
   HISTORY_MIN,
+  isDecision,
   KEEP,
   laneChoices,
   logPath,
   logWasReset,
   mergeLog,
   mergeOlder,
+  missingDecision,
   needsAttention,
   olderPath,
   outcomeCounts,
@@ -622,4 +625,41 @@ it("mentions skipped entries and an unknown-versus-unsafe history", () => {
       },
     }),
   ).toMatch(/could not be read safely/);
+});
+
+it("finds decisions by agent, names the answer and explains a missing record", () => {
+  const decision = {
+    ...{ seq: 2, action: "resolve", scope: "task", target: "T1" },
+    ...{ outcome: "applied", lane: "builder", task: "T1" },
+  };
+  const older = { ...decision, seq: 1, lane: null };
+  expect(
+    filterEntries([older, decision], { lane: "builder" }).map(
+      (e: { seq: number }) => e.seq,
+    ),
+  ).toEqual([2]);
+  expect(isDecision(decision)).toBe(true);
+  expect(isDecision({ ...decision, outcome: "stale" })).toBe(false);
+  expect(isDecision({ ...decision, action: "nudge" })).toBe(false);
+  expect(answerText({ answer: "deny", reason: "DENIED" })).toBe("Denied");
+  expect(answerText({ answer: "approve", reason: "APPROVED" })).toBe(
+    "Approved",
+  );
+  expect(answerText({ answer: "approve", reason: "FINDINGS_TAKEN_OVER" })).toBe(
+    "Findings taken over",
+  );
+  const model = mergeLog(
+    emptyLog(),
+    { available: true, entries: [older], decisions: { limit: 7, failures: 2 } },
+    { replace: true },
+  );
+  expect(missingDecision("absent", decision, model)).toContain("newest 7");
+  expect(missingDecision("absent", decision, model)).not.toContain("older");
+  expect(missingDecision("absent", older, model)).toContain("older Crewplane");
+  expect(missingDecision("unreadable", decision, model)).toContain(
+    "could not be read safely",
+  );
+  expect(retentionNote(model)).toContain(
+    "The decision history could not be updated 2 times",
+  );
 });

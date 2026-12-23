@@ -107,6 +107,7 @@ const routes = [
   "/api/evidence/artifacts",
   "/api/evidence/count",
   "/api/control-log?before=5",
+  "/api/control-log/decision",
   "/api/messages",
 ];
 
@@ -462,7 +463,104 @@ describe("GET /api/config", () => {
   });
 });
 
+describe("GET /api/control-log/decision", () => {
+  const id = "00000000-0000-4000-8000-0000000000aa";
+  const folder = () => join(controlDir, "decisions");
+  const path = `/api/control-log/decision?id=${id}`;
+  it("returns one record as an allowlisted, sanitized projection", async () => {
+    expect((await json(path)).body).toEqual({
+      version: 1,
+      id,
+      status: "absent",
+      decision: null,
+    });
+    mkdirSync(folder(), { recursive: true, mode: 0o700 });
+    writeControl(`decisions/${id}.json`, {
+      version: 1,
+      id,
+      at: "2026-11-08T12:00:00.000Z",
+      issuer: "cli",
+      lane: "buil\u0007der",
+      task: "CP-1",
+      runId: "1794100000001-00000000-0000-4000-8000-000000000001",
+      pauseId: "00000000-0000-4000-8000-0000000000d1",
+      resolution: "deny",
+      code: "DENIED",
+      question: { text: "<b>x</b>\n\u202Ey", cut: true, extra: secretValue },
+      note: { text: "no\u200B", cut: false },
+      environment: secretValue,
+    });
+    const { status, body } = await json(path);
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      version: 1,
+      id,
+      status: "recorded",
+      decision: {
+        at: "2026-11-08T12:00:00.000Z",
+        issuer: "cli",
+        lane: "buil der",
+        task: "CP-1",
+        run: "1794100000001-00000000-0000-4000-8000-000000000001",
+        pauseId: "00000000-0000-4000-8000-0000000000d1",
+        answer: "deny",
+        reason: "DENIED",
+        advisory: false,
+        question: { text: "<b>x</b>\ny", cut: true },
+        note: { text: "no", cut: false },
+      },
+    });
+    rmSync(join(folder(), `${id}.json`));
+    symlinkSync(join(controlDir, "state.json"), join(folder(), `${id}.json`));
+    expect((await json(path)).body).toMatchObject({
+      status: "unreadable",
+      decision: null,
+    });
+    rmSync(folder(), { recursive: true });
+  });
+  it("takes exactly one id and never echoes a bad one", async () => {
+    for (const query of [
+      "",
+      "?id=",
+      "?id=../state",
+      `?id=${id}&id=${id}`,
+      `?id=${id}&x=1`,
+      `?id=${id.toUpperCase()}`,
+    ]) {
+      const response = await get(`/api/control-log/decision${query}`);
+      expect(response.status, query).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "Invalid decision request",
+      });
+    }
+    const post = await fetch(`${url}${path}`, {
+      method: "POST",
+      headers: auth,
+    });
+    expect(post.status).toBe(405);
+  });
+});
+
 describe("GET /api/control-log", () => {
+  it("names the agent of a task's command, and none for an older entry", async () => {
+    const task = { action: "resolve", scope: "task", target: "CP-1" };
+    writeControl("state.json", {
+      version: 2,
+      running: true,
+      controlSeq: 2,
+      controlLog: [
+        entry(1, { ...task, code: "APPROVED" }),
+        entry(2, { ...task, code: "APPROVED", lane: "builder" }),
+      ],
+      decisionHistory: { failures: 3 },
+    });
+    const { body } = await json("/api/control-log");
+    expect(body.entries.map((e: { lane: unknown }) => e.lane)).toEqual([
+      null,
+      "builder",
+    ]);
+    expect(body.decisions).toEqual({ limit: 500, failures: 3 });
+  });
   const entry = (seq: number, extra: Record<string, unknown> = {}) => ({
     id: `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`,
     seq,

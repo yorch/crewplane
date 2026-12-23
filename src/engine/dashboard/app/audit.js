@@ -5,13 +5,16 @@
 // explained in plain language where known and shown raw (as text) otherwise.
 
 import {
+  answerText,
   distinct,
   entryLinks,
   explainReason,
   filterEntries,
   HISTORY_MIN,
+  isDecision,
   KEEP,
   laneChoices,
+  missingDecision,
   needsAttention,
   outcomeCounts,
   outcomeInfo,
@@ -20,7 +23,16 @@ import {
   scopeLabel,
   seqStanding,
 } from "./audit-core.js";
-import { loadOlderLog, logResource, lookedUp, lookUpCommand } from "./aux.js";
+import {
+  decisionShown,
+  forgetDecision,
+  loadDecision,
+  loadOlderLog,
+  logResource,
+  lookedUp,
+  lookUpCommand,
+  recheckDecision,
+} from "./aux.js";
 import { badge } from "./badges.js";
 import {
   closeLink,
@@ -38,6 +50,11 @@ import { timeEl } from "./time.js";
 import { errorPanel, loadingNote, staleNote } from "./view-parts.js";
 
 const retry = () => logResource.load({ force: true });
+/** After a click on a button that the next render removes: keep the focus in the pane. */
+function redrawDetail() {
+  $("audit-detail-title")?.focus();
+  logResource.setData(logResource.state.data);
+}
 const view = {
   follow: true,
   frozenAt: null,
@@ -96,15 +113,119 @@ const outcomeBadge = (entry) => {
   return badge(info.label, info.tone);
 };
 
+const detailHref = (entry) =>
+  hrefFor("audit", { ...store.route.params, seq: String(entry.seq) });
+const decisionCell = (entry) => {
+  const cell = el("div", undefined, "target-cell");
+  const read = link(detailHref(entry), "Question and note", "cross-link");
+  read.dataset.focusKey = `audit-decision:${entry.seq}`;
+  // The command number in the row's first cell says the same to a reader.
+  read.setAttribute("aria-label", `Question and note of decision ${entry.seq}`);
+  cell.append(el("span", entry.action), read);
+  return cell;
+};
+
+/** One kept text, as text only: it was written by an agent or an operator. */
+function keptBlock(label, kept, key, none) {
+  const box = el("div", undefined, "agent-request");
+  box.append(el("h3", label, "agent-request-label"));
+  if (!kept?.text) {
+    box.append(el("p", none, "note"));
+    return box;
+  }
+  const text = el("p", kept.text, "agent-request-text");
+  text.dataset.scrollKey = key;
+  // Long text scrolls inside its box, so the keyboard must be able to reach it.
+  if (kept.text.length > 400 || /(\n.*){8}/.test(kept.text)) {
+    text.tabIndex = 0;
+    text.setAttribute("role", "group");
+    text.setAttribute("aria-label", label);
+    text.dataset.focusKey = key;
+  }
+  box.append(text);
+  if (kept.cut)
+    box.append(
+      el("p", "This text was longer than 16 KiB and was cut here.", "note"),
+    );
+  return box;
+}
+
+/** What was asked and answered, read when the details of a decision open. */
+function decisionNodes(entry, model) {
+  if (entry.action !== "resolve") return [];
+  if (!isDecision(entry))
+    return [
+      el(
+        "p",
+        "This answer was not applied, so no agent got it and its text was not kept.",
+        "note",
+      ),
+    ];
+  if (!entry.id)
+    return [el("p", missingDecision("absent", entry, model), "note")];
+  const { status, decision, message } = decisionShown();
+  if (status === "error") {
+    const failed = el(
+      "p",
+      `The question and note could not be read. ${message ?? ""}`,
+      "note",
+    );
+    const again = el("button", "Try again", "text-button");
+    again.type = "button";
+    again.dataset.focusKey = "audit-decision-retry";
+    again.addEventListener("click", () => {
+      loadDecision(entry.id);
+      redrawDetail();
+    });
+    return [failed, again];
+  }
+  if (!decision)
+    return [
+      el(
+        "p",
+        status === "loading"
+          ? "Reading the question and note…"
+          : missingDecision(status, entry, model),
+        "note",
+      ),
+    ];
+  return [
+    fields([
+      ["Answer", answerText(decision)],
+      ["Agent", decision.lane],
+      ["Task", decision.task, "None: the agent's own coordination"],
+    ]),
+    keptBlock(
+      decision.advisory ? "Review findings" : "Agent's request",
+      decision.question,
+      "audit-question",
+      decision.question
+        ? "The agent gave no details."
+        : "Not recorded: the supervisor ended before it could save the request.",
+    ),
+    keptBlock(
+      "Operator's note",
+      decision.note,
+      "audit-note-text",
+      "The note was empty.",
+    ),
+    fields([
+      ["Run that asked", decision.run && el("code", decision.run, "mono")],
+      ["Pause id", decision.pauseId && el("code", decision.pauseId, "mono")],
+    ]),
+  ];
+}
+
 function entryRow(entry) {
   const selected = store.route.params.seq === String(entry.seq);
-  const open = link(
-    hrefFor("audit", { ...store.route.params, seq: String(entry.seq) }),
-    `#${entry.seq}`,
-    "agent-name mono",
-  );
+  const open = link(detailHref(entry), `#${entry.seq}`, "agent-name mono");
   open.dataset.focusKey = `audit:${entry.seq}`;
-  open.setAttribute("aria-label", `Open command ${entry.seq}`);
+  open.setAttribute(
+    "aria-label",
+    isDecision(entry)
+      ? `Open decision ${entry.seq}: question, answer and note`
+      : `Open command ${entry.seq}`,
+  );
   if (selected) open.setAttribute("aria-current", "true");
   return {
     key: String(entry.seq),
@@ -114,7 +235,7 @@ function entryRow(entry) {
       open,
       entry.at ? timeEl(entry.at) : null,
       entry.issuer,
-      entry.action,
+      isDecision(entry) ? decisionCell(entry) : entry.action,
       targetCell(entry),
       outcomeBadge(entry),
       reasonCell(entry),
@@ -167,8 +288,11 @@ function detailPane(model) {
   const shown =
     (seq && model?.entries.find((c) => String(c.seq) === seq)) ||
     (looked?.status === "found" ? looked.entry : null);
+  if (!shown || !isDecision(shown)) forgetDecision();
+  else if (shown.id && decisionShown().id !== shown.id) loadDecision(shown.id);
   const key = JSON.stringify([
     seq,
+    decisionShown().status,
     Boolean(model),
     shown ?? null,
     standing,
@@ -205,7 +329,7 @@ function detailPane(model) {
         again.addEventListener("click", () => {
           lookUpCommand(number, true);
           view.detailKey = null;
-          renderAudit();
+          redrawDetail();
         });
         body.append(again);
       } else
@@ -268,6 +392,7 @@ function detailPane(model) {
       ["Command id", entry.id ? el("code", entry.id, "mono") : null],
     ]),
   ];
+  nodes.splice(3, 0, ...decisionNodes(entry, model));
   if (links.children.length) nodes.push(links);
   if (entry.outcome === "stale")
     nodes.push(
@@ -475,5 +600,6 @@ export function renderAudit() {
 }
 
 export function openAudit() {
+  recheckDecision();
   logResource.load({ force: true });
 }

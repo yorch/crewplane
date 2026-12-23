@@ -14,8 +14,12 @@ import {
 } from "../run-ownership.ts";
 import { type Invocation, optional, output } from "./shared.ts";
 
-/** Controls no supervisor has consumed yet, oldest first. */
-async function pendingControls(directory: string) {
+/**
+ * Controls no supervisor has consumed yet, oldest first. After a fault the file
+ * of a consumed command can stay in the queue until the next start.
+ */
+async function pendingControls(directory: string, state: State | null) {
+  const consumed = new Set(state?.commands);
   const pending: Array<{
     id: string;
     action: string;
@@ -24,7 +28,7 @@ async function pendingControls(directory: string) {
   }> = [];
   try {
     for (const file of await readdir(join(directory, "commands"))) {
-      if (!/^[a-f0-9-]{36}\.json$/.test(file)) continue;
+      if (!/^[a-f0-9-]{36}\.json$/.test(file) || consumed.has(file)) continue;
       const id = file.slice(0, -5);
       try {
         const raw = JSON.parse(
@@ -152,7 +156,7 @@ export async function statusCommand(invocation: Invocation) {
       console.error(`crewplane: ${printablePath(doubt)}`);
   const cleanups = unconfirmedCleanups(Object.values(state?.records ?? {}));
   for (const run of cleanups) console.error(`crewplane: ${cleanupNotice(run)}`);
-  const pending = await pendingControls(directory);
+  const pending = await pendingControls(directory, state);
   let unverifiedLegacy: unknown;
   if (unverifiedLegacyDirectory)
     unverifiedLegacy = {

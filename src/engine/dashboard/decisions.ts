@@ -1,5 +1,6 @@
 import type { State } from "../../contracts.ts";
 import { validTaskId } from "../../project.ts";
+import { plainText } from "../decision-history.ts";
 import { isAdvisoryRun } from "../harness.ts";
 import { cutText, detach } from "./message-window.ts";
 
@@ -7,10 +8,6 @@ import { cutText, detach } from "./message-window.ts";
 export const maxQuestionChars = 2000;
 const maxDecisions = 100;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// Control and format characters (bidi overrides, zero-width and tag characters
-// included) could make the text read differently from what it says. Tab and
-// newline stay, and so do the joiners some scripts need.
-const hidden = /(?![\t\n\u200C\u200D])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 export interface PendingDecision {
   lane: string;
@@ -66,10 +63,7 @@ export function pendingDecisions(
       .sort((a, b) => Number(settled(a)) - Number(settled(b)))
       .slice(0, maxDecisions)
       .map((r) => {
-        const text =
-          typeof r.summary === "string"
-            ? r.summary.replace(hidden, "").trim()
-            : "";
+        const text = typeof r.summary === "string" ? plainText(r.summary) : "";
         // detach also replaces unpaired surrogates.
         const question = detach(cutText(text, maxQuestionChars));
         return {

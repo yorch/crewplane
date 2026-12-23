@@ -116,8 +116,55 @@ export function lookUpCommand(seq, force = false) {
   });
 }
 
+/**
+ * What was asked and answered for the one decision on screen, read by command
+ * id when its details open and forgotten when they close.
+ */
+let decided = { id: null, status: "idle", decision: null, message: null };
+export const decisionShown = () => decided;
+export function forgetDecision() {
+  decided = { id: null, status: "idle", decision: null, message: null };
+}
+/**
+ * Reads one decision; `decisionShown()` then holds it. Never throws. `again`
+ * keeps the earlier answer on screen until the new one is there.
+ */
+export async function loadDecision(id, { again = false } = {}) {
+  const mine = {
+    ...{ id, status: "loading", decision: null, message: null },
+    ...(again ? decided : {}),
+  };
+  decided = mine;
+  let answer;
+  try {
+    const body = await readJson(`/api/control-log/decision?id=${id}`);
+    answer = {
+      ...mine,
+      status: body?.decision ? "recorded" : (body?.status ?? "unreadable"),
+      decision: body?.decision ?? null,
+    };
+  } catch (error) {
+    answer = { ...mine, status: "error", message: error?.message ?? null };
+  }
+  // Other details were opened meanwhile.
+  if (decided !== mine) return;
+  decided = answer;
+  logResource.setData(log);
+  // The supervisor publishes the outcome just before it writes the record.
+  if (!again && answer.status === "absent")
+    setTimeout(() => {
+      if (decided === answer) recheckDecision();
+    }, 3000);
+}
+/** A record that was missing may have been written since: look again. */
+export function recheckDecision() {
+  if (decided.status === "absent" || decided.status === "unreadable")
+    loadDecision(decided.id, { again: true });
+}
+
 /** Called when a snapshot with new content was applied. */
 export function refreshAux() {
+  recheckDecision();
   for (const resource of [configResource, logResource]) {
     if (resource.state.status === "idle") resource.load();
     else resource.schedule();

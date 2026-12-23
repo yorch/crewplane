@@ -26,7 +26,7 @@ The board (tasks, messages, evidence, traces) lives in the project store; the su
 
 One writer per agent/workspace; overlap checks across declared scopes; frozen submissions can await review while disjoint work proceeds. Corrections return to the author with exact revision identity. Review is not integration acceptance. Completion persistence, trace settlement and child cleanup precede lease release. Shutdown and crash recovery must not duplicate native sessions. Watchdog observes independently and cannot silently restart, retry, raise budgets or lift holds.
 
-`src/engine/supervisor.ts` composes the supervisor: it takes the lease, runs the loop and releases the lease last. Its parts are in `src/engine/supervisor/` and share one explicit `Supervisor` value, never module state. The persistence order is: state before its command file is removed (`commands.ts`), ownership record before `spawn` (`launch.ts`), outcome before the run's ownership is released (`supervise.ts`, `settle.ts`), final state before the lease (`supervisor.ts`).
+`src/engine/supervisor.ts` composes the supervisor: it takes the lease, runs the loop and releases the lease last. Its parts are in `src/engine/supervisor/` and share one explicit `Supervisor` value, never module state. The persistence order is: state, then the best-effort histories, before its command file is removed (`commands.ts`), ownership record before `spawn` (`launch.ts`), outcome before the run's ownership is released (`supervise.ts`, `settle.ts`), final state before the lease (`supervisor.ts`).
 
 ## Compatibility proof
 

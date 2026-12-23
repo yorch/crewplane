@@ -2191,11 +2191,19 @@ a.control-button:hover {
 .reason-text {
   font-size: 12px;
 }
+/* The open details say it in full; here it would be one word per line. */
+.split.has-detail .audit-table .reason-text {
+  display: none;
+}
 .target-name {
   overflow-wrap: anywhere;
 }
 .cross-link {
   font-size: 12px;
+}
+/* The link below the action would run into the next column. */
+.audit-table td[data-label="Action"] .cross-link {
+  white-space: normal;
 }
 .detail-outcome {
   margin: 6px 0 10px;
@@ -2432,7 +2440,8 @@ a.control-button:hover {
   border-left: 4px solid var(--warn-edge);
   background: var(--surface);
 }
-.control-dialog .agent-request {
+.control-dialog .agent-request,
+.detail-pane .agent-request {
   background: var(--surface-2);
 }
 .agent-request > * {

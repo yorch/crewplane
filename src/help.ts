@@ -38,6 +38,8 @@ Usage: crewplane [--project PATH] COMMAND
                                Start a fresh native session for one task
   resolve --lane ID [--task ID] --pause UUID (--approve true|--deny true) --text NOTE
                                Record an operator decision for a decision pause.
+                               The question and NOTE are kept in a private file on
+                               this computer (dashboard, Control log): no secrets
                                No-tools (Pi) reviews: approve takes the findings
                                over and ends the review, deny runs it once more
   cancel --lane ID --run RUN   Terminate one live run

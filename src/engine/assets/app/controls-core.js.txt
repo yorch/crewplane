@@ -91,10 +91,12 @@ const KINDS = {
 };
 export const kinds = Object.keys(KINDS);
 
-/** Who reads the note, and that Crewplane keeps no record to look it up in. */
+/** Who reads the note, and whether Crewplane keeps it. */
 function noteHelp(kind, c) {
   const reader =
     kind === "resolve-approve" && c.advisory ? "The coordinator" : "The agent";
+  if (kind.startsWith("resolve-"))
+    return `${reader} gets the note with its next run. The request and your note are then kept in a private file on this computer and shown in the Control log. Do not put secrets in the note.`;
   return kind === "retry-new-session"
     ? "The agent gets the note with its next run, and it stays with the record of this new session. Do not paste secrets."
     : `${reader} gets the note with its next run. Crewplane does not keep it after that, and the control log does not show it. Do not paste secrets.`;

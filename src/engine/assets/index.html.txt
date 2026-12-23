@@ -371,7 +371,7 @@
               <span id="audit-note" class="inline-note"></span>
               <details class="info" data-key="info-audit">
                 <summary>How to read the control log</summary>
-                <p>Each row is a command someone queued (from the command line or the dashboard) and the single outcome the supervisor recorded for it. A command is only a request until the supervisor records it; refused, out-of-date and not-applied commands changed nothing. The latest 200 commands load at first; Show older commands reads further back.</p>
+                <p>Each row is a command someone queued (from the command line or the dashboard) and the single outcome the supervisor recorded for it. A command is only a request until the supervisor records it; refused, out-of-date and not-applied commands changed nothing. The latest 200 commands load at first; Show older commands reads further back. Open an approval or denial to read what the agent asked and the note that answered it; both are kept for the newest 500 decisions, in a private file on this computer.</p>
               </details>
             </div>
             <div id="audit-split" class="split">

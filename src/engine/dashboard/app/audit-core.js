@@ -66,6 +66,28 @@ const validEntry = (item) =>
   Number.isSafeInteger(item.seq) &&
   item.seq >= 0;
 
+/** Whether an entry is an operator's answer to an agent that took effect. */
+export const isDecision = (entry) =>
+  entry?.action === "resolve" && entry.outcome === "applied";
+/** The operator's answer in words. */
+export const answerText = (decision) =>
+  decision.answer === "deny"
+    ? "Denied"
+    : decision.reason === "FINDINGS_TAKEN_OVER"
+      ? "Findings taken over"
+      : "Approved";
+/** Why there is no question and note to show for an applied decision. */
+export function missingDecision(status, entry, model) {
+  if (status === "unreadable")
+    return "The record of this decision is there but could not be read safely, so it is not shown.";
+  const limit = model?.decisions?.limit;
+  const older =
+    entry.scope === "task" && !entry.lane
+      ? " This entry also names no agent, so it was probably recorded by an older Crewplane version, which kept neither."
+      : "";
+  return `The question and the note of this decision are not recorded. Crewplane keeps them for the newest ${limit ?? "500"} decisions only, and a record that could not be written is missing.${older}`;
+}
+
 /** Empty model, before the first answer. */
 export const emptyLog = () => ({
   available: null,
@@ -83,6 +105,8 @@ export const emptyLog = () => ({
   capped: false,
   /** What the server said about the history file (`failures`, `readable`), or null. */
   history: null,
+  /** How many decision records are kept and how many failed, or null. */
+  decisions: null,
 });
 
 const olderExist = (entries, retainedFrom, exhausted) =>
@@ -103,6 +127,12 @@ const historyOf = (body, previous) =>
         unknown: body.history.unknown === true,
       }
     : (previous?.history ?? null);
+const decisionsOf = (body, previous) => {
+  const { limit, failures } = body?.decisions ?? {};
+  return Number.isSafeInteger(limit)
+    ? { limit, failures: Number.isSafeInteger(failures) ? failures : null }
+    : (previous?.decisions ?? null);
+};
 /**
  * The server could not read the history files this time (an unsafe file or a
  * transient fault): what is older than the window is not known, so nothing
@@ -162,6 +192,7 @@ export function mergeLog(previous, body, { replace }) {
       : olderExist(entries, retainedFrom, exhausted),
     capped: entries.length >= KEEP,
     history: historyOf(body, previous),
+    decisions: decisionsOf(body, previous),
   };
 }
 
@@ -332,6 +363,9 @@ export function retentionNote(model) {
   const failures = model.history?.failures;
   if (Number.isSafeInteger(failures) && failures > 0)
     note += ` The history file could not be updated ${failures} ${failures === 1 ? "time" : "times"} since the supervisor started, so some older commands may be missing.`;
+  const lost = model.decisions?.failures;
+  if (Number.isSafeInteger(lost) && lost > 0)
+    note += ` The decision history could not be updated ${lost} ${lost === 1 ? "time" : "times"} since the supervisor started, so the question and note of some decisions may be missing.`;
   if (model.history?.unknown === true)
     note +=
       " Older commands are temporarily unreadable (a file error); what is already loaded is kept and they will be shown again when it clears.";

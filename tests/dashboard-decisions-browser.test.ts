@@ -53,7 +53,7 @@ const record = (lane: string, task: string, extra: object) => ({
   ...extra,
 });
 const runId = "1794100000001-00000000-0000-4000-8000-000000000001";
-const saveState = (reviewer: object = {}) =>
+const saveState = (reviewer: object = {}, extra: object = {}) =>
   replace(join(dir, "state.json"), {
     ...{ version: 2, running: true, checkedAt: new Date().toISOString() },
     ...{ pid: process.pid, generation: "gen-decisions", draining: false },
@@ -76,6 +76,7 @@ const saveState = (reviewer: object = {}) =>
       }),
       c: record("third", "T3", { pauseKind: "failure" }),
     },
+    ...extra,
   });
 
 beforeAll(async () => {
@@ -222,7 +223,7 @@ it("stops offering a decision once its task moved, also in an open dialog", asyn
       .click();
     await page.locator("#control-dialog").waitFor();
     expect(await text(page, "#control-note-help")).toContain(
-      "Crewplane does not keep it after that",
+      "The request and your note are then kept in a private file on this computer and shown in the Control log. Do not put secrets in the note.",
     );
     replace(file, { ...assignment, owner: "other" });
     await page
@@ -364,4 +365,121 @@ it("shows doctor's warnings and does not claim to be doctor", async () => {
     .waitFor();
   await shot(page, "d-setup");
   await page.context().close();
+}, 60000);
+
+it("shows in the Control log what was asked and answered, by keyboard and on a phone", async () => {
+  const id = (n: number) => `00000000-0000-4000-8000-0000000000f${n}`;
+  const entry = (seq: number, extra: object = {}) => ({
+    ...{ id: id(seq), seq, action: "resolve", scope: "task", target: "T1" },
+    ...{ outcome: "applied", code: "DENIED", at: "2026-01-02T00:00:00.000Z" },
+    ...{ issuer: "cli", lane: "builder", ...extra },
+  });
+  saveState(
+    {},
+    {
+      controlSeq: 4,
+      controlLog: [
+        entry(1, { lane: undefined }),
+        entry(2),
+        entry(3, { outcome: "refused", code: "DECISION_CLOSED" }),
+        entry(4, { action: "nudge", target: "T2", lane: "second" }),
+      ],
+    },
+  );
+  const hostile = "<img src=x onerror=alert(1)>";
+  mkdirSync(join(dir, "decisions"), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, "decisions", `${id(2)}.json`),
+    JSON.stringify({
+      ...{ version: 1, id: id(2), at: "2026-01-02T00:00:00.000Z" },
+      ...{ issuer: "cli", lane: "builder", task: "T1", runId, code: "DENIED" },
+      ...{ pauseId: pauseIds.builder, resolution: "deny" },
+      question: { text: `May I drop it?\n${hostile}`, cut: true },
+      note: { text: "Use Postgres.\n".repeat(60), cut: false },
+    }),
+    { mode: 0o600 },
+  );
+  const page = await open(readOnly, "#/audit");
+  const requested: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/decision?")) requested.push(r.url());
+  });
+  try {
+    await page
+      .locator("#audit-list")
+      .getByText("#2", { exact: true })
+      .waitFor();
+    await page.locator("#audit-lane").selectOption("builder");
+    await page.locator("#audit-count").getByText("2 of 4").waitFor();
+    expect(requested).toEqual([]);
+    const pane = page.locator("#audit-detail");
+    const row = page.getByRole("link", { name: "Open decision 2" });
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await pane.getByText("May I drop it?").waitFor();
+    expect(requested).toHaveLength(1);
+    // Nothing of the narrowed row runs into the next column.
+    expect(
+      await page
+        .locator('#audit-list td[data-label="Action"] .cross-link')
+        .evaluateAll((links) =>
+          links.every(
+            (a) =>
+              a.getBoundingClientRect().right <=
+              (a.closest("td")?.getBoundingClientRect().right ?? 0),
+          ),
+        ),
+    ).toBe(true);
+    const heading = (name: string) => pane.getByRole("heading", { name });
+    await heading("Agent's request").waitFor();
+    await heading("Operator's note").waitFor();
+    const shown = await pane.textContent();
+    for (const part of [hostile, "cut here", "Denied", "T1", runId])
+      expect(shown).toContain(part);
+    expect(await pane.locator("img").count()).toBe(0);
+    // The answer arrived after the pane opened: the focus is still in it.
+    expect(
+      await page.evaluate(() => document.activeElement?.closest("aside")?.id),
+    ).toBe("audit-detail");
+    // The long note scrolls, so Tab must reach it.
+    const note = pane.getByRole("group", { name: "Operator's note" });
+    for (let i = 0; i < 12; i++) {
+      if (await note.evaluate((n) => n === document.activeElement)) break;
+      await page.keyboard.press("Tab");
+    }
+    expect(await note.evaluate((n) => n === document.activeElement)).toBe(true);
+    await shot(page, "d-history");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await heading("Operator's note").scrollIntoViewIfNeeded();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    await shot(page, "d-history-phone");
+    await go(page, "#/audit?seq=1");
+    await pane.getByText(/are not recorded.*older Crewplane version/).waitFor();
+    await go(page, "#/audit?seq=3");
+    await pane.getByText(/its text was not kept/).waitFor();
+    // Reading fails once: "Try again" keeps the focus in the details. The record
+    // is written only after they were opened: they show it without a new visit.
+    const file = join(dir, "decisions", `${id(2)}.json`);
+    const record = readFileSync(file);
+    rmSync(file);
+    await page.route("**/control-log/decision?*", (r) => r.abort(), {
+      times: 1,
+    });
+    await go(page, "#/audit?seq=2");
+    await pane.getByRole("button", { name: "Try again" }).click();
+    await pane.getByText(/are not recorded/).waitFor();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+      "audit-detail-title",
+    );
+    writeFileSync(file, record, { mode: 0o600 });
+    await pane.getByText("May I drop it?").waitFor();
+  } finally {
+    saveState();
+    rmSync(join(dir, "decisions"), { recursive: true, force: true });
+    await page.context().close();
+  }
 }, 60000);

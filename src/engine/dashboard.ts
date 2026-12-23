@@ -32,8 +32,10 @@ import { queueControl } from "./control-queue.ts";
 import { configView } from "./dashboard/config-view.ts";
 import {
   controlLogView,
+  decisionView,
   historyReaderFor,
   parseControlLogQuery,
+  parseDecisionQuery,
 } from "./dashboard/control-log.ts";
 import {
   controlsView,
@@ -79,6 +81,7 @@ import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { taskSteps } from "./dashboard/task-steps.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
+import { readDecision } from "./decision-history.ts";
 import { endUnsupervisedRuns } from "./end-runs.ts";
 import {
   createEvidenceStore,
@@ -695,6 +698,14 @@ export function createDashboard(
               historyReaderFor(controlDirectory(root)),
               missing.state,
             ),
+          );
+        }
+        if (url.pathname === "/api/control-log/decision") {
+          const id = parseDecisionQuery(url.searchParams);
+          if (id === null)
+            return json({ error: "Invalid decision request" }, 400);
+          return json(
+            decisionView(id, await readDecision(controlDirectory(root), id)),
           );
         }
         if (url.pathname === "/api/usage") {
