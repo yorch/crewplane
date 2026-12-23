@@ -273,6 +273,16 @@ it("projects real queue, planning, steering and operation ages while preserving 
       input.pendingOperations?.map((operation) => operation.state),
     ).toEqual(["queued"]);
     expect(JSON.stringify(input)).not.toContain("PRIVATE_SENTINEL");
+    // A consumed command whose file a fault left behind is not queued.
+    Object.assign(state, {
+      commands: ["00000000-0000-4000-8000-000000000001.json"],
+    });
+    await saveState();
+    expect(
+      (await readHealth(store, now, () => "alive")).pendingOperations,
+    ).toEqual([]);
+    Object.assign(state, { commands: [] });
+    await saveState();
     let result = evaluateWatchdog(input, null, {
       ...settings,
       startupGraceMs: 0,

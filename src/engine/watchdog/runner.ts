@@ -57,7 +57,10 @@ const fingerprint = (value: unknown): string | null =>
 async function operations(
   control: string,
   now: number,
+  commands: unknown,
 ): Promise<WatchdogInput["pendingOperations"]> {
+  // After a fault the file of a consumed command can stay until the next start.
+  const consumed = new Set<unknown>(Array.isArray(commands) ? commands : []);
   try {
     const directory = join(control, "commands");
     const stat = await lstat(directory);
@@ -68,8 +71,8 @@ async function operations(
       (stat.mode & 0o077) !== 0
     )
       return undefined;
-    const files = (await readdir(directory)).filter((name) =>
-      queueFileName.test(name),
+    const files = (await readdir(directory)).filter(
+      (name) => queueFileName.test(name) && !consumed.has(name),
     );
     // An arbitrary historical prefix is not evidence that no pending stop or
     // rollout exists. Signal unavailable if this bounded projection overflows.
@@ -314,7 +317,7 @@ export async function readHealth(
   }
   queue.push(...projected.slice(0, 64 - queue.length));
   const maxParallel = object(state?.scheduling)?.maxParallel;
-  const pendingOperations = await operations(control, now);
+  const pendingOperations = await operations(control, now, state?.commands);
   const availableCapacity =
     typeof maxParallel === "number" &&
     Number.isInteger(maxParallel) &&

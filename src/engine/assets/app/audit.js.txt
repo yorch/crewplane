@@ -31,6 +31,7 @@ import {
   logResource,
   lookedUp,
   lookUpCommand,
+  recheckDecision,
 } from "./aux.js";
 import { badge } from "./badges.js";
 import {
@@ -49,6 +50,11 @@ import { timeEl } from "./time.js";
 import { errorPanel, loadingNote, staleNote } from "./view-parts.js";
 
 const retry = () => logResource.load({ force: true });
+/** After a click on a button that the next render removes: keep the focus in the pane. */
+function redrawDetail() {
+  $("audit-detail-title")?.focus();
+  logResource.setData(logResource.state.data);
+}
 const view = {
   follow: true,
   frozenAt: null,
@@ -169,7 +175,7 @@ function decisionNodes(entry, model) {
     again.dataset.focusKey = "audit-decision-retry";
     again.addEventListener("click", () => {
       loadDecision(entry.id);
-      renderAudit();
+      redrawDetail();
     });
     return [failed, again];
   }
@@ -323,7 +329,7 @@ function detailPane(model) {
         again.addEventListener("click", () => {
           lookUpCommand(number, true);
           view.detailKey = null;
-          renderAudit();
+          redrawDetail();
         });
         body.append(again);
       } else
@@ -594,5 +600,6 @@ export function renderAudit() {
 }
 
 export function openAudit() {
+  recheckDecision();
   logResource.load({ force: true });
 }

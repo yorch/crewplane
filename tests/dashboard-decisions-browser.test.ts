@@ -461,7 +461,22 @@ it("shows in the Control log what was asked and answered, by keyboard and on a p
     await pane.getByText(/are not recorded.*older Crewplane version/).waitFor();
     await go(page, "#/audit?seq=3");
     await pane.getByText(/its text was not kept/).waitFor();
-    expect(requested).toHaveLength(2);
+    // Reading fails once: "Try again" keeps the focus in the details. The record
+    // is written only after they were opened: they show it without a new visit.
+    const file = join(dir, "decisions", `${id(2)}.json`);
+    const record = readFileSync(file);
+    rmSync(file);
+    await page.route("**/control-log/decision?*", (r) => r.abort(), {
+      times: 1,
+    });
+    await go(page, "#/audit?seq=2");
+    await pane.getByRole("button", { name: "Try again" }).click();
+    await pane.getByText(/are not recorded/).waitFor();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+      "audit-detail-title",
+    );
+    writeFileSync(file, record, { mode: 0o600 });
+    await pane.getByText("May I drop it?").waitFor();
   } finally {
     saveState();
     rmSync(join(dir, "decisions"), { recursive: true, force: true });

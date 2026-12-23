@@ -652,6 +652,16 @@ describe.each(runners)("%s CLI", (_name, runner) => {
     expect(readdirSync(join(p.control, "commands"))).toEqual([`${id}.json`]);
     const status = JSON.parse(p.run(runner, "status").stdout);
     expect(status.view.pendingControls[0].action).toBe("pause");
+    // A fault can leave the file of a consumed command: it is not pending.
+    const stateFile = join(p.control, "state.json");
+    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    writeFileSync(
+      stateFile,
+      JSON.stringify({ ...state, commands: [`${id}.json`] }),
+    );
+    expect(
+      JSON.parse(p.run(runner, "status").stdout).view.pendingControls,
+    ).toEqual([]);
   });
 
   it("binds the control directory to the project and fails closed on a mismatch", () => {

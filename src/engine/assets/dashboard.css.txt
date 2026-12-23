@@ -2191,6 +2191,10 @@ a.control-button:hover {
 .reason-text {
   font-size: 12px;
 }
+/* The open details say it in full; here it would be one word per line. */
+.split.has-detail .audit-table .reason-text {
+  display: none;
+}
 .target-name {
   overflow-wrap: anywhere;
 }

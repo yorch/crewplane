@@ -125,9 +125,15 @@ export const decisionShown = () => decided;
 export function forgetDecision() {
   decided = { id: null, status: "idle", decision: null, message: null };
 }
-/** Reads one decision; `decisionShown()` then holds it. Never throws. */
-export async function loadDecision(id) {
-  const mine = { id, status: "loading", decision: null, message: null };
+/**
+ * Reads one decision; `decisionShown()` then holds it. Never throws. `again`
+ * keeps the earlier answer on screen until the new one is there.
+ */
+export async function loadDecision(id, { again = false } = {}) {
+  const mine = {
+    ...{ id, status: "loading", decision: null, message: null },
+    ...(again ? decided : {}),
+  };
   decided = mine;
   let answer;
   try {
@@ -144,10 +150,21 @@ export async function loadDecision(id) {
   if (decided !== mine) return;
   decided = answer;
   logResource.setData(log);
+  // The supervisor publishes the outcome just before it writes the record.
+  if (!again && answer.status === "absent")
+    setTimeout(() => {
+      if (decided === answer) recheckDecision();
+    }, 3000);
+}
+/** A record that was missing may have been written since: look again. */
+export function recheckDecision() {
+  if (decided.status === "absent" || decided.status === "unreadable")
+    loadDecision(decided.id, { again: true });
 }
 
 /** Called when a snapshot with new content was applied. */
 export function refreshAux() {
+  recheckDecision();
   for (const resource of [configResource, logResource]) {
     if (resource.state.status === "idle") resource.load();
     else resource.schedule();
