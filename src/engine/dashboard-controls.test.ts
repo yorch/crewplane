@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -129,10 +130,29 @@ it("answers 503 instead of hanging when a control cannot be queued", async () =>
     );
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
-      error: "Control could not be queued. Retry.",
+      error:
+        "Control could not be queued. Retry; if it fails again, run the same crewplane command in a terminal to see why.",
+      code: "QUEUE_FAILED",
     });
   } finally {
     rmSync(directory, { force: true });
     renameSync(moved, directory);
+  }
+});
+it("names an unsafe control directory without giving its path", async () => {
+  const directory = controlDirectory(realpathSync(root));
+  chmodSync(directory, 0o777);
+  try {
+    const response = await post(
+      { action: "pause", lane: "builder" },
+      { ...origin() },
+    );
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as { error: string; code: string };
+    expect(body.code).toBe("QUEUE_FAILED");
+    expect(body.error).toContain("control directory is not safe to use");
+    expect(body.error).not.toContain(directory);
+  } finally {
+    chmodSync(directory, 0o700);
   }
 });

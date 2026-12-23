@@ -204,6 +204,23 @@ export function createDashboard(
       return "Could not read the stored evidence. Retry; if it continues, inspect the evidence folder in the coordination store for damaged or inaccessible files.";
     return "Could not read coordination data. Check task cards and local board, then retry.";
   };
+  // Why a control could not be queued. Errors from the control directory name
+  // local paths, so they are recognised and restated, never passed through.
+  const queueFailure = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("Unsafe control directory"))
+      return "Control could not be queued: the control directory is not safe to use (its owner, permissions or a link). The same crewplane command in a terminal names it; fix it, then try again.";
+    if (
+      /control-binding\.json|different project identity|has no matching state/.test(
+        message,
+      )
+    )
+      return "Control could not be queued: the project store does not match its control directory. The same crewplane command in a terminal says how to repair it.";
+    const policy = policyError(root);
+    if (policy)
+      return `Control could not be queued: the project policy cannot be used. ${policy}. Fix crewplane.json, then try again.`;
+    return "Control could not be queued. Retry; if it fails again, run the same crewplane command in a terminal to see why.";
+  };
   let liveProblem = "";
   // One computation serves every event-stream client; it only runs while a
   // client is connected. The hash ignores `updatedAt` so an unchanged board
@@ -512,12 +529,15 @@ export function createDashboard(
         const result = answer(false, afterSeq, running);
         guard.remember(id, print, result);
         return reply(200, result);
-      } catch {
+      } catch (error) {
         if (!response.headersSent)
           response.writeHead(503, { "Content-Type": "application/json" });
         if (!response.writableEnded)
           response.end(
-            JSON.stringify({ error: "Control could not be queued. Retry." }),
+            JSON.stringify({
+              error: queueFailure(error),
+              code: "QUEUE_FAILED",
+            }),
           );
       }
       return;
