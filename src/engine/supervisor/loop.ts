@@ -18,6 +18,7 @@ import type { LaunchPad } from "./launch.ts";
 import { cancelRuns, cancelTargets, groupTarget } from "./processes.ts";
 import { scan } from "./scan.ts";
 import { save } from "./state.ts";
+import { cancelled } from "./verbs.ts";
 
 export function idleWait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -147,13 +148,13 @@ export async function drainAfterFault(ctx: Supervisor) {
       if (isStale(ctx, c)) continue;
       const at = c.at ?? new Date().toISOString();
       if (c.action === "cancel") {
-        const count = cancelRuns(ctx, cancelTargets(c));
+        const result = cancelled(cancelRuns(ctx, cancelTargets(c)), c);
         await settleCommand(
           ctx,
           file,
           c,
-          count ? "applied" : "refused",
-          count ? "CANCEL_REQUESTED" : "RUN_NOT_ACTIVE",
+          result.outcome,
+          result.code,
           at,
         ).catch(() => {});
       } else if (c.action === "stop") {

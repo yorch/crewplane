@@ -1123,6 +1123,10 @@ it("helps to check a cleanup, and drops a complaint once it is met", async () =>
     await button(page, "Confirm cleanup and retry").click();
     const dialog = page.locator("dialog.control-dialog");
     await dialog.getByText("crewplane status", { exact: true }).waitFor();
+    // Only Linux can find the processes, so the page promises no more.
+    expect(await dialog.textContent()).toContain(
+      "On Linux it names processes this run started that are still alive, with their process IDs; on macOS it cannot find them, so look for them yourself with ps.",
+    );
     expect(await dialog.locator(".control-facts").textContent()).toContain(
       `Worktree${root}`,
     );

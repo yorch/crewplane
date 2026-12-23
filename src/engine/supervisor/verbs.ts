@@ -5,6 +5,7 @@ import type {
   State,
 } from "../../contracts.ts";
 import { coordinatorOf } from "../../project.ts";
+import { cleanupNotice, cleanupsStillAlive } from "../../run-ownership.ts";
 import {
   type Control,
   type ControlAction,
@@ -151,10 +152,15 @@ function rollout({ ctx, allowed }: Order) {
 }
 
 function cancel({ ctx, c }: Order) {
-  return cancelRuns(ctx, cancelTargets(c))
-    ? applied("CANCEL_REQUESTED")
-    : refused("RUN_NOT_ACTIVE");
+  return cancelled(cancelRuns(ctx, cancelTargets(c)), c);
 }
+/** Ending every run is done when there is none; a named one was not found. */
+export const cancelled = (count: number, c: Control): Result =>
+  count
+    ? applied("CANCEL_REQUESTED")
+    : c.all
+      ? noop("RUN_NOT_ACTIVE")
+      : refused("RUN_NOT_ACTIVE");
 
 function retry(order: Order) {
   const { ctx, c, at, lane, laneRecords } = order;
@@ -238,6 +244,15 @@ function retryConfirmed({ ctx, c, at, laneRecords }: Order, lane: Lane) {
   const matches = target ? [target] : laneRecords;
   if (matches.some(owned)) return invalid("LIVE_OWNERSHIP");
   if (!matches.length) return invalid("NOTHING_TO_RECOVER");
+  // A process that is positively there outweighs the confirmation.
+  const alive = cleanupsStillAlive(matches);
+  if (alive.length) {
+    for (const record of matches) {
+      const run = alive.find((r) => r.runId === record.runId);
+      if (run) record.reason = cleanupNotice(run);
+    }
+    return refused("PROCESSES_ALIVE");
+  }
   for (const record of matches) {
     delete record.cleanupUnverified;
     if (

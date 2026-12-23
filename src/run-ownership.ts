@@ -1,4 +1,10 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from "node:fs";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { State } from "./contracts.ts";
@@ -66,28 +72,59 @@ export async function forgetOwnedRun(control: string, runId: string) {
   });
 }
 
-/** Process groups with a member that carries this run's id (Linux only). */
-function markedGroups(runId: string): Set<number> {
-  const groups = new Set<number>();
-  if (process.platform !== "linux") return groups;
+/** The live processes that carry a run's id in their environment. */
+export interface RunProcesses {
+  pids: number[];
+  groups: Set<number>;
+  /**
+   * Whether every process of this user could be looked at. False on macOS.
+   * Even then a process that cleared its environment is not found.
+   */
+  complete: boolean;
+}
+const vanished = (error: unknown) =>
+  ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "");
+/** Whether /proc says that a process belongs to another user. */
+function foreign(pid: string, proc: string): boolean {
+  try {
+    const status = readFileSync(`${proc}/${pid}/status`, "utf8");
+    const uid = /^Uid:\s+(\d+)/m.exec(status)?.[1];
+    return uid !== undefined && Number(uid) !== process.getuid?.();
+  } catch (error) {
+    return vanished(error); // Gone, so nothing of ours either.
+  }
+}
+/** Only the marker is looked for; nothing else of an environment is kept. */
+export function runProcesses(runId: string, proc = "/proc"): RunProcesses {
+  const found: RunProcesses = { pids: [], groups: new Set(), complete: false };
+  if (process.platform !== "linux") return found;
+  let pids: string[];
+  try {
+    // Another PID namespace's /proc describes other processes.
+    if (readlinkSync(`${proc}/self`) !== String(process.pid)) return found;
+    pids = readdirSync(proc).filter((name) => /^\d+$/.test(name));
+  } catch {
+    return found;
+  }
+  // Without PID 1, processes are hidden (hidepid), perhaps one of ours.
+  found.complete = pids.includes("1");
   const marker = `${runIdVariable}=${runId}`;
-  for (const name of readdirSync("/proc")) {
-    if (!/^\d+$/.test(name)) continue;
+  for (const pid of pids) {
+    // PID 1 was there before any run, and sandboxes often make it unreadable.
+    if (pid === "1" || Number(pid) === process.pid) continue;
     try {
-      if (
-        !readFileSync(`/proc/${name}/environ`, "utf8")
-          .split("\0")
-          .includes(marker)
-      )
-        continue;
-      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const environ = readFileSync(`${proc}/${pid}/environ`, "utf8");
+      if (!environ.split("\0").includes(marker)) continue;
+      const stat = readFileSync(`${proc}/${pid}/stat`, "utf8");
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (Number(fields[2]) > 1) groups.add(Number(fields[2]));
-    } catch {
-      /* gone meanwhile, or another user's process */
+      found.pids.push(Number(pid));
+      if (Number(fields[2]) > 1) found.groups.add(Number(fields[2]));
+    } catch (error) {
+      // Unreadable is unknown, not absent.
+      if (!vanished(error) && !foreign(pid, proc)) found.complete = false;
     }
   }
-  return groups;
+  return found;
 }
 
 /** `ours`: proven. `unproven`: something is there; it may or may not be ours. */
@@ -103,7 +140,7 @@ export function inspectOwnedRun(
   if (run.pid === null) {
     // The supervisor died while launching. Without a PID only the marker can
     // tell; with none found the prompt was never sent, so nothing is at work.
-    const [group] = markedGroups(run.runId);
+    const [group] = runProcesses(run.runId).groups;
     return group === undefined
       ? { state: "gone" }
       : { state: "ours", pid: group };
@@ -122,7 +159,10 @@ export function inspectOwnedRun(
   }
   // The leader is gone but its group is not: a group id cannot be reused while
   // it has members, so one marked member proves the whole group.
-  return { state: markedGroups(run.runId).has(pid) ? "ours" : "unproven", pid };
+  return {
+    state: runProcesses(run.runId).groups.has(pid) ? "ours" : "unproven",
+    pid,
+  };
 }
 
 /** An agent still running after the supervisor that launched it ended. */
@@ -261,6 +301,68 @@ export function unsupervisedNotice(runs: UnsupervisedRun[]): string | null {
     );
   return lines.join(" ");
 }
+/** A run that ended, but whose cleanup nobody has confirmed yet. */
+export interface UnconfirmedCleanup {
+  runId: string;
+  lane: string;
+  task: string | null;
+  /** Live processes that carry the run's id. */
+  pids: number[];
+  /** False when none found proves nothing (macOS, or unreadable processes). */
+  searched: boolean;
+}
+type EndedRecord = RunRecord & {
+  cleanupUnverified?: boolean;
+  pauseKind?: string;
+};
+const lookFor = (record: EndedRecord & { runId: string }) => {
+  const { pids, complete } = runProcesses(record.runId);
+  return {
+    runId: record.runId,
+    lane: record.lane,
+    task: record.task ?? null,
+    pids,
+    searched: complete,
+  };
+};
+const hasRun = (r: EndedRecord): r is EndedRecord & { runId: string } =>
+  typeof r.runId === "string" && runIdPattern.test(r.runId);
+/** What `status` reports for the runs that wait for a cleanup confirmation. */
+export const unconfirmedCleanups = (
+  records: Iterable<EndedRecord>,
+): UnconfirmedCleanup[] =>
+  [...records]
+    .filter(hasRun)
+    .filter((r) => r.cleanupUnverified === true)
+    .map(lookFor);
+/** What a cleanup confirmation would release while its processes still live. */
+export const cleanupsStillAlive = (
+  records: Iterable<EndedRecord>,
+): UnconfirmedCleanup[] =>
+  [...records]
+    .filter(hasRun)
+    .filter(
+      (r) =>
+        r.cleanupUnverified === true ||
+        (r.status === "paused" && r.pauseKind === "failure"),
+    )
+    .map(lookFor)
+    .filter((r) => r.pids.length > 0);
+/** What is known about one such run, and the way on. */
+export function cleanupNotice(run: UnconfirmedCleanup): string {
+  const who = `${run.lane}${run.task ? ` on ${run.task}` : ""}`;
+  const confirm = `\`crewplane retry --lane ${run.lane}${run.task ? ` --task ${run.task}` : ""} --confirm-cleanup true --text NOTE\``;
+  const list = run.pids.join(",");
+  if (run.pids.length)
+    return `The last run of ${who} ended, but ${run.pids.length === 1 ? "a process" : "processes"} it started ${run.pids.length === 1 ? "is" : "are"} still alive and may write to its worktree: PID ${run.pids.join(", ")}. Look (\`ps -o pid,pgid,lstart,command -p ${list}\`), end ${run.pids.length === 1 ? "it" : "them"} (\`kill ${run.pids.join(" ")}\`), then run ${confirm}`;
+  const unsure = run.searched
+    ? "No live process carries that run's id; one that cleared its environment would not be found"
+    : process.platform === "linux"
+      ? "Some of your processes could not be checked, so one it started may still be alive"
+      : "Crewplane cannot look for the processes it started on this system";
+  return `The cleanup after the last run of ${who} is not confirmed. ${unsure}. Check with \`ps -axo pid,pgid,lstart,command\` and look at the worktree, then run ${confirm}`;
+}
+
 /** Refuse to go on while an earlier agent may still write. */
 export function assertNoUnsupervisedRuns(found: {
   runs: UnsupervisedRun[];
@@ -282,20 +384,51 @@ export function usableState(control: string): State | null {
   const read = readPrivateJson(join(control, "state.json"));
   return read.kind === "value" && validState(read.value) ? read.value : null;
 }
-/** Whether the supervisor lease names a process that may be alive. */
-function supervised(control: string): boolean {
+/** The PID that holds the supervisor lease, if that process may be alive. */
+export function leaseHolder(control: string): number | null {
   const lease = readPrivateJson(join(control, "watcher.lock"));
-  return (
-    lease.kind === "value" &&
-    isOwnerAlive(lease.value as { pid?: number; identity?: unknown } | null)
-  );
+  if (lease.kind !== "value") return null;
+  const owner = lease.value as { pid?: number; identity?: unknown } | null;
+  return isOwnerAlive(owner) ? (owner?.pid ?? null) : null;
 }
+/**
+ * Every agent that is or may be alive, supervised or not. `doubts` says why
+ * the list could be short: no caller may then report that nothing runs.
+ */
+export function liveAgents(control: string): {
+  runs: UnsupervisedRun[];
+  doubts: string[];
+} {
+  const state = usableState(control);
+  const found = findUnsupervisedRuns(
+    control,
+    Object.values(state?.records ?? {}),
+  );
+  const lost =
+    state === null &&
+    readPrivateJson(join(control, "state.json")).kind !== "absent";
+  return {
+    runs: found.runs,
+    doubts: [
+      ...(lost
+        ? [
+            `${join(control, "state.json")} cannot be read, so an agent that an older release started would not be listed`,
+          ]
+        : []),
+      ...found.damaged.map(
+        (path) => `${path}, the record of an agent run, cannot be read`,
+      ),
+    ],
+  };
+}
+export const describeRuns = (runs: UnsupervisedRun[]) =>
+  runs.map(describe).join(", ");
 /**
  * Agents left running by a supervisor that ended without stopping them. Empty
  * while a supervisor owns the directory: its runs are supervised.
  */
 export const unsupervisedRunsIn = (control: string): UnsupervisedRun[] =>
-  supervised(control)
+  leaseHolder(control) !== null
     ? []
     : findUnsupervisedRuns(
         control,

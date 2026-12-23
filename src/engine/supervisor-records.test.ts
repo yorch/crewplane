@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -306,6 +306,44 @@ it("confirms the cleanup of the record that needs it", async () => {
   const { records } = await f.load();
   expect(records["builder:T1:2"]?.cleanupUnverified).toBeUndefined();
   expect(records["builder:T1:2"]?.status).toBe("idle");
+}, 20000);
+
+it.runIf(process.platform === "linux")(
+  "refuses to confirm a cleanup while a process of that run is alive, and names it",
+  async () => {
+    // Its own session, as an agent's escaped child has.
+    const left = spawn("sleep", ["60"], {
+      detached: true,
+      stdio: "ignore",
+      env: { PATH: process.env.PATH, CREWPLANE_RUN_ID: runId(2) },
+    });
+    try {
+      const f = await seeded([
+        record(1, {}),
+        record(2, { ...failed, cleanupUnverified: true }),
+      ]);
+      expect(await f.outcome(cleanup)).toBe("refused PROCESSES_ALIVE");
+      const kept = (await f.load()).records["builder:T1:2"];
+      expect(kept).toMatchObject({ status: "paused", cleanupUnverified: true });
+      expect(kept?.reason).toContain(`PID ${left.pid}`);
+      left.kill("SIGKILL");
+      await new Promise((resolve) => left.once("exit", resolve));
+      expect(await f.outcome(cleanup)).toBe("applied CLEANUP_ACKNOWLEDGED");
+    } finally {
+      left.kill("SIGKILL");
+    }
+  },
+  20000,
+);
+
+it("has nothing to do when every run is to be cancelled and none is live", async () => {
+  const f = await seeded([record(1, {})]);
+  expect(await f.outcome({ action: "cancel", all: true })).toBe(
+    "noop RUN_NOT_ACTIVE",
+  );
+  expect(
+    await f.outcome({ action: "cancel", lane: "builder", run: runId(1) }),
+  ).toBe("refused RUN_NOT_ACTIVE");
 }, 20000);
 
 it("confirms one cleanup at a time when two records need it", async () => {

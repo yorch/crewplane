@@ -438,7 +438,7 @@ function openDialog(p, key, decision) {
     nodes.push(
       el(
         "p",
-        "To check, run this in the project's terminal: it names agents that are still running, with their process IDs. Then look at the worktree with git status.",
+        "To check, run this in the project's terminal. On Linux it names processes this run started that are still alive, with their process IDs; on macOS it cannot find them, so look for them yourself with ps. Then look at the worktree with git status.",
         "note",
       ),
       commandLine("crewplane status", "the status command"),

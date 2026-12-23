@@ -276,6 +276,8 @@ const CODES = {
     "A process still owns this work, so it cannot be retried yet.",
   CLEANUP_UNVERIFIED:
     "An earlier process has not been verified as gone. Confirm cleanup first.",
+  PROCESSES_ALIVE:
+    "A process this run started is still alive, so the cleanup was not confirmed. The agent's pause reason names its process ID; end it, then confirm again.",
   DECISION_NEEDS_RESOLVE:
     "This pause is a decision. Approve or deny it instead of retrying.",
   INVALID: "The supervisor could not read the command.",

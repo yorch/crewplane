@@ -117,6 +117,9 @@ it("explains recorded outcomes and refusals in plain language", () => {
   expect(
     explainOutcome({ outcome: "refused", reason: "RUN_NOT_ACTIVE" }),
   ).toMatch(/no longer active/);
+  expect(
+    explainOutcome({ outcome: "refused", reason: "PROCESSES_ALIVE" }),
+  ).toMatch(/still alive, so the cleanup was not confirmed/);
   expect(explainOutcome({ outcome: "invalid", reason: "HELD" })).toMatch(
     /resume it first/,
   );
