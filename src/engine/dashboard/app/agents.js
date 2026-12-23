@@ -18,11 +18,16 @@ import { instanceHoldNotice } from "./hold-notice.js";
 import { PROCESS_ORDER, progressLabels } from "./labels.js";
 import { taskLink } from "./links.js";
 import { hrefFor } from "./route.js";
+import { isQueued, scheduleText } from "./schedule-core.js";
 import { $, store } from "./store.js";
 import { date, heartbeatNode, timeEl } from "./time.js";
 
 export function agentRecords() {
-  const lanes = store.data.headless?.lanes ?? [];
+  const { headless } = store.data;
+  const lanes = (headless?.lanes ?? []).map((lane) => ({
+    ...lane,
+    queued: isQueued(headless, lane),
+  }));
   const known = new Set(lanes.map((lane) => lane.lane));
   const owners = [
     ...new Set(
@@ -196,8 +201,13 @@ function attentionCallout(agent) {
   const decisions = pendingDecisions().filter((d) => d.lane === agent.lane);
   const limited = atHourlyLimit(agent);
   const held = agent.status === "running" && holdPending(agent);
-  if (!stopped && !limited && !held && !decisions.length) return null;
+  if (!stopped && !limited && !held && !agent.queued && !decisions.length)
+    return null;
   const box = el("div", undefined, "agent-callout");
+  if (agent.queued)
+    box.append(
+      el("p", `Queued: ${scheduleText(agent)}`, "agent-callout-reason"),
+    );
   if (held)
     box.append(
       el(
@@ -386,8 +396,8 @@ function renderAgentDetail(all) {
     ),
     section(
       "Scheduling",
+      el("p", scheduleText(agent)),
       fields([
-        ["Code", agent.scheduling?.code, "Unknown"],
         ["Queue position", agent.scheduling?.position],
         [
           "Next slot",
@@ -395,6 +405,7 @@ function renderAgentDetail(all) {
             ? timeEl(agent.scheduling.nextEligibleAt)
             : null,
         ],
+        ["Code", agent.scheduling?.code, "Unknown"],
       ]),
     ),
     section(

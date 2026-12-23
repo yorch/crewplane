@@ -218,7 +218,12 @@ export function projectHeadless(
         .concat(value?.retiredRuns?.[lane] ?? [])
         .filter((at) => at <= now && at > now - 3600000)
         .sort((a, b) => a - b);
-      const entry = value?.queue?.queue.find((q) => q.lane === lane);
+      // Of several entries the one in line says why it waits, not a blocked one.
+      const entries = (value?.queue?.queue ?? []).filter(
+        (q) => q.lane === lane,
+      );
+      const entry =
+        entries.find((q) => typeof q.position === "number") ?? entries[0];
       const code =
         entry?.reason && /^[A-Z_]{1,64}$/.test(entry.reason)
           ? entry.reason

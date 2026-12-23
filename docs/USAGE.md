@@ -718,7 +718,7 @@ CLI run failed (exit code 7); see failure-logs/RUN_ID.log in the control directo
 
 The overview lists what is true now, most urgent first: a lost board or supervisor, agents that stopped after a failure or without progress, configuration problems, then held agents, blocked tasks, questions and submissions. An agent on hold that still finishes a run shows as "Running · on hold". A task whose owner used `agents checkpoint` shows as "Checkpoint", not as blocked: its handoff note says how to go on. A decision or an open question shows the full command that answers it, ready to copy.
 
-Two entries explain an agent that looks free but does nothing:
+An agent that is ready and only waits for a run slot shows as "Queued" instead of "Idle"; its page says what it waits for. Two entries explain an agent that looks free but does nothing:
 
 - **Not allowed.** An enabled agent owns the task, but `allowedTasks` does not name it. Assigning and scheduling do not grant permission to run. `agents assign`, `agents schedule`, `start` and `doctor` warn about it too. Stop the supervisor, add the task to your configuration, run `crewplane configure --file PATH` and start again.
 - **Hourly run limit.** The agent has used `maxRunsPerHour` and shows as "Hourly limit" instead of "Idle", with the earliest time it can start. A retry clears its pause but does not lift the limit.
