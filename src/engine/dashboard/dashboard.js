@@ -126,10 +126,11 @@ for (const [resource, views] of [
   });
 for (const query of [compactLayout, stackedLayout])
   query.addEventListener("change", render);
-$("refresh").addEventListener("click", () => {
-  configResource.load({ force: true });
-  return refresh();
-});
+for (const id of ["refresh", "error-retry"])
+  $(id).addEventListener("click", () => {
+    configResource.load({ force: true });
+    return refresh();
+  });
 window.history.scrollRestoration = "manual";
 
 if (!store.route.valid)

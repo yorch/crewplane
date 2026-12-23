@@ -91,7 +91,10 @@
           <p id="view-subtitle" class="view-subtitle"></p>
           <section id="fleet" class="fleet" aria-label="Crew status"></section>
         </header>
-        <div id="error" class="banner" role="alert" hidden></div>
+        <div id="error-banner" class="banner" hidden>
+          <div id="error" role="alert" hidden></div>
+          <button id="error-retry" type="button">Retry now</button>
+        </div>
         <p id="copy-status" class="sr-only" role="status"></p>
         <p id="arrival-status" class="sr-only" role="status"></p>
         <main id="main" tabindex="-1">
@@ -410,45 +413,60 @@
           </section>
 
           <section id="view-system" class="view" aria-labelledby="view-title" hidden>
-            <div class="system-grid">
-              <section class="panel" aria-labelledby="headless-heading">
-                <div class="panel-head">
-                  <h2 id="headless-heading">Headless supervisor</h2>
+            <section class="panel" aria-labelledby="processes-heading">
+              <div class="panel-head">
+                <h2 id="processes-heading">Processes</h2>
+                <span class="count">As of their last check. A live process is not proof of model activity.</span>
+              </div>
+              <section class="process" aria-labelledby="headless-heading">
+                <div class="process-head">
+                  <h3 id="headless-heading">Supervisor</h3>
                   <span id="headless-status" role="status">Checking…</span>
+                  <p class="note">Starts agents on their tasks and enforces the limits.</p>
+                  <div id="headless-actions"></div>
                 </div>
-                <div id="headless-note"></div>
-                <div id="headless-budgets"></div>
-                <p class="note">Process liveness is a point-in-time observation, not model activity. Usage covers retained records, not billing.</p>
+                <div class="process-body">
+                  <div id="headless-note"></div>
+                  <div id="headless-budgets"></div>
+                </div>
               </section>
-              <section class="panel" aria-labelledby="monitor-heading">
-                <div class="panel-head">
-                  <h2 id="monitor-heading">Coordination watcher</h2>
+              <section class="process" aria-labelledby="monitor-heading">
+                <div class="process-head">
+                  <h3 id="monitor-heading">Watcher</h3>
                   <span id="monitor-status" role="status">Checking…</span>
+                  <p class="note">Reports open questions and stalled work. Agents still post their own progress.</p>
                 </div>
-                <p id="monitor-note" class="note"></p>
-                <div id="monitor-alerts"></div>
+                <div class="process-body">
+                  <div id="monitor-alerts"></div>
+                  <div id="monitor-note"></div>
+                </div>
               </section>
-              <section class="panel" aria-labelledby="watchdog-heading">
-                <div class="panel-head">
-                  <h2 id="watchdog-heading">Watchdog</h2>
+              <section class="process" aria-labelledby="watchdog-heading">
+                <div class="process-head">
+                  <h3 id="watchdog-heading">Watchdog</h3>
                   <span id="watchdog-status" role="status">Checking…</span>
+                  <p class="note">Checks the supervisor from outside. It reports and never restarts anything.</p>
                 </div>
-                <div id="watchdog-note"></div>
-                <div id="watchdog-alerts"></div>
-              </section>
-              <section id="orphans-panel" class="panel" aria-labelledby="orphans-heading" hidden>
-                <div class="panel-head">
-                  <h2 id="orphans-heading">Assignments without task cards</h2>
-                  <span id="orphans-count" class="count"></span>
+                <div class="process-body">
+                  <div id="watchdog-alerts"></div>
+                  <div id="watchdog-note"></div>
                 </div>
-                <div id="orphans"></div>
               </section>
-              <section class="panel system-wide" aria-labelledby="milestones-heading">
-                <div class="panel-head"><h2 id="milestones-heading">Milestone status &amp; verification notes</h2></div>
-                <pre id="milestones" data-scroll-key="milestones"></pre>
-              </section>
-            </div>
-            <p class="note">Task cards, project notes and the shared local board update by themselves while this page is open. No external services are used.</p>
+            </section>
+            <section id="orphans-panel" class="panel" aria-labelledby="orphans-heading" hidden>
+              <div class="panel-head">
+                <h2 id="orphans-heading">Assignments without task cards</h2>
+                <span id="orphans-count" class="count"></span>
+              </div>
+              <div id="orphans"></div>
+            </section>
+            <section class="panel" aria-labelledby="milestones-heading">
+              <div class="panel-head">
+                <h2 id="milestones-heading">Project notes</h2>
+                <span class="count">Milestone status and verification, as written in the project</span>
+              </div>
+              <div id="milestones"></div>
+            </section>
           </section>
         </main>
       </div>

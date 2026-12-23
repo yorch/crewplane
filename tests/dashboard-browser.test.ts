@@ -563,9 +563,13 @@ it("preserves filters, focus and disclosure across polls and reports staleness",
   await banner.filter({ hasText: "Showing the last snapshot" }).waitFor();
   expect(await hostile.isVisible()).toBe(true);
   await page.unroute("**/api/snapshot");
-  await page.locator("#refresh").click();
+  // The banner's own action; focus is not lost when the banner goes.
+  await page.getByRole("button", { name: "Retry now" }).click();
   await page.locator("#connection").filter({ hasText: "Live" }).waitFor();
   expect(await banner.isVisible()).toBe(false);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    "view-title",
+  );
   expect(withoutInjectedFailures(errors)).toEqual([]); // the aborts are this test's own
   await page.close();
 }, 45000);

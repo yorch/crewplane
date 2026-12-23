@@ -290,11 +290,22 @@ it("shows the installed configuration in plain language with problems, lanes, bu
   const builderText = (await builder.innerText()).replace(/\s+/g, " ");
   expect(builderText).toContain("sonnet");
   expect(builderText).toContain("claude");
-  expect(builderText).toContain("Runs per hour: 4");
-  expect(builderText).toContain("Minutes per run: 10 (default)");
-  expect(builderText).toContain("Cost per run: $1");
-  expect(builderText).toContain("Found, not executed");
-  expect(builderText).toContain("Usage coverage: partial");
+  const cell = (name: string) =>
+    builder.locator(`td[data-label="${name}"]`).innerText();
+  expect(await cell("Runs per hour")).toBe("4");
+  expect(await cell("Minutes per run")).toBe("10 (default)");
+  expect(await cell("Cost per run")).toMatch(/^\$1/);
+  // What is fine on most rows waits behind one disclosure.
+  await page
+    .getByText("Instructions, environment and harness programs")
+    .click();
+  const program = page.locator(
+    '.lane-details-table tr[data-row-key="builder"]',
+  );
+  expect(await program.innerText()).toContain("Found, not executed");
+  expect(
+    await program.locator('td[data-label="Usage coverage"]').innerText(),
+  ).toBe("partial");
   expect(
     await page.locator('.lanes-table tr[data-row-key="captain"]').innerText(),
   ).toContain("Disabled");
@@ -415,6 +426,10 @@ it("lists doctor-style problems with codes, the lane and reason, and escapes hos
   expect(unsafeText).toContain("is world-writable");
   expect(unsafeText).toContain("It was not run");
   expect(unsafeText).toContain("crewplane doctor");
+  // The agent's own row says so too, without opening anything.
+  expect(
+    await page.locator('.lanes-table tr[data-row-key="builder"]').innerText(),
+  ).toContain("BINARY_UNSAFE");
   expect(await unsafe.locator("a").first().getAttribute("href")).toBe(
     "#/agents?agent=builder",
   );

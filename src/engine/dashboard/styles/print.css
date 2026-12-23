@@ -10,7 +10,7 @@
   .nav-toggle,
   .icon-button,
   .text-button,
-  .banner,
+  .banner button,
   body dialog[open],
   body .modal[open],
   body .lightbox[open] {
@@ -91,7 +91,6 @@
   .compare-scroll,
   .relay-graph-canvas,
   .relay-graph-table,
-  #milestones,
   details.disclosure pre,
   .agent-request .agent-request-text {
     max-height: none;

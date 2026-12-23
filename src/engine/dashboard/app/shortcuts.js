@@ -46,19 +46,23 @@ function buildHelp() {
     title: "Keyboard shortcuts",
     className: "shortcuts-dialog",
   });
-  const toggle = el("label", undefined, "check shortcuts-toggle");
+  const toggle = el("label", undefined, "pref-check");
   helpToggle = el("input");
   helpToggle.type = "checkbox";
   helpToggle.checked = singleKeys;
+  helpToggle.setAttribute("aria-describedby", "shortcuts-help");
   helpToggle.addEventListener("change", () =>
     setSingleKeys(helpToggle.checked),
   );
-  toggle.append(helpToggle, " Single-key shortcuts");
+  toggle.append(el("span", "Single-key shortcuts"), helpToggle);
   const note = el(
     "p",
-    "Turn single-key shortcuts off if your screen reader or other assistive technology uses those keys. Ctrl or Cmd+K and the Search button keep working. Shortcuts never apply while you are typing or while a dialog is open.",
+    "Turn these off if your screen reader or other assistive technology uses single keys. Ctrl or Cmd+K and the Search button keep working. Shortcuts never apply while you are typing or while a dialog is open.",
     "note",
   );
+  note.id = "shortcuts-help";
+  const setting = el("div", undefined, "pref-row");
+  setting.append(toggle, note);
   const groups = new Map();
   for (const binding of BINDINGS) {
     groups.set(binding.group, [...(groups.get(binding.group) ?? []), binding]);
@@ -66,29 +70,27 @@ function buildHelp() {
   const sections = [];
   for (const [group, bindings] of groups) {
     const section = el("section", undefined, "shortcut-group");
-    section.append(el("h3", group));
+    const heading = el("h3", group);
+    section.append(heading);
+    if (bindings[0].chord)
+      heading.append(
+        el("span", " (press g, then the letter within 1.5 seconds)", "count"),
+      );
     const table = el("dl", undefined, "shortcut-list");
     for (const binding of bindings) {
+      const line = el("div");
       const term = el("dt");
       term.append(keyCaps(binding.keys));
       const description = el("dd", binding.description);
       if (binding.alt)
         description.append(el("span", ` (${binding.alt})`, "count"));
-      table.append(term, description);
+      line.append(term, description);
+      table.append(line);
     }
     section.append(table);
     sections.push(section);
   }
-  help.body.append(
-    el(
-      "p",
-      "Press g, then a letter within a second and a half, to go to a view.",
-      "note",
-    ),
-    ...sections,
-    toggle,
-    note,
-  );
+  help.body.append(...sections, setting);
 }
 export function openHelp() {
   if (!help) buildHelp();

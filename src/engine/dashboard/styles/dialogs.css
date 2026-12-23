@@ -1,22 +1,26 @@
 kbd {
-  padding: 1px 6px;
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
   border: 1px solid var(--border-strong);
-  border-bottom-width: 2px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
 }
-/* Modal dialogs (command palette, shortcuts, preferences) */
+/* Modal dialogs: the only surface that floats, and the only one with a shadow. */
 .modal {
-  width: min(560px, calc(100vw - 24px));
+  width: min(520px, calc(100vw - 24px));
   max-width: none;
   max-height: calc(100vh - 24px);
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: 0 12px 40px var(--shadow-pop);
   color: var(--text);
   overflow: hidden;
 }
@@ -32,26 +36,30 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 8px 6px 20px;
 }
 .modal-title {
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 700;
 }
 .modal-title:focus:not(:focus-visible) {
   outline: none;
 }
+.modal-close {
+  color: var(--text);
+}
 .modal-body {
   display: grid;
   align-content: start;
-  gap: 12px;
+  gap: 18px;
   min-width: 0;
-  padding: 14px 16px 16px;
+  padding: 4px 20px 20px;
   overflow: auto;
 }
+
+/* Command palette: a line to type on, one row per result, the keys below. */
 .palette {
-  width: min(640px, calc(100vw - 24px));
+  width: min(680px, calc(100vw - 24px));
   margin-top: 10vh;
 }
 .palette .modal-head {
@@ -60,48 +68,66 @@ kbd {
 .palette[open] {
   grid-template-rows: minmax(0, 1fr);
 }
+.palette .modal-body {
+  padding: 0;
+  overflow: hidden;
+}
 .palette-box {
   display: grid;
-  gap: 8px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
+  min-height: 0;
 }
 .palette-input {
-  min-height: 44px;
-  font-size: 16px;
+  min-height: 52px;
+  padding: 8px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  border-radius: 0;
+  background: transparent;
+  font-size: 18px;
+}
+/* It is the only field and always has the caret; the ink rule marks it. */
+.palette-input:focus-visible {
+  outline: none;
 }
 .palette-list {
-  display: block;
-  max-height: min(52vh, 440px);
+  max-height: min(56vh, 460px);
+  padding: 6px 0;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 .palette-list:empty {
   display: none;
 }
 .palette-option {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
-  gap: 0 10px;
+  grid-template-columns: 76px minmax(0, auto) minmax(0, 1fr);
+  gap: 0 12px;
   align-items: baseline;
-  min-height: 44px;
-  padding: 8px 12px;
-  border-left: 4px solid transparent;
+  padding: 6px 20px;
   cursor: pointer;
 }
-.palette-option + .palette-option {
-  border-top: 1px solid var(--border);
+.palette-option:hover {
+  background: var(--surface-2);
 }
 .palette-option.is-active {
-  border-left-color: var(--accent);
-  background: var(--accent-weak);
+  background: var(--accent-solid);
+  color: var(--on-accent);
 }
-.palette-kind {
+.palette-kind,
+.palette-sub {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+}
+.palette-option.is-active :is(.palette-kind, .palette-sub) {
+  color: inherit;
+}
+/* Kept in the tree for a screen reader, which hears one option at a time. */
+.is-same-kind:not(.is-active) .palette-kind {
+  opacity: 0;
+}
+.palette-option:not(.is-same-kind, :first-child) {
+  margin-top: 6px;
 }
 .palette-title {
   unicode-bidi: isolate;
@@ -110,109 +136,156 @@ kbd {
 }
 .palette-sub {
   unicode-bidi: isolate;
-  grid-column: 2;
   min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.palette-status,
-.palette-hint {
-  color: var(--muted);
-  font-size: 12px;
-}
-.shortcut-group h3 {
-  margin-bottom: 6px;
-  font-size: 13px;
-}
-.shortcut-list {
-  display: grid;
-  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
-  gap: 6px 14px;
+.palette-foot {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.palette-hint {
+  display: flex;
+  gap: 14px;
+}
+
+/* Shortcuts and preferences: one ruled list, the control at the right. */
+.shortcut-group h3,
+.pref-group legend {
+  width: 100%;
+  padding: 0 0 5px;
+  border-bottom: 1px solid var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.shortcut-group h3 .count {
+  font-weight: 400;
+}
+.shortcut-list > div,
+.pref-row {
+  border-bottom: 1px solid var(--border);
+}
+.shortcut-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
 }
 .shortcut-list dt {
-  margin: 0;
-}
-.shortcut-list dd {
-  margin: 0;
+  order: 1;
 }
 .keys {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
 }
 .keys-then {
   color: var(--muted);
   font-size: 11px;
 }
-.pref-group,
-.pref-sub {
+.pref-row {
   display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 0;
 }
-.pref-sub {
-  margin-top: 4px;
+.pref-check {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
 }
-.pref-group legend,
-.pref-sub legend {
-  padding: 0 6px;
-  font-weight: 650;
+.pref-row .note {
+  grid-column: 1 / -1;
+  max-width: 56ch;
+  margin-top: 1px;
+}
+.pref-row .note:empty {
+  display: none;
 }
 .pref-radios {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: 16px;
 }
-.pref-check {
-  color: var(--text);
-  font-size: 13px;
+.pref-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
-.pref-check input {
+:is(.pref-check, .pref-radio) input {
   width: 16px;
   height: 16px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent-solid);
 }
 @media (pointer: coarse) {
-  .pref-check {
-    min-height: 44px;
+  /* No Escape key here, so the palette shows its Close button instead of keys. */
+  .palette .modal-head {
+    display: flex;
   }
-  .pref-check input {
+  .palette[open] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .palette-hint {
+    display: none;
+  }
+  :is(.pref-check, .pref-radio) input {
     width: 22px;
     height: 22px;
   }
 }
 @media (max-width: 540px) {
+  .palette {
+    margin-top: 12px;
+  }
+  .palette-input {
+    padding-inline: 14px;
+  }
   .palette-option {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-content: center;
+    min-height: 44px;
+    padding-inline: 14px;
   }
   .palette-sub {
-    grid-column: 1;
+    grid-column: 2;
+    text-align: left;
   }
-  .shortcut-list {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
+  .palette-foot {
+    padding-inline: 14px;
   }
-  .shortcut-list dd {
-    margin-bottom: 8px;
+  .modal-head {
+    padding-left: 14px;
+  }
+  .modal-body {
+    padding-inline: 14px;
   }
 }
 @media (forced-colors: active) {
   .palette-option.is-active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
-    border-left-color: Highlight;
   }
   .modal,
   kbd {
     border: 1px solid CanvasText;
   }
-}
-.pref-group .text-button {
-  justify-self: start;
-  border-color: var(--border-strong);
 }

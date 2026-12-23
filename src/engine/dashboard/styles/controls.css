@@ -90,12 +90,6 @@ a.control-button:hover {
   flex-wrap: wrap;
   gap: 8px;
 }
-/* Stop acts on everything above it, not on the limits it follows. */
-#headless-budgets > .control-actions {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
 .control-tasks {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

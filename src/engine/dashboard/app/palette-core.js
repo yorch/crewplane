@@ -93,9 +93,6 @@ export function entriesFromData({
       kind: "action",
       id: action.id,
       title: action.title,
-      subtitle: action.command
-        ? "Opens a dialog"
-        : "Shortcut to a filtered view",
       keys: action.keys,
       href: action.href,
       command: action.command,
