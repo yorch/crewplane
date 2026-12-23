@@ -15,6 +15,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { gitEnvironment } from "./environment.ts";
+import { readPrivateJson } from "./private-json.ts";
 
 /** Shape only: whether a format is registered is decided by the composition root (src/board.ts). */
 const roadmapFormatShape = /^[a-z][a-z0-9-]{0,31}$/;
@@ -384,9 +385,14 @@ export function discoverProject(
   let primary = gitDir === common ? root : reportedPrimary;
   if (reportedPrimary === common && gitDir !== common) {
     try {
-      const binding = JSON.parse(
-        readFileSync(join(common, "crewplane-project.json"), "utf8"),
-      ) as { version: number; root: string; common: string };
+      // Agents can write the common Git directory: never block on a FIFO.
+      const read = readPrivateJson(join(common, "crewplane-project.json"));
+      if (read.kind !== "value") throw new Error("Invalid primary binding");
+      const binding = read.value as {
+        version: number;
+        root: string;
+        common: string;
+      };
       if (
         binding.version !== 1 ||
         binding.common !== common ||

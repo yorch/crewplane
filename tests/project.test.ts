@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -95,6 +95,23 @@ it("discovers one private store across linked worktrees and separate Git directo
     };
     expect(init.projectRoot).toBe(root);
     expect(init.store).toBe(join(root, ".crewplane-state"));
+    // An agent can replace the binding: a FIFO is refused, never waited for.
+    const binding = join(primary.common, "crewplane-project.json");
+    rmSync(binding);
+    execFileSync("mkfifo", [binding]);
+    // In a child: a blocked synchronous open could not be timed out from here.
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { discoverProject } = await import(${JSON.stringify(new URL("../src/project.ts", import.meta.url).href)});
+         discoverProject(process.argv[1]);`,
+        other,
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    expect(child.stderr).toContain("Initialize Crewplane in the primary");
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

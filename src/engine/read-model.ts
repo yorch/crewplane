@@ -6,6 +6,7 @@ import type { Board, LiveTask } from "../contracts.ts";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import type { PlanParser } from "../ports.ts";
+import { readPrivateJson } from "../private-json.ts";
 import {
   coordinatorOf,
   defaultPolicy,
@@ -129,54 +130,55 @@ export function plannedTasks(
   );
 }
 
+interface MonitorAlert {
+  key: string;
+  kind: string;
+  agent: string;
+  task: string | null;
+  text: string;
+}
+/** The known fields of an alert, or nothing when one is missing or mistyped. */
+function monitorAlert(value: unknown): MonitorAlert[] {
+  const alert = value as MonitorAlert | null;
+  if (
+    typeof alert?.key !== "string" ||
+    typeof alert.kind !== "string" ||
+    typeof alert.agent !== "string" ||
+    typeof alert.text !== "string" ||
+    !(alert.task === null || typeof alert.task === "string")
+  )
+    return [];
+  const { key, kind, agent, task, text } = alert;
+  return [{ key, kind, agent, task, text }];
+}
+
+/** Agents can write the monitor's snapshot, so only checked fields leave here. */
 export async function monitorStatus(store: string, now = new Date()) {
-  try {
-    const value = JSON.parse(
-      await readFile(join(store, "monitor/latest.json"), "utf8"),
-    ) as {
-      running: boolean;
-      checkedAt: string;
-      intervalSeconds: number;
-      alerts: Array<{
-        key: string;
-        kind: string;
-        agent: string;
-        task: string | null;
-        text: string;
-      }>;
-      error: string | null;
-    };
-    if (
-      !Number.isFinite(Date.parse(value.checkedAt)) ||
-      !Number.isFinite(value.intervalSeconds) ||
-      value.intervalSeconds < 1 ||
-      !Array.isArray(value.alerts)
-    )
-      throw new Error("Invalid monitor snapshot");
-    const stale =
-      now.getTime() - Date.parse(value.checkedAt) >
-      (value.intervalSeconds * 2 + 5) * 1000;
+  const read = readPrivateJson(join(store, "monitor/latest.json"));
+  const value = read.kind === "value" ? read.value : null;
+  const { running, checkedAt, intervalSeconds, alerts, error } = (value ??
+    {}) as Record<string, unknown>;
+  if (
+    typeof checkedAt !== "string" ||
+    !Number.isFinite(Date.parse(checkedAt)) ||
+    typeof intervalSeconds !== "number" ||
+    intervalSeconds < 1 ||
+    !Array.isArray(alerts)
+  )
     return {
-      ...value,
-      state: !value.running
-        ? "stopped"
-        : stale
-          ? "stale"
-          : value.error
-            ? "error"
-            : "running",
-    };
-  } catch (error) {
-    return {
-      state:
-        (error as NodeJS.ErrnoException).code === "ENOENT"
-          ? "not-started"
-          : "unavailable",
+      state: read.kind === "absent" ? "not-started" : "unavailable",
       checkedAt: null,
       alerts: [],
       error: null,
     };
-  }
+  const stale =
+    now.getTime() - Date.parse(checkedAt) > (intervalSeconds * 2 + 5) * 1000;
+  return {
+    checkedAt,
+    alerts: alerts.flatMap(monitorAlert),
+    error: typeof error === "string" ? error : null,
+    state: !running ? "stopped" : stale ? "stale" : error ? "error" : "running",
+  };
 }
 
 export const headlessStatus = readHeadless;

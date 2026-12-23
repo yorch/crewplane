@@ -1,7 +1,9 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { constants } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   rm,
@@ -325,6 +327,13 @@ it("reports torn locks and interrupted recovery with a clear manual-inspection e
   }
 });
 
+/** Release a reader that did block on a FIFO, so a failure cannot hang the run. */
+const unblock = (path: string) =>
+  open(path, constants.O_WRONLY | constants.O_NONBLOCK).then(
+    (handle) => handle.close(),
+    () => undefined,
+  );
+
 it("takes over a lock whose PID now belongs to another process, only on proof", async () => {
   const directory = await mkdtemp(join(tmpdir(), "relay-watch-reused-"));
   const path = join(directory, "watcher.lock");
@@ -390,5 +399,62 @@ it("leaves no lock behind when it cannot be written", async () => {
     await (await acquire(directory))();
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("never blocks on a FIFO in place of its lock or its observation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-watch-fifo-"));
+  const store = join(root, ".crewplane-state");
+  const directory = join(store, "monitor");
+  const lock = join(directory, "watcher.lock");
+  const latest = join(directory, "latest.json");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    await mkdir(directory, { recursive: true });
+    execFileSync("mkfifo", [lock, latest]);
+    await expect(acquire(directory)).rejects.toThrow(`manually: ${lock}`);
+    expect((await monitorStatus(store)).state).toBe("unavailable");
+    expect((await poll(root, directory, settings)).changed).toBe(true);
+    expect((await stat(latest)).isFile()).toBe(true);
+    expect((await monitorStatus(store)).state).toBe("running");
+  } finally {
+    await unblock(lock);
+    await unblock(latest);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+it("passes on only well-formed alerts and known fields of a monitor snapshot", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-watch-alerts-"));
+  try {
+    await mkdir(join(store, "monitor"));
+    const good = { key: "k", kind: "stale", agent: "B", task: null, text: "t" };
+    await writeFile(
+      join(store, "monitor/latest.json"),
+      JSON.stringify({
+        running: true,
+        checkedAt: time.toISOString(),
+        intervalSeconds: 30,
+        error: { toString: "x" },
+        extra: "x",
+        alerts: [
+          null,
+          "text",
+          { ...good, kind: 5 },
+          { ...good, task: undefined },
+          { ...good, extra: "x" },
+        ],
+      }),
+    );
+    expect(await monitorStatus(store, time)).toEqual({
+      state: "error",
+      checkedAt: time.toISOString(),
+      alerts: [good],
+      error: null,
+    });
+    await writeFile(join(store, "monitor/latest.json"), "null");
+    expect((await monitorStatus(store)).state).toBe("unavailable");
+  } finally {
+    await rm(store, { recursive: true, force: true });
   }
 });
