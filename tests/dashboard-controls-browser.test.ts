@@ -1235,9 +1235,21 @@ it("says why an agent is paused above the controls, and keeps the table readable
         "Paused: CLI run failed (exit code 1); it wrote no error output",
       )
       .waitFor();
-    const retry = await button(page, "Retry").first().boundingBox();
-    const why = await callout.boundingBox();
-    expect(why?.y ?? 0).toBeLessThan(retry?.y ?? 0);
+    // Positions are read in one step: a live update may redraw in between.
+    await button(page, "Retry").first().waitFor();
+    const [why, retry] = await page.evaluate(() => {
+      const top = (node?: Element | null) => node?.getBoundingClientRect().top;
+      return [
+        top(document.querySelector("#agent-detail .agent-callout")),
+        top(
+          [...document.querySelectorAll("button")].find(
+            (node) => node.textContent?.trim() === "Retry",
+          ),
+        ),
+      ];
+    });
+    expect(retry).toBeGreaterThan(0);
+    expect(why).toBeLessThan(retry ?? 0);
     expect(
       await callout
         .getByRole("link", { name: "See its runs" })
@@ -1252,7 +1264,6 @@ it("says why an agent is paused above the controls, and keeps the table readable
       .getByText("1,234,567", { exact: true })
       .waitFor();
     // Names and task ids stay on one line next to the open pane.
-    // In one step: a live update may redraw the rows between two reads.
     const heights = await page
       .locator(".agents-table td[data-label=Agent] a, .agents-table td a.mono")
       .evaluateAll((cells) =>
