@@ -221,7 +221,7 @@
                 <button id="messages-all" type="button" aria-pressed="false">All <span id="message-count" class="segmented-count"></span></button>
               </fieldset>
               <label class="field field-grow">Search<input id="message-search" type="search" placeholder="Message, task or agent…" autocomplete="off" /></label>
-              <label class="field">Agent<select id="message-agent" aria-describedby="message-agent-help"><option value="">All agents</option></select><span id="message-agent-help" class="field-help" aria-hidden="true">Also shows messages sent to everyone</span></label>
+              <label class="field">Agent<select id="message-agent" aria-describedby="message-agent-help"><option value="">All agents</option></select></label>
               <label class="field">Phase<select id="message-phase"><option value="">All phases</option></select></label>
               <div class="toolbar-actions">
                 <button id="messages-clear" class="text-button" type="button" hidden>Clear filters</button>
@@ -229,6 +229,7 @@
             </fieldset>
             <div class="view-meta">
               <span id="message-result" class="count" role="status"></span>
+              <span id="message-agent-help" class="inline-note" aria-hidden="true" hidden>Also shows messages sent to everyone</span>
             </div>
             <p id="messages-note" class="note messages-note" hidden></p>
             <p id="messages-notice" class="note messages-note" role="status"></p>
@@ -296,33 +297,37 @@
           </section>
 
           <section id="view-relationships" class="view" aria-labelledby="view-title" hidden>
-            <fieldset class="toolbar" aria-label="Graph options">
-              <label class="field">Graph view
-                <select id="graph-view">
-                  <option value="communication">Communication</option>
-                  <option value="dependencies">Task dependencies</option>
-                </select>
-              </label>
-            </fieldset>
-            <fieldset id="graph-scale" class="toolbar" aria-label="Graph scale options" hidden>
-              <label class="field">Group by
-                <select id="graph-group"><option value="none">No grouping</option></select>
-              </label>
-              <label class="field">Focus distance
-                <select id="graph-hops">
-                  <option value="1">1 hop</option>
-                  <option value="2">2 hops</option>
-                  <option value="3">3 hops</option>
-                </select>
-              </label>
-              <div class="toolbar-actions graph-pager">
-                <span id="graph-focus-state" class="count">No node focused. Use Focus on a node in the list.</span>
-                <button id="graph-focus-clear" class="text-button" type="button" hidden>Clear focus</button>
-                <button id="graph-prev" class="text-button" type="button" disabled>Previous 50</button>
-                <span id="graph-page-state" class="count" role="status"></span>
-                <button id="graph-next" class="text-button" type="button" disabled>Next 50</button>
-              </div>
-            </fieldset>
+            <div class="graph-bar">
+              <fieldset class="toolbar" aria-label="Graph options">
+                <label class="field">Show
+                  <select id="graph-view" aria-label="Graph view">
+                    <option value="communication">Communication</option>
+                    <option value="dependencies">Task dependencies</option>
+                  </select>
+                </label>
+              </fieldset>
+              <fieldset id="graph-scale" class="toolbar" aria-label="Graph scale options" hidden>
+                <label class="field">Group by
+                  <select id="graph-group"><option value="none">No grouping</option></select>
+                </label>
+                <div id="graph-focus" class="toolbar-actions" hidden>
+                  <span id="graph-focus-state" class="count"></span>
+                  <label class="field">within
+                    <select id="graph-hops" aria-label="Focus distance">
+                      <option value="1">1 hop</option>
+                      <option value="2">2 hops</option>
+                      <option value="3">3 hops</option>
+                    </select>
+                  </label>
+                  <button id="graph-focus-clear" class="text-button" type="button" hidden>Clear focus</button>
+                </div>
+                <div id="graph-pager" class="toolbar-actions" hidden>
+                  <button id="graph-prev" class="text-button" type="button" disabled>Previous 50</button>
+                  <span id="graph-page-state" class="count" role="status"></span>
+                  <button id="graph-next" class="text-button" type="button" disabled>Next 50</button>
+                </div>
+              </fieldset>
+            </div>
             <div class="view-meta graph-meta">
               <p id="graph-note" class="note">Waiting for graph data.</p>
               <details class="info" data-key="info-graph-coverage">
