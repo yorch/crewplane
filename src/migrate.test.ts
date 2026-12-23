@@ -1494,3 +1494,29 @@ esac
     vi.unstubAllEnvs();
   }
 });
+
+it("restores halts left aside by a crash between the publishing renames", async () => {
+  const p = project();
+  p.seed(validState(), false);
+  // The crash: the destination was renamed aside, the staged tree not yet in.
+  const prior = `${p.control}.prior-0a1b2c3d`;
+  mkdirSync(join(prior, "commands"), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(prior, "commands", `${uuid(7)}.json`),
+    JSON.stringify({
+      v: 2,
+      action: "pause",
+      all: true,
+      at: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+  const dry = await p.migrate({ dryRun: true });
+  expect(dry.rearmedCommands.map((command) => command.id)).toEqual([uuid(7)]);
+  expect(existsSync(prior)).toBe(true);
+  expect(existsSync(p.control)).toBe(false);
+  const done = await p.migrate();
+  expect(done.status).toBe("migrated");
+  expect(readdirSync(join(p.control, "commands"))).toEqual([`${uuid(7)}.json`]);
+  expect(existsSync(prior)).toBe(false);
+});
