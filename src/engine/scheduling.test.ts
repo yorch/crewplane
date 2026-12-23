@@ -220,3 +220,59 @@ it("does not call a coordinator-owned task queued, because no run is ever schedu
   expect(code("lead", "review")).toBe("coordinator-disposition");
   expect(code("F")).not.toBe("coordinator-owned");
 });
+
+it("says what stopped the task's agent, whether or not the supervisor runs", () => {
+  const live = {
+    assignment: { id: "assignment-2" },
+    status: null,
+  };
+  const paused = (pauseKind: string, key = "F:P0-20:assignment-2") => ({
+    r: {
+      ...{ key, lane: "F", task: "P0-20", cwd: "/synthetic", pauseKind },
+      ...{ status: "paused", reason: "", seen: [], runs: [], noProgress: 0 },
+    },
+  });
+  const at = (extra: object, of: object = {}) =>
+    schedulingReason(
+      { ...task, live, ...of } as typeof task,
+      { ...state(), ...extra } as unknown as State,
+      cfg,
+      now,
+    );
+  for (const running of [true, false]) {
+    expect(at({ running, records: paused("decision") })).toMatchObject({
+      code: "agent-decision",
+      label: "F stopped and waits for your decision",
+    });
+    expect(at({ running, records: paused("failure") })).toMatchObject({
+      code: "agent-failed",
+      label: "F stopped after a failure. It starts again after a retry",
+    });
+    expect(at({ running, records: paused("no-progress") }).code).toBe(
+      "agent-no-progress",
+    );
+    expect(at({ running, records: paused("operator") }).code).toBe("paused");
+    expect(at({ running, held: ["F"] })).toMatchObject({
+      code: "paused",
+      label: "F is on hold; it starts nothing until the hold is lifted",
+    });
+    expect(at({ running, instanceHeld: true })).toMatchObject({
+      code: "paused",
+      label: "All agents are on hold; nothing starts until the hold is lifted",
+    });
+  }
+  // A pause of an earlier assignment of the task stops nothing.
+  expect(at({ records: paused("failure", "F:P0-20:assignment-1") }).code).toBe(
+    "queued",
+  );
+  expect(at({ running: false })).toMatchObject({
+    label: "The supervisor is not running, so no agent works on this",
+  });
+  // The submission waits for the coordinator, whatever the agent does.
+  expect(at({ records: paused("failure") }, { state: "review" })).toMatchObject(
+    {
+      code: "coordinator-disposition",
+      label: "Submitted. coordinator must now check it, merge it and accept it",
+    },
+  );
+});
