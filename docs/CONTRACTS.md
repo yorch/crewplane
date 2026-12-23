@@ -91,7 +91,18 @@ document with `ended`, `remaining` and `unproven` (lists of the same shape).
 `code` is `UNSUPERVISED_ENDED` (`applied`), `CLEANUP_UNVERIFIED` (`refused`:
 signalled but still there) or `OWNERSHIP_UNPROVEN` (`refused`: not signalled);
 the exit code is `2` when `remaining` or `unproven` is not empty. `status` exits
-`1` with its report when `state.json` or `desired.json` is damaged.
+`1` with its report when `state.json` or `desired.json` is damaged. The outcome
+document has the additive `unrecorded` (the cause) when the agents were ended
+but the outcome could not be saved.
+
+**Unconfirmed cleanups.** `status` has the additive `unconfirmedCleanups`,
+present only when a run waits for `retry --confirm-cleanup`: each `{runId, lane,
+task, pids, searched}`. `pids` are live processes that carry the run's id
+(Linux). `searched: false` means that an empty `pids` proves nothing, as always
+on macOS. While `pids` is not empty the confirmation is refused, by the CLI with
+exit `1` before it is queued and by the supervisor with `PROCESSES_ALIVE`.
+`cancel` with `all` and no live run is `noop` with `RUN_NOT_ACTIVE` (before:
+`refused`); for a named run it stays `refused`.
 
 **Recover.** `recover` prints `{version, status, ignoredPids, setAside}` and,
 when a new state was written, `held: "all"` and `next`. `status` is `recovered`,
@@ -106,6 +117,8 @@ either way. `message` is a fixed validation message, never raw engine text.
 `BINDING_INVALID` (the store and control directory do not match, so `start` would
 refuse; `CONFIG_MISSING` is then omitted), `STATE_INVALID` (`state.json` or
 `desired.json` in the control directory is unreadable or invalid),
+`CONTROL_UNWRITABLE` (a small file could not be written in the control
+directory or its queue; not tried for a supervised agent),
 `STORE_UNREADABLE` (the board cannot be read), `AGENTS_UNSUPERVISED` (agents
 of a supervisor that ended still run),
 `CONFIG_MISSING` (not configured), `CONFIG_INVALID`
