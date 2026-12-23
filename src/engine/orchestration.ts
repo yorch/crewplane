@@ -11,7 +11,7 @@ import {
 } from "./fair-scheduler.ts";
 import { harnessKey } from "./harness.ts";
 import type { snapshot } from "./read-model.ts";
-import { awaitsReply } from "./wait-policy.ts";
+import { awaitsReply, takenOverRequests } from "./wait-policy.ts";
 
 type Board = Awaited<ReturnType<typeof snapshot>>;
 
@@ -47,6 +47,23 @@ export function evaluateOrchestration(
       at < through ||
       (at === through && !!record.seenMessagesAtBoundary?.includes(message.id))
     );
+  };
+
+  const takenOver = takenOverRequests(state);
+  const isReviewRequest = (m: Board["messages"][number]) =>
+    m.kind === "request" &&
+    !!m.reviewCommit &&
+    reviewersOf(config).includes(m.to);
+  /** The review request a message belongs to by its reply chain, or null. */
+  const reviewThread = (message: Board["messages"][number]) => {
+    const visited = new Set<string>();
+    let m: Board["messages"][number] | undefined = message;
+    while (m && !visited.has(m.id)) {
+      if (isReviewRequest(m)) return m.id;
+      visited.add(m.id);
+      m = m.replyTo ? messageById.get(m.replyTo) : undefined;
+    }
+    return null;
   };
 
   const laneNames = Object.keys(config.lanes);
@@ -190,7 +207,7 @@ export function evaluateOrchestration(
     work.events = work.events.filter(
       (event) => !event.startsWith("message:") || !eventSeen(old, event),
     );
-    const outboundWait = awaitsReply(board, work);
+    const outboundWait = awaitsReply(board, work, takenOver);
     const unfinished =
       (work.lane === coordinator && old?.finalState === "working") ||
       kind === "review" ||
@@ -319,25 +336,49 @@ export function evaluateOrchestration(
         now,
       );
     } else if (reviewersOf(config).includes(lane)) {
-      for (const request of board.unanswered.filter(
+      const requests = board.unanswered.filter(
         (m) =>
           m.from === coordinator &&
           m.to === lane &&
           m.kind === "request" &&
           m.task &&
           !!m.reviewCommit,
-      )) {
+      );
+      const open = requests.some((m) => !takenOver.has(m.id));
+      for (const request of requests) {
+        const served = takenOver.get(request.id);
+        const messages = incoming.filter((m) => {
+          if (m.task !== request.task) return false;
+          if (!served) return true;
+          // Served: only something new for this very review can start it again,
+          // not another request for the task or a broadcast about it.
+          const thread = reviewThread(m);
+          return thread === request.id || (thread === null && m.to === lane);
+        });
+        if (
+          served &&
+          messages.every((m) => eventSeen(served, `message:${m.id}`)) &&
+          !state.notices[lane]?.some((note) =>
+            noteAppliesTo(note, { lane, task: request.task }, coordinator),
+          )
+        )
+          continue;
+        // A note goes to one run: a review still open must get it first.
+        const yields = !!served && open;
+        const enqueuedAt = yields ? now : instant(request.at, now);
         const key = `${lane}:${request.id}${suffix}`;
         const virtualId = `review:${request.id}`;
         const source = tasks.find((t) => t.id === request.task);
         const metadata: Metadata = {
           version: 1,
-          priority: source?.metadata?.priority ?? "gate-critical",
+          priority: yields
+            ? "low"
+            : (source?.metadata?.priority ?? "gate-critical"),
           dependsOn: [],
           reviewOf: request.reviewCommit
             ? { taskId: request.task as string, commit: request.reviewCommit }
             : null,
-          enqueuedAt: instant(request.at, now),
+          enqueuedAt,
           updatedBy: coordinator,
         };
         tasks.push({
@@ -354,14 +395,12 @@ export function evaluateOrchestration(
           task: request.task,
           events: [
             `review:${request.id}`,
-            ...incoming
-              .filter((m) => m.task === request.task)
-              .map((m) => `message:${m.id}`),
+            ...messages.map((m) => `message:${m.id}`),
           ],
           reason:
             "Complete the exact pinned review and answer its original thread",
         };
-        add(work, "review", instant(request.at, now), virtualId);
+        add(work, "review", enqueuedAt, virtualId);
       }
     } else {
       for (const t of active.filter((t) => t.live?.assignment.owner === lane)) {

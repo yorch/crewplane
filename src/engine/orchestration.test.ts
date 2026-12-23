@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { operatorNote } from "./control-policy.ts";
+import { operatorNote, validState } from "./control-policy.ts";
 import type { snapshot } from "./dashboard.ts";
 import { evaluateOrchestration } from "./orchestration.ts";
 import type { Config, RecordState, State } from "./supervisor.ts";
@@ -1088,4 +1088,95 @@ it("runs the coordinator before urgent tasks when there is a single slot", () =>
       now,
     ).work.map((w) => w.lane),
   ).toEqual(["coordinator"]);
+});
+
+/** A no-tools review of P1-01 whose findings the operator took over. */
+const takenOverReview = () => {
+  const b = board([task("P1-01", "B", "ready"), task("P1-02", "C", "ready")]);
+  const request = message("review", "P1-01", "reviewer");
+  b.messages.push(request);
+  b.unanswered.push(request);
+  const s = state();
+  const review = () =>
+    evaluateOrchestration(b, s, config, now).work.filter(
+      (w) => w.lane === "reviewer",
+    );
+  const runId = "1794100000001-00000000-0000-4000-8000-000000000001";
+  remember(s, must(review()[0]), {
+    runId,
+    seen: ["review:review"],
+    seenMessagesThrough: request.at,
+    seenMessagesAtBoundary: ["review"],
+    waitingForEvent: true,
+    takenOver: { requestId: "review", runId },
+  });
+  const send = (id: string, extra: Record<string, unknown> = {}) => {
+    const m = {
+      ...message(id, "P1-01", "reviewer", "question"),
+      reviewCommit: undefined,
+      at: new Date(now - 5000).toISOString(),
+      ...extra,
+    } as unknown as Board["messages"][number];
+    b.messages.push(m);
+    if (["question", "request"].includes(m.kind)) b.unanswered.push(m);
+  };
+  return { b, s, review, send };
+};
+it("does not run a review again whose findings the operator took over", () => {
+  const { b, s, review } = takenOverReview();
+  expect(review()).toEqual([]);
+  // As a restart reads it back.
+  const restarted = JSON.parse(JSON.stringify(s)) as State;
+  expect(validState(restarted)).toBe(true);
+  // A new session epoch gives the review another record key.
+  const epoch = {
+    ...config,
+    lanes: { ...config.lanes, reviewer: { enabled: true, sessionEpoch: "e2" } },
+  };
+  for (const value of [config, epoch])
+    expect(
+      evaluateOrchestration(b, restarted, value, now + 60000).work.filter(
+        (w) => w.lane === "reviewer",
+      ),
+    ).toEqual([]);
+});
+it("starts a taken-over review again for a nudge or a message about it, not for a broadcast", () => {
+  const nudged = takenOverReview();
+  nudged.s.notices = { reviewer: [operatorNote("again", "P1-01")] };
+  expect(nudged.review()).toHaveLength(1);
+  const replied = takenOverReview();
+  replied.send("follow-up", { replyTo: "review" });
+  expect(replied.review()[0]?.events).toContain("message:follow-up");
+  const direct = takenOverReview();
+  direct.send("direct");
+  expect(direct.review()).toHaveLength(1);
+  const broadcast = takenOverReview();
+  broadcast.send("broadcast", { to: "all" });
+  expect(broadcast.review()).toEqual([]);
+});
+it("gives a new review request its run and its note, not the taken-over one", () => {
+  const { s, review, send } = takenOverReview();
+  send("second", { kind: "request", reviewCommit: "b".repeat(40) });
+  s.notices = { reviewer: ["for whoever runs next"] };
+  expect(review().map((w) => w.key)).toEqual(["reviewer:second"]);
+  // Once the second one has run, the first stays served.
+  delete s.notices.reviewer;
+  remember(s, must(review()[0]), {
+    waitingForEvent: true,
+    runId: "x",
+    takenOver: { requestId: "second", runId: "x" },
+  });
+  expect(review()).toEqual([]);
+});
+it("no longer counts a taken-over request as something the coordinator waits for", () => {
+  const { b, s } = takenOverReview();
+  const coordinator = () =>
+    evaluateOrchestration(b, s, config, now).work.find(
+      (w) => w.lane === "coordinator",
+    );
+  remember(s, must(coordinator()), { finalState: "working" });
+  expect(coordinator()).toBeDefined();
+  // The same request while a later run of the review is the latest.
+  must(s.records["reviewer:review"]).runId = "later";
+  expect(coordinator()).toBeUndefined();
 });

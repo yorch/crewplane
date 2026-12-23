@@ -333,6 +333,10 @@ export function validState(value: unknown): value is State {
       (r.cancelRequested !== undefined &&
         typeof r.cancelRequested !== "boolean") ||
       (r.deliveredNotes !== undefined && !validNotes(r.deliveredNotes)) ||
+      (r.takenOver !== undefined &&
+        (!r.takenOver ||
+          typeof r.takenOver.requestId !== "string" ||
+          typeof r.takenOver.runId !== "string")) ||
       (r.lastSessionReset !== undefined &&
         (!r.lastSessionReset ||
           typeof r.lastSessionReset !== "object" ||

@@ -1168,6 +1168,86 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     const before = (await load())?.records[recordKey]?.runs.length ?? 0;
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect((await load())?.records[recordKey]?.runs.length ?? 0).toBe(before);
+
+    const requestId = record?.seen
+      .find((event) => event.startsWith("review:"))
+      ?.slice("review:".length);
+    const send = async (value: Record<string, unknown>) => {
+      const state = await load();
+      await writeFile(
+        join(directory, "commands", `${crypto.randomUUID()}.json`),
+        JSON.stringify({
+          v: 2,
+          action: "resolve",
+          lane: "reviewer",
+          task: "T1",
+          pauseId: state?.records[recordKey]?.pauseId,
+          generation: state?.generation,
+          at: new Date().toISOString(),
+          ...value,
+        }),
+      );
+    };
+    const pausedAfter = (runs: number) =>
+      until(async () => {
+        const r = (await load())?.records[recordKey];
+        return r?.runs.length === runs && r.status === "paused";
+      });
+    const promptOf = () =>
+      readFile(
+        join(
+          root,
+          ".crewplane-local/headless/control/reviewer/.advisory-input",
+        ),
+        "utf8",
+      );
+    // A denial runs the review once more, with the note, and asks again.
+    await send({ resolution: "deny", text: "Look at the second file too" });
+    await pausedAfter(before + 1);
+    expect(await promptOf()).toContain("Denied: Look at the second file too");
+    // An approval takes the findings over: nothing runs again.
+    await send({ resolution: "approve", text: "I will fix it myself" });
+    await until(
+      async () => (await load())?.records[recordKey]?.status === "idle",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const served = await load();
+    expect(served?.records[recordKey]).toMatchObject({
+      status: "idle",
+      waitingForEvent: true,
+      takenOver: { requestId, runId: served?.records[recordKey]?.runId },
+    });
+    expect(served?.records[recordKey]?.runs).toHaveLength(before + 1);
+    expect(served?.notices.reviewer).toBeUndefined();
+    expect(served?.notices.coordinator).toHaveLength(1);
+    expect(served?.notices.coordinator?.[0]).toContain("I will fix it myself");
+    expect(served?.notices.coordinator?.[0]).toContain(`request ${requestId}`);
+    expect(served?.controlLog?.at(-1)).toMatchObject({
+      outcome: "applied",
+      code: "FINDINGS_TAKEN_OVER",
+    });
+    // The board does not claim an answer.
+    expect(
+      (await readSnapshot(root)).unanswered.some((m) => m.id === requestId),
+    ).toBe(true);
+    // A message to the reviewer about the task starts it again and reaches its prompt.
+    agents(
+      "send",
+      "--agent",
+      "coordinator",
+      "--to",
+      "reviewer",
+      "--kind",
+      "question",
+      "--task",
+      "T1",
+      "--text",
+      "Does this hold for the renamed file?",
+    );
+    await pausedAfter(before + 2);
+    const followUp = await promptOf();
+    expect(followUp).toContain("Does this hold for the renamed file?");
+    expect(followUp).toContain("Synthetic pinned review");
   } finally {
     controller.abort();
     if (running) await running;

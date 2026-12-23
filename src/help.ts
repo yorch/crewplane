@@ -37,7 +37,9 @@ Usage: crewplane [--project PATH] COMMAND
   retry --lane ID --task ID --new-session true --text NOTE
                                Start a fresh native session for one task
   resolve --lane ID [--task ID] --pause UUID (--approve true|--deny true) --text NOTE
-                               Record an operator decision for a decision pause
+                               Record an operator decision for a decision pause.
+                               No-tools (Pi) reviews: approve takes the findings
+                               over and ends the review, deny runs it once more
   cancel --lane ID --run RUN   Terminate one live run
   cancel --all true            Terminate every live run
   stop [--cancel-active true]  Request intentional stop and drain

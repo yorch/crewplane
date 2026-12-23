@@ -47,13 +47,17 @@ const KINDS = {
     verb: "Approve",
     note: "required",
     effect: (c) =>
-      `Approves the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the approval and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
+      c.advisory
+        ? `You take over the findings ${c.lane} reported${c.task ? ` on ${c.task}` : ""}. This review is not run again unless you nudge the agent or it gets a new message. The request stays unanswered; your note goes to the coordinator. It applies only if the agent is still at revision ${c.rev}.`
+        : `Approves the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the approval and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
   },
   "resolve-deny": {
     verb: "Deny",
     note: "required",
     effect: (c) =>
-      `Denies the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the reason and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
+      c.advisory
+        ? `Runs this review${c.task ? ` of ${c.task}` : ""} on ${c.lane} once more with your note, then asks you again. It uses one run of the agent's budget. It applies only if the agent is still at revision ${c.rev}.`
+        : `Denies the decision ${c.lane} is waiting on${c.task ? ` for ${c.task}` : ""}. Your note is sent to the agent as the reason and it resumes. It applies only if the agent is still at revision ${c.rev}.`,
   },
   nudge: {
     verb: "Nudge",
@@ -238,6 +242,8 @@ const CODES = {
   NEW_SESSION: "A fresh native session will be used for the next run.",
   CLEANUP_ACKNOWLEDGED: "Cleanup was recorded and the pause cleared.",
   APPROVED: "The decision was approved and the agent was told.",
+  FINDINGS_TAKEN_OVER:
+    "You took the findings over. The review will not run again on its own, and your note was queued for the coordinator.",
   DENIED: "The decision was denied and the agent was told.",
   NOTICE_QUEUED: "The note was queued for the agent.",
   NOTES_FULL:

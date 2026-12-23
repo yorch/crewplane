@@ -387,7 +387,7 @@ export function buildConfig(
     );
   if (answers.roles.reviewer === "pi")
     notes.push(
-      "Pi reviewers run no-tools: each review ends as a paused advisory decision that you answer with `crewplane resolve` (or the dashboard's Approve/Deny)",
+      "Pi reviewers run no-tools: each review ends as a paused advisory decision that you answer with `crewplane resolve` (or the dashboard's Approve/Deny): approve takes the findings over and ends the review, deny runs it once more",
     );
   if (harnessesUsed(answers.roles).includes("opencode"))
     notes.push(

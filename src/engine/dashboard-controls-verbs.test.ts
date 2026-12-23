@@ -985,6 +985,22 @@ describe("capability block", () => {
     expect(verbs["CP-259"]).toBeDefined();
     expect(verbs["CP-200"]).toBeUndefined();
   });
+  it("marks a decision of a no-tools run, whose approval ends the review", () => {
+    const records = {
+      "reviewer:a": record({
+        key: "reviewer:a",
+        lane: "reviewer",
+        harness: "pi",
+      }),
+      "builder:CP-101": record({ harness: "claude" }),
+    };
+    const view = controlsView(true, state({ records }) as never, null, {
+      running: true,
+    }) as { lanes: Array<{ lane: string; tasks: object[] }> };
+    const [builder, reviewer] = view.lanes;
+    expect(reviewer?.tasks[0]).toMatchObject({ advisory: true });
+    expect(builder?.tasks[0]).not.toHaveProperty("advisory");
+  });
   it("derives per-lane verbs and pins from the persisted state", async () => {
     writeRuntime(
       state({

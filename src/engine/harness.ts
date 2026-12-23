@@ -435,6 +435,9 @@ export function validateHarness(
   // non-empty string; only doctor opts out and ignores the result.
   return binary as string;
 }
+/** Whether a run was a no-tools turn, whose findings only the operator can use. */
+export const isAdvisoryRun = (record: Pick<NativeSession, "harness">) =>
+  harnessCapabilities[record.harness ?? "codex"]?.nativeTools === "disabled";
 export function harnessKey(lane: LaneHarness | undefined) {
   return lane?.sessionEpoch
     ? `:harness:${harnessName(lane)}:epoch:${lane.sessionEpoch}`

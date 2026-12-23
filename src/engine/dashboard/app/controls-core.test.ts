@@ -155,3 +155,15 @@ it("warns only about commands that a restart would refuse", () => {
   for (const state of ["running", "draining", undefined])
     expect(supervisorWarning("nudge", state)).toBeNull();
 });
+
+it("says what approving and denying a no-tools review does", () => {
+  const advisory = { ...ctx, advisory: true };
+  expect(plan("resolve-approve", advisory).effect).toContain(
+    "is not run again",
+  );
+  expect(plan("resolve-deny", advisory).effect).toContain("once more");
+  expect(plan("resolve-approve", ctx).effect).toContain("it resumes");
+  expect(requestBody(plan("resolve-approve", advisory), filled, rid)).toEqual(
+    requestBody(plan("resolve-approve", ctx), filled, rid),
+  );
+});

@@ -56,6 +56,7 @@ function context(lane, task, runId) {
     ...(t?.runId ? { runId: t.runId } : {}),
     ...(t?.sessionId ? { sessionId: t.sessionId } : {}),
     ...(t?.pauseId ? { pauseId: t.pauseId } : {}),
+    ...(t?.advisory ? { advisory: true } : {}),
   };
 }
 
