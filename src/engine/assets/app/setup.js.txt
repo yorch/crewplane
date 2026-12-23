@@ -106,7 +106,7 @@ function problemsPanel(config) {
       config.state === "valid"
         ? el(
             "p",
-            "No problems found by the same checks as crewplane doctor.",
+            `The configuration has no problems${warnings.length ? ", but see the warnings below" : ""}. crewplane doctor also checks the board, the supervisor's files and updates.`,
             "note",
           )
         : el("p", "No individual problems were listed.", "note"),
@@ -139,7 +139,9 @@ function problemsPanel(config) {
       "span",
       problems.length
         ? `${problems.length}${config.problemsTruncated ? "+" : ""}`
-        : "None",
+        : warnings.length
+          ? `None, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`
+          : "None",
       "count",
     ),
   );

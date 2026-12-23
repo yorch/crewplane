@@ -99,9 +99,12 @@ button:disabled {
   outline-offset: 2px;
 }
 #main:focus,
-h1:focus,
-h2:focus {
+h1:focus:not(:focus-visible),
+h2:focus:not(:focus-visible) {
   outline: none;
+}
+.view-header h1 {
+  width: fit-content;
 }
 .mono {
   font-family: var(--font-mono);
@@ -925,8 +928,8 @@ details.info p {
   font-size: 12px;
 }
 .card-note {
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 .card-foot {
   display: flex;
@@ -2753,7 +2756,7 @@ body:has(.modal[open]) {
   font-size: 16px;
   font-weight: 650;
 }
-.modal-title:focus {
+.modal-title:focus:not(:focus-visible) {
   outline: none;
 }
 .modal-body {
@@ -2992,7 +2995,7 @@ body:has(.modal[open]) {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.run-compare h3:focus {
+.run-compare h3:focus:not(:focus-visible) {
   outline: none;
 }
 .compare-scroll {
@@ -3049,6 +3052,16 @@ body:has(.modal[open]) {
 .pref-group .text-button {
   justify-self: start;
   border-color: var(--border-strong);
+}
+
+/* Message window note: how much of the board is loaded */
+.messages-note {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+/* The live region stays in the page while it has nothing to say. */
+.messages-note:empty {
+  margin: 0;
 }
 
 /* Printing: a plain, light page of the current view. Controls, the sidebar and
@@ -3124,14 +3137,48 @@ body:has(.modal[open]) {
     color: var(--text);
     text-decoration: underline;
   }
-}
-
-/* Message window note: how much of the board is loaded */
-.messages-note {
-  margin: 0 0 8px;
-  overflow-wrap: anywhere;
-}
-/* The live region stays in the page while it has nothing to say. */
-.messages-note:empty {
-  margin: 0;
+  /* Nothing to press is printed (run history rows and graph nodes are
+     buttons, but they are content), no list stays in a scroll box, and times
+     are the exact ones: "2m ago" means nothing on paper. */
+  #main button:not(.run-row, .relay-graph *),
+  input,
+  select,
+  textarea,
+  #main label:has(input),
+  .view-meta details {
+    display: none;
+  }
+  .run-history,
+  .timeline,
+  .run-events,
+  .detail-pane,
+  .board,
+  .agents-table.is-scrollable,
+  .compare-scroll,
+  .relay-graph-canvas,
+  .relay-graph-table,
+  #milestones,
+  details.disclosure pre,
+  .agent-request .agent-request-text {
+    max-height: none;
+    overflow: visible;
+  }
+  .detail-pane {
+    position: static;
+  }
+  .evidence-card,
+  .evidence-media {
+    overflow: visible;
+  }
+  .time-relative {
+    display: none;
+  }
+  .time-exact {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
 }

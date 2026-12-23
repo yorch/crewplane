@@ -94,6 +94,10 @@ export function onRouteChange() {
   const next = parseHash(window.location.hash);
   if (!next.valid) window.history.replaceState(null, "", hrefFor("overview"));
   store.route = next;
+  // Back (or any other navigation) leaves no dialog over the new view. The
+  // evidence lightbox follows the route by itself.
+  for (const dialog of document.querySelectorAll("dialog[open]:not(.lightbox)"))
+    dialog.close();
   rememberFilters();
   closeNav();
   applyControls();

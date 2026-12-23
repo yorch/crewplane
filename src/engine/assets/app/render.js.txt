@@ -1,13 +1,14 @@
 import { renderAgents } from "./agents.js";
+import { runningProcesses } from "./attention-core.js";
 import { openAudit, renderAudit } from "./audit.js";
 import { configResource } from "./aux.js";
 import { el } from "./dom.js";
 import { leaveEvidence, openEvidence, renderEvidence } from "./evidence.js";
 import { leaveMessages, renderMessages } from "./messages.js";
 import {
-  openCount,
   unreadableOpen,
   unreadableOpenText,
+  waitingCount,
 } from "./messages-core.js";
 import { renderOverview } from "./overview.js";
 import { renderRelationships } from "./relationships.js";
@@ -47,15 +48,17 @@ function renderChrome() {
   const hiddenOpen = unreadableOpen(store.data);
   setCount(
     "messages",
-    openCount(store.data),
+    waitingCount(store.data),
     "open",
     hiddenOpen ? "danger" : "warning",
     hiddenOpen,
   );
-  const running = (store.data.headless?.lanes ?? []).filter(
-    (lane) => lane.status === "running",
-  ).length;
-  setCount("agents", running, "running", "");
+  setCount(
+    "agents",
+    runningProcesses(store.data.headless).count,
+    "running",
+    "",
+  );
   const problems = configResource.state.data?.problems?.length ?? 0;
   setCount("setup", problems, "problems", "danger");
 }

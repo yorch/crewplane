@@ -1,7 +1,17 @@
-import { atHourlyLimit, holdPending } from "./attention-core.js";
+import {
+  cancelCommand,
+  confirmCleanupCommand,
+  resumeCommand,
+  retryCommand,
+} from "./answer-core.js";
+import {
+  atHourlyLimit,
+  holdPending,
+  unsupervisedRun,
+} from "./attention-core.js";
 import { processBadge, progressBadge } from "./badges.js";
-import { laneControls } from "./controls.js";
-import { pendingDecisions, requestBlock } from "./decisions.js";
+import { controlsActive, laneControls } from "./controls.js";
+import { pendingDecisions, requestBlock, requestLabel } from "./decisions.js";
 import {
   closeLink,
   detailHeading,
@@ -14,15 +24,22 @@ import {
 } from "./dom.js";
 import { clearButton, syncClear } from "./filters.js";
 import { formatCount } from "./format.js";
-import { instanceHoldNotice } from "./hold-notice.js";
+import { instanceHoldNotice, RESUME_ALL_COMMAND } from "./hold-notice.js";
 import { PROCESS_ORDER, progressLabels } from "./labels.js";
 import { taskLink } from "./links.js";
 import { hrefFor } from "./route.js";
+import { isQueued, scheduleText } from "./schedule-core.js";
 import { $, store } from "./store.js";
-import { date, timeEl } from "./time.js";
+import { date, heartbeatNode, timeEl } from "./time.js";
+import { commandLine } from "./view-parts.js";
 
 export function agentRecords() {
-  const lanes = store.data.headless?.lanes ?? [];
+  const { headless } = store.data;
+  const lanes = (headless?.lanes ?? []).map((lane) => ({
+    ...lane,
+    queued: isQueued(headless, lane),
+    unsupervised: unsupervisedRun(headless, lane.lane),
+  }));
   const known = new Set(lanes.map((lane) => lane.lane));
   const owners = [
     ...new Set(
@@ -190,14 +207,115 @@ export function renderAgents() {
   }
   renderAgentDetail(all);
 }
+/** An agent whose supervisor is gone: what that means and how to end it. */
+function unsupervisedNotes(agent) {
+  const { runId, pid, verified } = agent.unsupervised;
+  const command = verified ? cancelCommand(agent.lane, runId) : null;
+  const reason = (text) => el("p", text, "agent-callout-reason");
+  const nodes = [
+    reason(
+      `${verified ? "It is still running" : "It may still be running"} without a supervisor (PID ${pid}).`,
+    ),
+    el(
+      "p",
+      "No time limit applies to it, and the supervisor will not start until it has ended.",
+    ),
+  ];
+  if (command && controlsActive())
+    nodes.push(
+      el(
+        "p",
+        "Cancel run ends it. The agent then stays paused until you retry it.",
+      ),
+    );
+  else if (command)
+    nodes.push(
+      el("p", "To end it, run this in the project's terminal:"),
+      commandLine(command, "the cancel command"),
+    );
+  else {
+    const line = el(
+      "p",
+      "Crewplane cannot prove that this process is the agent it launched, so it does not end it. ",
+    );
+    line.append(link(hrefFor("system"), "System shows what to do"));
+    nodes.push(line);
+  }
+  return nodes;
+}
+/** On a page without controls: the commands that let the agent run again. */
+function recoveryNotes(agent) {
+  if (controlsActive() || agent.unsupervised) return [];
+  const { headless } = store.data;
+  const steps = [];
+  const step = (text, command, what) =>
+    command && steps.push(el("p", text), commandLine(command, what));
+  if (agent.held) {
+    if (headless.instanceHeld)
+      step(
+        "To lift the hold on all agents:",
+        RESUME_ALL_COMMAND,
+        "the resume command for all agents",
+      );
+    if (headless.held?.includes(agent.lane))
+      step(
+        "To lift the hold on this agent:",
+        resumeCommand(agent.lane),
+        "the resume command",
+      );
+  } else if (["failure", "no-progress"].includes(agent.pauseKind)) {
+    if (agent.cleanupUnverified)
+      step(
+        "Make sure that no process of its last run is left. Then, to let it run again:",
+        confirmCleanupCommand(agent.lane, agent.task),
+        "the retry command",
+      );
+    else
+      step(
+        "To let it run again:",
+        retryCommand(agent.lane),
+        "the retry command",
+      );
+  }
+  if (!steps.length) return [];
+  if (headless.state !== "running")
+    steps.unshift(
+      el(
+        "p",
+        "The supervisor is not running. Start it first with crewplane start: it does not accept a command from before its start.",
+      ),
+    );
+  steps.push(
+    el(
+      "p",
+      "This page is read-only. Run the command in the project's terminal, or use the controls URL that crewplane dashboard --controls true prints.",
+      "note",
+    ),
+  );
+  return steps;
+}
 /** Why the agent is not working and what it asks, above the controls that answer it. */
 function attentionCallout(agent) {
-  const stopped = ["paused", "stale"].includes(agent.status);
+  const left = agent.unsupervised;
+  const stopped = !left && ["paused", "stale"].includes(agent.status);
   const decisions = pendingDecisions().filter((d) => d.lane === agent.lane);
   const limited = atHourlyLimit(agent);
   const held = agent.status === "running" && holdPending(agent);
-  if (!stopped && !limited && !held && !decisions.length) return null;
+  if (
+    !left &&
+    !stopped &&
+    !limited &&
+    !held &&
+    !agent.queued &&
+    !decisions.length
+  )
+    return null;
   const box = el("div", undefined, "agent-callout");
+  if (left) box.append(...unsupervisedNotes(agent));
+  if (agent.queued)
+    box.append(
+      el("p", `Queued: ${scheduleText(agent)}`, "agent-callout-reason"),
+    );
   if (held)
     box.append(
       el(
@@ -227,11 +345,12 @@ function attentionCallout(agent) {
       requestBlock(agent.lane, decision, {
         title:
           decision.task && decision.task !== agent.task
-            ? `Agent's request (${decision.task})`
+            ? `${requestLabel(decision)} (${decision.task})`
             : undefined,
       }),
     );
-  if (stopped)
+  box.append(...recoveryNotes(agent));
+  if (stopped || left)
     box.append(link(hrefFor("runs", { lane: agent.lane }), "See its runs"));
   return box;
 }
@@ -375,7 +494,9 @@ function renderAgentDetail(all) {
         ],
         [
           "Supervisor heartbeat",
-          agent.heartbeatAt ? timeEl(agent.heartbeatAt) : null,
+          agent.heartbeatAt
+            ? heartbeatNode(timeEl(agent.heartbeatAt), "checkedAt")
+            : null,
         ],
         ...(["paused", "stale"].includes(agent.status)
           ? []
@@ -384,8 +505,8 @@ function renderAgentDetail(all) {
     ),
     section(
       "Scheduling",
+      el("p", scheduleText(agent)),
       fields([
-        ["Code", agent.scheduling?.code, "Unknown"],
         ["Queue position", agent.scheduling?.position],
         [
           "Next slot",
@@ -393,6 +514,7 @@ function renderAgentDetail(all) {
             ? timeEl(agent.scheduling.nextEligibleAt)
             : null,
         ],
+        ["Code", agent.scheduling?.code, "Unknown"],
       ]),
     ),
     section(

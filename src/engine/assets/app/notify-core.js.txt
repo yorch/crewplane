@@ -174,6 +174,28 @@ export function factsFromSnapshot(data, logEntries) {
   };
 }
 
+/**
+ * The facts for the in-page announcement, which is not opt-in: new open
+ * questions and new decisions only. A part that was not read is null, so its
+ * first read is a baseline and announces nothing.
+ */
+export function arrivalFacts(data, { boardRead = true } = {}) {
+  const facts = factsFromSnapshot(data);
+  const decisions = Array.isArray(data?.decisions) ? data.decisions : [];
+  return {
+    questions: boardRead ? facts.questions : null,
+    questionAt: facts.questionAt,
+    questionsComplete: facts.questionsComplete,
+    unreadable: boardRead ? facts.unreadable : null,
+    paused: decisions
+      .filter((item) => item && !item.accepted && !item.moved)
+      .slice(0, MAX_FACT_IDS)
+      .map((item) =>
+        `${item.lane}:${item.pauseId ?? ""}`.replace(/[^\w.:-]/g, "_"),
+      ),
+  };
+}
+
 export function createAlertState() {
   return {
     known: Object.fromEntries(CATEGORIES.map((name) => [name, false])),

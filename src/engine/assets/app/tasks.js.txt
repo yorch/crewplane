@@ -1,4 +1,4 @@
-import { progressBadge, taskBadge } from "./badges.js";
+import { badge, progressBadge, taskBadge } from "./badges.js";
 import { LAYOUT_KEY } from "./config.js";
 import {
   closeLink,
@@ -19,13 +19,16 @@ import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   answeredNow,
   mergeMessages,
+  reviewNote,
   taskCountLabel,
   taskOpen,
 } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, compactLayout, store } from "./store.js";
+import { agentMark, nextStep } from "./task-next-core.js";
 import { loadedOpen, loadTaskOpen } from "./task-open.js";
 import { timeEl } from "./time.js";
+import { commandLine } from "./view-parts.js";
 
 function storedLayout() {
   try {
@@ -59,6 +62,44 @@ function taskMatches(task, params) {
     params.q,
   );
 }
+/** The decision about this task, or the agent that must be helped first. */
+function agentHelpLink(task) {
+  const deciding = task.scheduling.code === "agent-decision";
+  return link(
+    deciding
+      ? hrefFor("messages", { filter: "open" })
+      : hrefFor("agents", { agent: task.owner }),
+    deciding ? "Go to the decision" : `See agent ${task.owner}`,
+  );
+}
+/** What to do next, with commands to copy; the page never runs them. */
+function nextSection(task) {
+  const next = nextStep(task, store.data.taskSteps?.[task.id]);
+  if (!next) return null;
+  const nodes = [el("p", next.text)];
+  if (next.reviews.length) {
+    const list = el("ul", undefined, "link-list");
+    for (const review of next.reviews) {
+      const row = el("li");
+      row.append(
+        link(
+          hrefFor("messages", { filter: "all", thread: review.id }),
+          review.text,
+        ),
+      );
+      if (review.at) row.append(" ", timeEl(review.at, true));
+      list.append(row);
+    }
+    nodes.push(list);
+  }
+  if (next.note) nodes.push(el("p", next.note, "note"));
+  for (const { label, command } of next.commands)
+    nodes.push(
+      el("p", label, "field-heading"),
+      commandLine(command, `the command: ${label}`),
+    );
+  return section(next.title, ...nodes);
+}
 function taskCard(task) {
   const selected = store.route.params.task === task.id;
   const card = el(
@@ -80,8 +121,15 @@ function taskCard(task) {
   if (selected) anchor.setAttribute("aria-current", "true");
   title.append(anchor);
   body.append(title, el("p", task.goal, "card-goal"));
-  if (task.live && !task.live.accepted && task.scheduling)
-    body.append(el("p", task.scheduling.label, "card-note"));
+  const mark = agentMark(task);
+  const step = store.data.taskSteps?.[task.id];
+  if (task.live && !task.live.accepted && task.scheduling) {
+    const note = el("p", undefined, "card-note");
+    // The badge says it all in the little room there is; the detail says more.
+    note.append(mark ? badge(mark.text, mark.tone) : task.scheduling.label);
+    body.append(note);
+  } else if (step?.kind === "assign")
+    body.append(el("p", "Not assigned yet", "card-note"));
   const foot = el("div", undefined, "card-foot");
   foot.append(agentLink(task.owner, "card-owner"));
   if (task.live?.status?.at) foot.append(timeEl(task.live.status.at));
@@ -218,6 +266,16 @@ function renderTaskDetail() {
     fields([["Owner", agentLink(task.owner)]], "fields-inline"),
   );
   nodes.push(header, section("Goal", el("p", task.goal)));
+  const mark = agentMark(task);
+  if (mark) {
+    const tag = el("p");
+    tag.append(badge(mark.text, mark.tone), ` ${task.scheduling.label}.`);
+    const way = el("p");
+    way.append(agentHelpLink(task));
+    nodes.push(section("The agent", tag, way));
+  }
+  const next = nextSection(task);
+  if (next) nodes.push(next);
 
   const live = task.live;
   const progress = el("div");
@@ -247,7 +305,7 @@ function renderTaskDetail() {
     progress.append(
       el("p", `Documented status: ${task.documentedStatus}`, "prose"),
     );
-  if (task.scheduling?.label)
+  if (task.scheduling?.label && !mark)
     progress.append(el("p", task.scheduling.label, "note"));
   progress.append(
     el(
@@ -306,6 +364,8 @@ function renderTaskDetail() {
           `${message.from}: ${firstLine(message.text, 100)}`,
         ),
       );
+      const about = reviewNote(store.data, message.id);
+      if (about) row.append(el("p", about, "note"));
       list.append(row);
     }
     conversations.append(list);

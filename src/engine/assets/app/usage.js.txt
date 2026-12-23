@@ -20,8 +20,10 @@ import {
   coverageNotes,
   durationRows,
   laneMeter,
+  retiredCostNote,
   seriesRows,
   tokenFacts,
+  totalsNote,
 } from "./usage-core.js";
 import {
   errorPanel,
@@ -343,9 +345,11 @@ function tokensBlock(lane) {
 
 function costBlock(lane) {
   const facts = costFacts(lane.cost);
+  const retired = retiredCostNote(lane.cost);
   const block = el("div", undefined, "usage-block");
   block.append(el("h4", "Cost (Claude, per invocation)"));
-  if (!facts.hasData && facts.cap === null) {
+  if (retired) block.append(el("p", retired, "note"));
+  if (!facts.hasData && facts.cap === null && !retired) {
     block.append(
       el(
         "p",
@@ -429,7 +433,7 @@ function laneCard(lane) {
 
 function summaryPanel(data) {
   const total = data.total ?? {};
-  return panel("usage-summary-heading", "This hour and in total", [
+  return panel("usage-summary-heading", "This hour and recorded so far", [
     fields([
       [
         "Runs started in the last hour",
@@ -451,11 +455,7 @@ function summaryPanel(data) {
         "Not recorded",
       ],
     ]),
-    el(
-      "p",
-      "Token figures are reported counters, not billing totals. A missing figure means no retained record reported it.",
-      "note",
-    ),
+    el("p", totalsNote(data.coverage?.counters), "note"),
     noteList(capsNotice(data.caps, store.data?.headless?.state)),
     ...(data.caps?.configMissing
       ? [link(hrefFor("setup"), "Set up a configuration")]

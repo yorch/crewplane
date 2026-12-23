@@ -34,6 +34,38 @@ export function openCount(data) {
   const exact = data?.messageCounts?.unanswered;
   return Number.isSafeInteger(exact) ? exact : (data?.unanswered?.length ?? 0);
 }
+/** What the server says about an open review request that is no normal wait. */
+export function reviewState(data, id) {
+  const known = data?.reviewRequests;
+  return known && Object.hasOwn(known, id) ? known[id] : null;
+}
+/** Open on the board, but nobody is going to answer it and nobody needs to. */
+export const settledRequest = (data, id) =>
+  ["taken-over", "replaced"].includes(reviewState(data, id)?.state);
+/** Open questions and requests that still need an answer. */
+export function waitingCount(data) {
+  const settled = Object.keys(data?.reviewRequests ?? {}).filter((id) =>
+    settledRequest(data, id),
+  ).length;
+  return Math.max(0, openCount(data) - settled);
+}
+const short = (commit) => String(commit).slice(0, 8);
+/** Why an open review request is no normal wait, in words, or null. */
+export function reviewNote(data, id) {
+  const review = reviewState(data, id);
+  switch (review?.state) {
+    case "taken-over":
+      return "You took over these findings. Nobody will answer this request, so it stays unanswered on the board.";
+    case "replaced":
+      return `Replaced: a later request asks ${review.reviewer} to review ${short(review.submitted)}, the commit that was submitted.`;
+    case "wrong-commit":
+      return `Will not start: pinned to ${short(review.pinned)}, but ${review.task} was submitted at ${short(review.submitted)}.`;
+    case "no-submission":
+      return `Will not start yet: ${review.task} has no submission. It starts only if ${review.task} is submitted at ${short(review.pinned)}.`;
+    default:
+      return null;
+  }
+}
 /** Exact number of messages on the whole board. */
 export function totalCount(data) {
   return Number.isSafeInteger(data?.messagesTotal)

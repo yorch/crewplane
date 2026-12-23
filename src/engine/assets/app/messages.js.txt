@@ -1,4 +1,4 @@
-import { answerCommand } from "./answer-core.js";
+import { answerCommand, resendReviewCommand } from "./answer-core.js";
 import { badge } from "./badges.js";
 import { decisionBlock } from "./controls.js";
 import {
@@ -29,6 +29,9 @@ import {
   openCount,
   openPagerPath,
   pagedOpen,
+  reviewNote,
+  reviewState,
+  settledRequest,
   THREAD_CACHE,
   totalCount,
   unreachedOpen,
@@ -60,6 +63,13 @@ const openIdSet = () =>
     ),
   );
 
+/** What the list says about an open review request that is no normal wait. */
+const REVIEW_LABELS = {
+  "taken-over": "Findings taken over",
+  replaced: "Replaced",
+  "wrong-commit": "Will not start: wrong commit",
+  "no-submission": "Will not start yet: no submission",
+};
 const FULL_TEXT_CACHE = 16;
 const FAILED_OLDER = "Could not load older messages. Try again.";
 async function loadOlder() {
@@ -260,7 +270,10 @@ function messageRow(message, open, index) {
   if (selected) anchor.setAttribute("aria-current", "true");
   const head = el("span", undefined, "message-row-head");
   head.append(
-    badge(message.kind, open ? "warning" : "neutral"),
+    badge(
+      message.kind,
+      open && !settledRequest(store.data, message.id) ? "warning" : "neutral",
+    ),
     el("span", `${message.from} → ${message.to}`, "message-route"),
     timeEl(message.at, true),
   );
@@ -271,7 +284,15 @@ function messageRow(message, open, index) {
     meta.append(
       el("span", `${replies} ${replies === 1 ? "reply" : "replies"}`),
     );
-  if (open) meta.append(el("span", "Awaiting answer", "text-warning"));
+  const review = open ? reviewState(store.data, message.id) : null;
+  if (open)
+    meta.append(
+      el(
+        "span",
+        REVIEW_LABELS[review?.state] ?? "Awaiting answer",
+        settledRequest(store.data, message.id) ? undefined : "text-warning",
+      ),
+    );
   anchor.append(
     head,
     el("span", firstLine(message.text), "message-row-text"),
@@ -309,6 +330,25 @@ function renderNote(loadedCount, filtered) {
   if ($("messages-notice").textContent !== notice)
     $("messages-notice").textContent = notice;
 }
+/**
+ * What a search or filter found. Empty without one, so new messages alone say
+ * nothing; rewritten only when the words change, so a poll is silent.
+ */
+function renderResult(count, { filtered, showOpen }) {
+  const noun = showOpen
+    ? `open ${count === 1 ? "question" : "questions"}`
+    : count === 1
+      ? "message"
+      : "messages";
+  const text =
+    filtered && !store.partial
+      ? count
+        ? `${count} ${noun} found`
+        : `No ${noun} found`
+      : "";
+  if ($("message-result").textContent !== text)
+    $("message-result").textContent = text;
+}
 function renderMessageList(index, list) {
   const params = store.route.params;
   const limitKey = JSON.stringify([params.q, params.agent, params.phase]);
@@ -333,6 +373,10 @@ function renderMessageList(index, list) {
     filtered ? messages.length : totalCount(store.data),
   );
   renderNote(list.length, filtered);
+  renderResult(showOpen ? questions.length : messages.length, {
+    filtered,
+    showOpen,
+  });
   $("messages-open").setAttribute("aria-pressed", String(showOpen));
   $("messages-all").setAttribute("aria-pressed", String(!showOpen));
   $("questions").hidden = !showOpen;
@@ -552,9 +596,18 @@ function renderThreadDetail(index) {
       timeEl(message.at),
     );
     card.append(meta);
-    if (openIds.has(message.id))
-      card.append(el("p", "Awaiting answer", "text-warning"));
-    const answer = openIds.has(message.id) ? answerCommand(message) : null;
+    const open = openIds.has(message.id);
+    const review = open ? reviewState(store.data, message.id) : null;
+    const settled = settledRequest(store.data, message.id);
+    if (open)
+      card.append(
+        el(
+          "p",
+          reviewNote(store.data, message.id) ?? "Awaiting answer",
+          settled ? "note" : "text-warning",
+        ),
+      );
+    const answer = open && !review ? answerCommand(message) : null;
     if (message.replyTo && !index.byId.has(message.replyTo)) {
       // "Gone" only when the server read the whole thread and the parent
       // is not in it; until then it is just not loaded (and a failed read
@@ -602,6 +655,30 @@ function renderThreadDetail(index) {
           "note",
         ),
         commandLine(answer, "the answer command"),
+      );
+      card.append(how);
+    }
+    const resend =
+      review?.state === "wrong-commit"
+        ? resendReviewCommand(
+            {
+              ...message,
+              ...(full?.state === "ok"
+                ? { text: full.text, textTruncated: full.truncated }
+                : {}),
+            },
+            review,
+          )
+        : null;
+    if (resend) {
+      const how = el("div", undefined, "answer-command");
+      how.append(
+        el(
+          "p",
+          `To have the submitted commit reviewed, send the request again as ${message.from}. Check the text first: it may name the old commit.`,
+          "note",
+        ),
+        commandLine(resend, "the command that sends the review request again"),
       );
       card.append(how);
     }
