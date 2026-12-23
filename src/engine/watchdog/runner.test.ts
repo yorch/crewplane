@@ -485,9 +485,14 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
         env,
         encoding: "utf8",
       });
+    // Status adds staleness; a record without a check time counts as stale.
+    const unchecked = { stale: true, ageSeconds: null };
     const shared = run({ ...environment, CREWPLANE_STATE_DIR: sharedBase });
     expect(shared.status).toBe(0);
-    expect(JSON.parse(shared.stdout)).toEqual({ source: "git-common" });
+    expect(JSON.parse(shared.stdout)).toEqual({
+      source: "git-common",
+      ...unchecked,
+    });
     const explicit = run({
       ...environment,
       CREWPLANE_STATE_DIR: overrideBase,
@@ -495,6 +500,7 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
     expect(explicit.status).toBe(0);
     expect(JSON.parse(explicit.stdout)).toEqual({
       source: "explicit-override",
+      ...unchecked,
     });
     // The board location override never redirects control state.
     const board = run({
@@ -502,7 +508,10 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
       CREWPLANE_STATE_DIR: sharedBase,
       CREWPLANE_COORD_DIR: join(root, "attacker-store"),
     });
-    expect(JSON.parse(board.stdout)).toEqual({ source: "git-common" });
+    expect(JSON.parse(board.stdout)).toEqual({
+      source: "git-common",
+      ...unchecked,
+    });
     const invalid = run({
       ...environment,
       CREWPLANE_STATE_DIR: "relative-state",

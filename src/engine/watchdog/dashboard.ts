@@ -3,6 +3,19 @@ import { checkControlDirectory } from "../../control.ts";
 import { PRIVATE_STATE_MAX_BYTES, readPrivateFile } from "../../io.ts";
 import { faultCodes as faults } from "./policy.ts";
 
+/** A check older than this (two intervals plus slack) no longer describes now. */
+const staleAfterMs = 365000;
+
+/** How old a persisted check is; an unreadable timestamp counts as stale. */
+export function checkAge(checkedAt: unknown, now: number) {
+  if (typeof checkedAt !== "number" || !Number.isFinite(checkedAt))
+    return { stale: true, ageSeconds: null };
+  return {
+    stale: Math.abs(now - checkedAt) > staleAfterMs,
+    ageSeconds: Math.max(0, Math.floor((now - checkedAt) / 1000)),
+  };
+}
+
 export async function watchdogHealth(control: string, now = Date.now()) {
   try {
     checkControlDirectory(control);
@@ -61,13 +74,11 @@ export async function watchdogHealth(control: string, now = Date.now()) {
       ...safeCodes(v.codes),
       ...safeCodes(notice?.codes),
     ];
+    const age = checkAge(v.checkedAt, now);
     return {
-      state:
-        Math.abs(now - v.checkedAt) > 365000
-          ? "stale"
-          : codes.length
-            ? "alert"
-            : "observing",
+      state: age.stale ? "stale" : codes.length ? "alert" : "observing",
+      // `codes` of a stale check were true then and may be over.
+      ...age,
       checkedAt: new Date(v.checkedAt).toISOString(),
       nextCheck: new Date(v.nextCheck).toISOString(),
       codes: [...new Set(codes)],
@@ -86,6 +97,8 @@ export async function watchdogHealth(control: string, now = Date.now()) {
   } catch {
     return {
       state: "unavailable",
+      stale: false,
+      ageSeconds: null,
       checkedAt: null,
       nextCheck: null,
       codes: [] as string[],

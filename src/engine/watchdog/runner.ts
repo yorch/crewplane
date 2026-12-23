@@ -14,6 +14,7 @@ import {
 import { queueFileName } from "../control-queue.ts";
 import { schedulingFingerprint } from "../scheduling.ts";
 import { type Config, validateConfig } from "../supervisor.ts";
+import { checkAge } from "./dashboard.ts";
 import {
   faultCodes,
   type Liveness,
@@ -492,8 +493,11 @@ export async function watchdogMain(
   checkControlDirectory(control);
   const directory = join(control, "watchdog");
   if (action === "status") {
+    const latest = object(await privateJson(join(directory, "latest.json")));
     console.log(
-      JSON.stringify(await privateJson(join(directory, "latest.json"))),
+      JSON.stringify(
+        latest && { ...latest, ...checkAge(latest.checkedAt, Date.now()) },
+      ),
     );
     return;
   }
