@@ -111,6 +111,19 @@ async function read(path, fallback, maxBytes = maxRecordBytes) {
     throw recordError(path, error);
   }
 }
+const isObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** A record whose fields a command relies on; other content is never half-used. */
+function objectRecord(path, value) {
+  if (!isObject(value)) throw recordError(path, new Error("not a JSON object"));
+  return value;
+}
+const readRecord = async (path) => objectRecord(path, await read(path));
+/** Null when there is no such record. */
+async function findRecord(path, maxBytes) {
+  const value = await read(path, null, maxBytes);
+  return value === null ? null : objectRecord(path, value);
+}
 const put = (ctx, path, value, exclusive = false) =>
   publishJson(path, value, {
     exclusive,
@@ -221,15 +234,33 @@ async function controlState(ctx) {
     ensure(!supervised, "Supervisor control state is unavailable; refusing");
     return null;
   }
-  const state = await read(join(control, "state.json"), null, maxControlBytes);
+  const state = await findRecord(join(control, "state.json"), maxControlBytes);
   ensure(
     !supervised || state !== null,
     "Supervisor control state is unavailable; refusing",
   );
   return state;
 }
+/** The supervisor's agent records; one it could not have written refuses the guard. */
+function runRecords(state) {
+  const records = state?.records ?? {};
+  ensure(
+    isObject(records) && Object.values(records).every(isObject),
+    "Supervisor control state holds an invalid run record; run crewplane doctor",
+  );
+  return Object.values(records);
+}
 function taskPath(ctx, id, file) {
   return join(ctx.store, "tasks", task(id), file);
+}
+/** A stored commit as git needs it: text. */
+function storedCommit(ctx, id, file, value) {
+  if (typeof value !== "string")
+    throw recordError(
+      taskPath(ctx, id, file),
+      new Error("its commit is not text"),
+    );
+  return value;
 }
 async function prepare(ctx) {
   await durableMkdir(ctx.store);
@@ -246,7 +277,7 @@ async function prepare(ctx) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const meta = await read(path);
+  const meta = await readRecord(path);
   ensure(
     meta.application === "crewplane" &&
       meta.schemaVersion === 1 &&
@@ -268,7 +299,7 @@ async function prepare(ctx) {
         if (error.code !== "EEXIST") throw error;
       }
     }
-    const current = await read(bindingPath);
+    const current = await readRecord(bindingPath);
     ensure(
       current.version === 1 &&
         current.root === ctx.primary &&
@@ -405,13 +436,11 @@ async function dependencyWarnings(ctx, id) {
     return ["Scheduling metadata is invalid; dependencies were not checked"];
   const waiting = [];
   for (const dependency of metadata?.dependsOn ?? []) {
-    const status = await read(
+    const status = await findRecord(
       taskPath(ctx, dependency.taskId, "status.json"),
-      null,
     );
-    const accepted = await read(
+    const accepted = await findRecord(
       taskPath(ctx, dependency.taskId, "accepted.json"),
-      null,
     );
     if (
       !dependencySatisfied(dependency, {
@@ -431,8 +460,8 @@ async function dependencyWarnings(ctx, id) {
 }
 /** Advisory: a review runs only while it names the task's frozen submission. */
 async function reviewWarnings(ctx, id, commit) {
-  const accepted = await read(taskPath(ctx, id, "accepted.json"), null);
-  const status = await read(taskPath(ctx, id, "status.json"), null);
+  const accepted = await findRecord(taskPath(ctx, id, "accepted.json"));
+  const status = await findRecord(taskPath(ctx, id, "status.json"));
   const submitted = accepted
     ? accepted.sourceCommit
     : status?.state === "ready"
@@ -479,8 +508,8 @@ const insideScope = (path, scope) =>
 const withWarnings = (record, warnings) =>
   warnings.length ? { ...record, warnings } : record;
 async function claimed(ctx, id, agent) {
-  const assignment = await read(taskPath(ctx, id, "assignment.json"));
-  const claim = await read(taskPath(ctx, id, "claim.json"), null);
+  const assignment = await readRecord(taskPath(ctx, id, "assignment.json"));
+  const claim = await findRecord(taskPath(ctx, id, "claim.json"));
   ensure(claim, `Task ${id} is not claimed; claim it from its worktree first`);
   ensure(
     assignment.owner === agent && claim.agent === agent,
@@ -491,7 +520,7 @@ async function claimed(ctx, id, agent) {
     "Run task status commands from its claimed worktree",
   );
   ensure(
-    !(await read(taskPath(ctx, id, "accepted.json"), null)),
+    !(await findRecord(taskPath(ctx, id, "accepted.json"))),
     "Task is already accepted",
   );
   return { assignment, claim };
@@ -554,8 +583,8 @@ async function knownScope(ctx, id) {
   return paths;
 }
 async function outstandingRevision(ctx, id, agent) {
-  const assignment = await read(taskPath(ctx, id, "assignment.json"));
-  const status = await read(taskPath(ctx, id, "status.json"), null);
+  const assignment = await readRecord(taskPath(ctx, id, "assignment.json"));
+  const status = await findRecord(taskPath(ctx, id, "status.json"));
   return unanswered(await messages(ctx)).find(
     (m) =>
       m.from === coordinatorOf(ctx.policy) &&
@@ -617,14 +646,14 @@ async function taskEntries(ctx) {
   const result = [];
   for (const id of await readdir(join(ctx.store, "tasks"))) {
     if (!validTaskId(id)) continue;
-    const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
+    const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
     if (!assignment) continue;
     result.push({
       id,
       assignment,
-      claim: await read(taskPath(ctx, id, "claim.json"), null),
-      status: await read(taskPath(ctx, id, "status.json"), null),
-      accepted: await read(taskPath(ctx, id, "accepted.json"), null),
+      claim: await findRecord(taskPath(ctx, id, "claim.json")),
+      status: await findRecord(taskPath(ctx, id, "status.json")),
+      accepted: await findRecord(taskPath(ctx, id, "accepted.json")),
     });
   }
   return result;
@@ -637,7 +666,7 @@ async function executionGuard(
   checkpoint = false,
 ) {
   const state = await controlState(ctx);
-  for (const record of Object.values(state?.records ?? {})) {
+  for (const record of runRecords(state)) {
     ensure(
       record.lane !== agent ||
         record.status !== "running" ||
@@ -833,7 +862,7 @@ async function execute(command, o, ctx) {
         "Answers require --reply-to UUID or a coordinator task decision",
       );
     if (o["reply-to"]) {
-      parent = await read(
+      parent = await readRecord(
         join(ctx.store, "messages", `${uuid(o["reply-to"])}.json`),
       );
       ensure(
@@ -848,7 +877,7 @@ async function execute(command, o, ctx) {
         "Reply to the original sender; broadcast only for an original broadcast",
       );
       const parentAssignment = parent.task
-        ? await read(taskPath(ctx, parent.task, "assignment.json"), null)
+        ? await findRecord(taskPath(ctx, parent.task, "assignment.json"))
         : null;
       const coordinatorTriage =
         agent === coordinatorOf(ctx.policy) &&
@@ -858,7 +887,7 @@ async function execute(command, o, ctx) {
         to === parent.from &&
         parentAssignment?.owner === parent.from &&
         parent.assignmentId === (parentAssignment.id ?? parentAssignment.at) &&
-        !(await read(taskPath(ctx, parent.task, "accepted.json"), null));
+        !(await findRecord(taskPath(ctx, parent.task, "accepted.json")));
       ensure(
         parent.to === agent || parent.to === "all" || coordinatorTriage,
         "Message was addressed to another lane",
@@ -870,7 +899,7 @@ async function execute(command, o, ctx) {
         );
     } else await requireRecipient(ctx, to);
     const taskAssignment = messageTask
-      ? await read(taskPath(ctx, messageTask, "assignment.json"), null)
+      ? await findRecord(taskPath(ctx, messageTask, "assignment.json"))
       : null;
     if (o.kind === "answer" && !parent)
       ensure(
@@ -895,13 +924,12 @@ async function execute(command, o, ctx) {
       o.kind === "request" &&
       messageTask;
     const targetAssignment = coordinatorTaskRequest
-      ? await read(
+      ? await (authorRequest ? readRecord : findRecord)(
           taskPath(ctx, messageTask, "assignment.json"),
-          authorRequest ? undefined : null,
         )
       : null;
     const targetStatus = authorRequest
-      ? await read(taskPath(ctx, messageTask, "status.json"), null)
+      ? await findRecord(taskPath(ctx, messageTask, "status.json"))
       : null;
     if (authorRequest)
       ensure(
@@ -971,7 +999,7 @@ async function execute(command, o, ctx) {
     committedCard(ctx, "HEAD", id, "HEAD");
     ensure(priorities.includes(o.priority), "Unknown scheduling priority");
     const prior = await read(taskPath(ctx, id, "metadata.json"), null);
-    const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
+    const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
     const enqueuedAt =
       prior?.enqueuedAt ??
       (o["enqueued-at"] === undefined
@@ -1103,7 +1131,7 @@ async function execute(command, o, ctx) {
     await put(ctx, taskPath(ctx, id, "assignment.json"), assignment, true);
     return assignment;
   }
-  const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
+  const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
   ensure(assignment, `Task ${id} is not assigned`);
   if (command === "claim") {
     ensure(agent === assignment.owner, "Assigned to another lane");
@@ -1111,10 +1139,13 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy) || ctx.root !== ctx.primary,
       "Workers must use isolated linked worktrees, not the primary checkout",
     );
-    git(
-      ["merge-base", "--is-ancestor", assignment.baseCommit, "HEAD"],
-      ctx.root,
+    const base = storedCommit(
+      ctx,
+      id,
+      "assignment.json",
+      assignment.baseCommit,
     );
+    git(["merge-base", "--is-ancestor", base, "HEAD"], ctx.root);
     await executionGuard(ctx, id, agent);
     const branch = git(["branch", "--show-current"], ctx.root);
     ensure(branch, "Claim requires a named branch");
@@ -1135,12 +1166,12 @@ async function execute(command, o, ctx) {
       "Only the coordinator releases abandoned work",
     );
     ensure(
-      !(await read(taskPath(ctx, id, "accepted.json"), null)),
+      !(await findRecord(taskPath(ctx, id, "accepted.json"))),
       "Accepted work needs a new task, not release",
     );
     const runtime = await controlState(ctx);
     ensure(
-      !Object.values(runtime?.records ?? {}).some(
+      !runRecords(runtime).some(
         (r) =>
           r.task === id &&
           (r.status === "running" ||
@@ -1185,7 +1216,7 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator accepts integration",
     );
-    const status = await read(taskPath(ctx, id, "status.json"), null);
+    const status = await findRecord(taskPath(ctx, id, "status.json"));
     ensure(
       status?.state === "ready" && status.commit,
       "Task must be ready with a handoff commit",
@@ -1208,16 +1239,23 @@ async function execute(command, o, ctx) {
       strategy === "ff" || o["integration-base"],
       "Rewritten integration requires --integration-base before integration",
     );
+    const assignedBase = storedCommit(
+      ctx,
+      id,
+      "assignment.json",
+      assignment.baseCommit,
+    );
+    const submitted = storedCommit(ctx, id, "status.json", status.commit);
     const integrationBase = git(
       [
         "rev-parse",
         "--verify",
-        `${o["integration-base"] || assignment.baseCommit}^{commit}`,
+        `${o["integration-base"] || assignedBase}^{commit}`,
       ],
       ctx.root,
     );
     git(
-      ["merge-base", "--is-ancestor", assignment.baseCommit, integrationBase],
+      ["merge-base", "--is-ancestor", assignedBase, integrationBase],
       ctx.root,
     );
     git(["merge-base", "--is-ancestor", integrationBase, commit], ctx.root);
@@ -1230,19 +1268,19 @@ async function execute(command, o, ctx) {
     );
     if (strategy === "ff") {
       ensure(
-        isAncestor(status.commit, commit, ctx.root),
+        isAncestor(submitted, commit, ctx.root),
         "Integration HEAD does not contain the ready handoff",
       );
       // A base that already holds the submission would leave the merge check
       // above nothing to look at. Only an empty submission may look like that.
       ensure(
-        !isAncestor(status.commit, integrationBase, ctx.root) ||
-          isAncestor(status.commit, assignment.baseCommit, ctx.root),
+        !isAncestor(submitted, integrationBase, ctx.root) ||
+          isAncestor(submitted, assignedBase, ctx.root),
         "Integration base already contains the ready handoff; use the base before integration",
       );
     } else {
       const sourceBase = git(
-        ["merge-base", status.commit, integrationBase],
+        ["merge-base", submitted, integrationBase],
         ctx.root,
       );
       // Modes, full blob ids and paths identify a change as exactly as a
@@ -1252,7 +1290,7 @@ async function execute(command, o, ctx) {
           ["diff-tree", "-r", "--raw", "-z", "--no-renames", base, tip, "--"],
           ctx.root,
         );
-      const sourceDiff = diff(sourceBase, status.commit);
+      const sourceDiff = diff(sourceBase, submitted);
       ensure(
         sourceDiff && sourceDiff === diff(integrationBase, commit),
         "Integrated changes differ from ready handoff; refresh and review handoff",
@@ -1274,7 +1312,7 @@ async function execute(command, o, ctx) {
       agent,
       task: id,
       commit,
-      sourceCommit: status.commit,
+      sourceCommit: submitted,
       strategy,
       integrationBase,
       at: new Date().toISOString(),
@@ -1283,9 +1321,8 @@ async function execute(command, o, ctx) {
     const warnings = await scopeWarnings(
       ctx,
       id,
-      mergeBase(status.commit, integrationBase, ctx.root) ??
-        assignment.baseCommit,
-      status.commit,
+      mergeBase(submitted, integrationBase, ctx.root) ?? assignedBase,
+      submitted,
     );
     const all = await messages(ctx);
     await put(ctx, taskPath(ctx, id, "accepted.json"), accepted, true);
@@ -1296,7 +1333,7 @@ async function execute(command, o, ctx) {
       assignment,
       () => true,
       () =>
-        `Closed by coordinator acceptance of ${status.commit}. No review is inferred.`,
+        `Closed by coordinator acceptance of ${submitted}. No review is inferred.`,
     );
     return withWarnings(accepted, warnings);
   }
@@ -1314,7 +1351,7 @@ async function execute(command, o, ctx) {
     ["working", "blocked", "ready"].includes(o.state),
     "State must be working, blocked or ready",
   );
-  const previous = await read(taskPath(ctx, id, "status.json"), null);
+  const previous = await findRecord(taskPath(ctx, id, "status.json"));
   const revising = previous?.state === "ready" && o.state === "working";
   let revision;
   if (o.state === "working") {
@@ -1396,7 +1433,9 @@ async function execute(command, o, ctx) {
     warnings = await scopeWarnings(
       ctx,
       id,
-      fork && fork !== commit ? fork : assignment.baseCommit,
+      fork && fork !== commit
+        ? fork
+        : storedCommit(ctx, id, "assignment.json", assignment.baseCommit),
       commit,
     );
     all = await messages(ctx);
