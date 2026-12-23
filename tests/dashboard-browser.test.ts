@@ -669,12 +669,19 @@ it("pages retained runs beyond two pages and keeps incremental events unique dur
   expect(await page.locator("#run-events").textContent()).toContain(
     "Synthetic run completed",
   );
-  // Timeline times come from the shared formatter and carry a machine value.
-  const shared = (await page.evaluate(
-    "window.crewplane.formatTime('2026-11-08T00:00:01Z')",
-  )) as string;
+  // Timeline times are the local day and clock to the second, with a machine
+  // value; the run's own start is written by the shared formatter.
+  const local = (await page.evaluate(`(() => {
+    const at = new Date("2026-11-08T00:00:01Z");
+    const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return day + " " + at.toTimeString().slice(0, 8);
+  })()`)) as string;
   const stamp = page.locator("#run-events time").first();
-  expect(await stamp.textContent()).toBe(shared);
+  expect(await stamp.textContent()).toBe(local);
+  const started = (await page.evaluate(
+    `window.crewplane.formatTime(document.querySelector("#run-history time").dateTime)`,
+  )) as string;
+  expect(await page.locator("#run-summary").textContent()).toContain(started);
   expect(await stamp.getAttribute("datetime")).toBe("2026-11-08T00:00:01.000Z");
   expect(errors).toEqual([]);
   await page.close();

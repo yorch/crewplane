@@ -566,39 +566,44 @@ it("shows runs against caps as text and meters, durations, labelled counters, co
   const opened = await open("#/usage");
   const { page } = opened;
   await waitText(page, "#usage-body h2", "Runs started per hour");
-  const builder = page.locator('.lane-usage[data-lane="builder"]');
+  const builder = page.locator('.lane-usage[data-row-key="builder"]');
   const text = (await builder.innerText()).replace(/\s+/g, " ");
-  expect(text).toContain("3 of 4 runs this hour.");
+  expect(text).toContain("3 of 4");
   expect(text).toContain("Within cap");
-  expect(text).toContain("1 left this hour");
-  expect(text).toContain("using this agent's own cap");
-  expect(text).toContain("3m 00s");
-  expect(text).toContain("Within the limit");
-  expect(text).toContain("Reported token counters");
+  expect(text).toContain("1 left, own cap");
   expect(text).toContain("1,200");
-  expect(text).toContain("1 of 1 retained record reported it");
-  expect(text).toContain("Reported counters, not billing totals");
+  // How many records reported the counters stands beside them.
+  expect(text).toContain("1 of 1 record");
   // Cost: observed $1.50 against a $1.00 cap.
-  expect(text).toContain("Cap per run $1.00");
-  expect(text).toContain("Highest observed $1.50");
-  expect(text).toContain("Over cap");
-  expect(text).toContain("not an invoice");
+  expect(text).toMatch(/\$1\.50 Over cap \$1\.00\s*$/);
+  const tableText = async (name: string) =>
+    (await page.getByRole("table", { name, exact: true }).innerText()).replace(
+      /\s+/g,
+      " ",
+    );
+  const durations = await tableText("Recent run durations");
+  expect(durations).toContain("builder");
+  expect(durations).toContain("3m 00s");
+  expect(durations).toContain("Within the limit");
+  const costs = await tableText("Recent reported costs");
+  expect(costs).toMatch(/builder .*\$1\.50 \$1\.00 Over cap/);
   // The meter has a name, a value and a text equivalent.
   const meter = builder.locator("meter");
   expect(await meter.getAttribute("aria-label")).toBe(
     "Runs this hour for builder",
   );
+  expect(await meter.getAttribute("aria-valuetext")).toBe(
+    "3 of 4 runs this hour.",
+  );
   expect(await meter.getAttribute("value")).toBe("3");
   expect(await meter.getAttribute("max")).toBe("4");
   // A lane without own cap uses the default and says so.
   const worker = (
-    await page.locator('.lane-usage[data-lane="worker"]').innerText()
+    await page.locator('.lane-usage[data-row-key="worker"]').innerText()
   ).replace(/\s+/g, " ");
-  expect(worker).toContain("0 of 6 runs this hour.");
-  expect(worker).toContain("using the per-agent default cap");
-  expect(worker).toContain(
-    "No cost cap is configured and no cost was reported",
-  );
+  expect(worker).toContain("0 of 6");
+  expect(worker).toContain("6 left, default cap");
+  expect(worker).toMatch(/Not recorded No cap\s*$/);
   // Caps notice: one source, a per-agent default and a different loaded value.
   const summary = (
     await page.locator("#usage-body").first().innerText()
@@ -607,6 +612,8 @@ it("shows runs against caps as text and meters, durations, labelled counters, co
     "Every cap here comes from the installed configuration.",
   );
   expect(summary).toContain("not a total across agents");
+  expect(summary).toContain("Tokens are reported counters, not billing totals");
+  expect(summary).toContain("not an invoice");
   // What the sums leave out stands beside them, not only in the disclosure.
   expect(summary).toContain("not lifetime totals");
   expect(summary).toContain(
@@ -941,6 +948,7 @@ it("shows the gallery with metadata, previews from blob URLs only and cross-link
   const card = page.locator(".evidence-card", {
     hasText: "finding · dashboard",
   });
+  await card.locator("summary").click();
   const text = (await card.innerText()).replace(/\s+/g, " ");
   expect(text).toContain("Image");
   expect(text).toContain("image/png");
@@ -1584,6 +1592,7 @@ it("does not fetch large images, videos or unsupported types until asked, and tr
   expect(await card(6).innerText()).toContain(
     "Too large to preview (20.0 MiB)",
   );
+  await card(6).locator("summary").click();
   expect(await card(6).getByRole("button").count()).toBe(1); // only the digest copy
   // The large image loads on request.
   await card(2).getByRole("button", { name: "Load preview" }).click();

@@ -421,7 +421,7 @@ it("shows in the Control log what was asked and answered, by keyboard and on a p
     // Nothing of the narrowed row runs into the next column.
     expect(
       await page
-        .locator('#audit-list td[data-label="Action"] .cross-link')
+        .locator('#audit-list td[data-label="Command"] .cross-link')
         .evaluateAll((links) =>
           links.every(
             (a) =>

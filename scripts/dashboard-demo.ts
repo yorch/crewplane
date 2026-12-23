@@ -511,20 +511,11 @@ async function build(browser: Browser) {
     scheduling: loadedScheduling(config as unknown as Config),
     controlSeq: 7,
     controlLog: [
-      entry(1, 1510, "resume", "instance", null),
-      entry(2, 1020, "nudge", "lane", "cedar"),
+      entry(1, 1510, "resume", "instance", null, "applied", "RELEASED"),
+      entry(2, 1020, "nudge", "lane", "cedar", "applied", "NOTICE_QUEUED"),
       entry(3, 640, "pause", "lane", "birch", "applied", "HELD"),
-      entry(4, 610, "resume", "lane", "birch", "applied", "RESUMED"),
-      entry(
-        5,
-        233,
-        "retry",
-        "lane",
-        "atlas",
-        "applied",
-        "RETRIED",
-        "dashboard",
-      ),
+      entry(4, 610, "resume", "lane", "birch", "applied", "RELEASED"),
+      entry(5, 233, "retry", "lane", "atlas", "applied", "RETRY", "dashboard"),
       entry(
         6,
         95,
@@ -535,7 +526,16 @@ async function build(browser: Browser) {
         "STALE_REVISION",
         "dashboard",
       ),
-      entry(7, 41, "nudge", "task", "HB-210", "applied", "QUEUED", "dashboard"),
+      entry(
+        7,
+        41,
+        "nudge",
+        "task",
+        "HB-210",
+        "applied",
+        "NOTICE_QUEUED",
+        "dashboard",
+      ),
     ],
     records: {
       "captain:coordination": record("captain", null, {

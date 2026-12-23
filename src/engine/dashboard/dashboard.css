@@ -772,6 +772,10 @@ details.info p {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+.agents-table .is-number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 /* Beside an open detail pane the table is narrow, and the pane repeats both. */
 .split.has-detail .agents-table [data-label="Model"],
 .split.has-detail .agents-table [data-label="Harness"] {
@@ -970,6 +974,9 @@ details.info p {
     content: attr(data-label);
     color: var(--muted);
     font-size: 12px;
+  }
+  .agents-table td.is-number {
+    text-align: left;
   }
   /* A badge is as wide as its text, not as its grid cell. */
   .agents-table td > .badge {

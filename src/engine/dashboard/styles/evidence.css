@@ -4,33 +4,41 @@
   align-items: center;
   gap: 6px 10px;
 }
-/* Evidence */
-.evidence-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
-  gap: 14px;
-}
+/* Evidence: one ruled row per capture, a thumbnail at its head. */
+.evidence-head,
 .evidence-card {
   display: grid;
+  grid-template-columns:
+    144px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)
+    minmax(0, 1fr) 84px;
+  gap: 2px 18px;
+}
+.evidence-head {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--text);
+  color: var(--muted);
+  font-size: 12px;
+}
+.evidence-head > :first-child {
+  grid-column: 2;
+}
+.evidence-card {
   grid-template-rows: auto 1fr;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
 .evidence-media {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
+  grid-row: 1 / span 2;
+  min-height: 90px;
 }
 .thumb-link {
   display: block;
-  width: 100%;
-  height: 100%;
+  height: 90px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
 }
 .thumb-link img {
   display: block;
@@ -38,32 +46,31 @@
   height: 100%;
   object-fit: contain;
 }
-.media-note {
+.media-note,
+.evidence-media .loading-note {
   display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 12px;
+  justify-items: start;
+  gap: 2px;
+  padding: 0;
   color: var(--muted);
   font-size: 12px;
-  text-align: center;
-  overflow-wrap: anywhere;
+  text-align: left;
 }
-.evidence-meta {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-  padding: 12px;
+.media-note .text-button {
+  padding-right: 0;
+  padding-left: 0;
 }
 .evidence-title {
-  font-size: 14px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 700;
 }
-.evidence-meta dl.fields {
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 3px 10px;
+.evidence-meta {
+  grid-column: 2 / -1;
+  align-self: end;
   font-size: 12px;
+}
+.evidence-meta .fields {
+  margin-top: 4px;
 }
 .lightbox {
   width: min(1080px, calc(100vw - 24px));
@@ -114,7 +121,7 @@
 }
 .media-warning {
   color: var(--warn-text);
-  font-weight: 600;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 .lightbox-actions {
@@ -127,6 +134,47 @@
 }
 .evidence-link {
   font-size: 12px;
+}
+/* Too narrow for columns: the row reads as lines beside its thumbnail. */
+@media (max-width: 900px) {
+  .evidence-head {
+    display: none;
+  }
+  .evidence-card {
+    grid-template-columns: 112px auto minmax(0, 1fr) auto;
+    grid-template-rows: none;
+    gap: 2px 14px;
+    align-items: center;
+  }
+  .evidence-card > :not(.evidence-media) {
+    grid-column: 2 / -1;
+  }
+  .evidence-media {
+    grid-row: 1 / span 4;
+    align-self: start;
+  }
+  /* Task and agent share a line, as do the captured file and its details. */
+  .evidence-card > :nth-child(4) {
+    grid-column: 2;
+  }
+  .evidence-card > :nth-child(5) {
+    grid-column: 3 / -1;
+  }
+  .evidence-card > .evidence-open {
+    grid-row: 5;
+    grid-column: 4;
+    align-self: start;
+  }
+  .thumb-link {
+    height: 74px;
+  }
+  .evidence-card .time-exact {
+    display: inline;
+  }
+  .evidence-card > .evidence-meta {
+    grid-row: 5;
+    grid-column: 1 / 4;
+  }
 }
 @media (max-width: 720px) {
   .lightbox {
@@ -152,7 +200,6 @@
   }
 }
 @media (forced-colors: active) {
-  .evidence-card,
   .lightbox {
     border: 2px solid CanvasText;
   }
