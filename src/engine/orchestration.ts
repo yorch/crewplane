@@ -11,6 +11,7 @@ import {
 } from "./fair-scheduler.ts";
 import { harnessKey } from "./harness.ts";
 import type { snapshot } from "./read-model.ts";
+import { awaitsReply } from "./wait-policy.ts";
 
 type Board = Awaited<ReturnType<typeof snapshot>>;
 
@@ -173,9 +174,7 @@ export function evaluateOrchestration(
     work.events = work.events.filter(
       (event) => !event.startsWith("message:") || !eventSeen(old, event),
     );
-    const outboundWait = board.unanswered.some(
-      (m) => m.from === work.lane && (!work.task || m.task === work.task),
-    );
+    const outboundWait = awaitsReply(board, work);
     const unfinished =
       (work.lane === coordinator && old?.finalState === "working") ||
       kind === "review" ||

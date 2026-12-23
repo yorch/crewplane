@@ -654,3 +654,59 @@ it("holds every agent when the state of an earlier start is missing", async () =
     await f.stop();
   }
 }, 25000);
+
+it("counts a turn that waits on nothing current as no progress", async () => {
+  const f = await fixture(complete("waiting"), {
+    allowedTasks: ["T1"],
+    lanes: { coordinator: { enabled: false }, B: { enabled: true } },
+  });
+  const assignment = {
+    id: "current",
+    owner: "B",
+    baseCommit: execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: f.root,
+      encoding: "utf8",
+    }).trim(),
+    at: new Date().toISOString(),
+    text: "",
+  };
+  const task = {
+    id: "T1",
+    state: "assigned",
+    live: { task: "T1", assignment, claim: null, status: null, accepted: null },
+  };
+  const question = {
+    id: "asked-before-release",
+    at: new Date().toISOString(),
+    from: "B",
+    to: "coordinator",
+    kind: "question",
+    task: "T1",
+    assignmentId: "released",
+    replyTo: null,
+    text: "Synthetic",
+  };
+  f.run({
+    readBoard: async (root) => {
+      const board = await snapshot(root);
+      board.tasks.push(task as unknown as (typeof board.tasks)[number]);
+      board.messages.push(question);
+      board.unanswered.push(question);
+      return board;
+    },
+  });
+  try {
+    await eventually(async () => {
+      const [record] = Object.values((await f.load()).records);
+      expect(record).toMatchObject({
+        lane: "B",
+        status: "idle",
+        finalState: "waiting",
+        waitingForEvent: false,
+        noProgress: 1,
+      });
+    });
+  } finally {
+    await f.stop();
+  }
+}, 25000);

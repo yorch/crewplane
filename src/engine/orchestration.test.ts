@@ -937,3 +937,29 @@ it("shows a review of a task outside the allowlist as unauthorized instead of hi
     result.queue.queue.find((row) => row.lane === "reviewer"),
   ).toMatchObject({ status: "blocked", reason: "UNAUTHORIZED" });
 });
+it("does not wait on a question the lane asked under an assignment that was released", () => {
+  const b = board([task("P1-01", "B", "working")]);
+  const s = state();
+  remember(
+    s,
+    must(
+      evaluateOrchestration(b, s, config, now).work.find((w) => w.lane === "B"),
+    ),
+    { finalState: "working", waitingForEvent: false },
+  );
+  const runs = (assignmentId?: string) => {
+    b.unanswered = [
+      {
+        ...message("asked", "P1-01", "coordinator", "question"),
+        from: "B",
+        assignmentId,
+      } as Board["unanswered"][number],
+    ];
+    return evaluateOrchestration(b, s, config, now).work.some(
+      (w) => w.lane === "B",
+    );
+  };
+  expect(runs("released-assignment")).toBe(true);
+  expect(runs(new Date(now - 100000).toISOString())).toBe(false);
+  expect(runs()).toBe(false);
+});

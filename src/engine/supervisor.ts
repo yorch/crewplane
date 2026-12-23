@@ -92,7 +92,7 @@ import {
   type SchedulingError,
 } from "./orchestration.ts";
 import { loadedScheduling } from "./scheduling.ts";
-import { evaluateTurnWait } from "./wait-policy.ts";
+import { awaitsReply, evaluateTurnWait } from "./wait-policy.ts";
 import { acquire } from "./watch.ts";
 
 export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
@@ -2008,11 +2008,7 @@ export async function serve(
               location,
             );
             const explicitWait =
-              completedBoard.unanswered.some(
-                (m) =>
-                  m.from === work.lane &&
-                  ["question", "request"].includes(m.kind),
-              ) ||
+              awaitsReply(completedBoard, work) ||
               completedBoard.tasks.some(
                 (t) =>
                   t.id === work.task && t.live?.status?.state === "blocked",

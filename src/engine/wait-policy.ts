@@ -1,3 +1,5 @@
+import type { Message, Work } from "../contracts.ts";
+
 /** Pure turn policy. The caller proves explicit waits and retains pause provenance. */
 export type TurnWaitInput = {
   previousNoProgress: number;
@@ -16,6 +18,33 @@ export type TurnWaitResult = {
   reason: "failure" | "operator" | "no-progress" | "await-event" | null;
   wake: boolean;
 };
+
+/**
+ * Whether the board shows the lane still waiting for a reply about this work:
+ * its own unanswered question or request, on the same task and under the
+ * current assignment. A message that names no assignment counts as current.
+ * Coordinator control work has no task, so anything it asked counts.
+ */
+export function awaitsReply(
+  board: {
+    unanswered: Pick<Message, "from" | "task" | "assignmentId">[];
+    tasks: {
+      id: string;
+      live?: { assignment: { id?: string; at: string } } | null;
+    }[];
+  },
+  work: Pick<Work, "lane" | "task">,
+): boolean {
+  return board.unanswered.some((m) => {
+    if (m.from !== work.lane) return false;
+    if (!work.task) return true;
+    if (m.task !== work.task) return false;
+    if (!m.assignmentId) return true;
+    const current = board.tasks.find((t) => t.id === work.task)?.live
+      ?.assignment;
+    return m.assignmentId === (current?.id ?? current?.at);
+  });
+}
 
 function validIds(value: unknown): value is string[] {
   return (
