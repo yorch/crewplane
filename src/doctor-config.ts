@@ -25,6 +25,12 @@ import {
 import { validateConfig } from "./engine/supervisor.ts";
 import { legacyPresent } from "./migrate.ts";
 import { invalidPrivateState } from "./private-json.ts";
+import {
+  coordinatorOf,
+  printablePath,
+  type Roles,
+  reviewersOf,
+} from "./project.ts";
 
 /**
  * The configuration half of `crewplane doctor`, shared with the dashboard's
@@ -287,6 +293,33 @@ export async function inspectConfiguration(input: {
     lanesTruncated,
     problemsTruncated,
   };
+}
+
+/**
+ * Why the roles of `crewplane.json` have no agent to fill them, or null. Lane
+ * IDs are matched to roles by name, so a configuration can be valid while no
+ * coordinator or no reviewer will ever run.
+ */
+export function roleNotice(roles: Roles, lanes: unknown): string | null {
+  if (!lanes || typeof lanes !== "object") return null;
+  const enabled = (id: string) =>
+    (lanes as Config["lanes"])[id]?.enabled === true;
+  const coordinator = coordinatorOf(roles);
+  const reviewers = reviewersOf(roles);
+  const missing = [
+    ...(enabled(coordinator)
+      ? []
+      : [
+          `the coordinator ${printablePath(coordinator)} (nothing will assign or accept tasks)`,
+        ]),
+    ...(!reviewers.length || reviewers.some(enabled)
+      ? []
+      : [
+          `any reviewer among ${reviewers.map(printablePath).join(", ")} (nothing will review work)`,
+        ]),
+  ];
+  if (!missing.length) return null;
+  return `The configuration has no enabled agent for ${missing.join(" or ")}. Agent IDs must match crewplane.json: rename or enable agents under "lanes", or change the roles, then run crewplane configure --file PATH again`;
 }
 
 /** A regular file holding JSON that passes `valid`, or no file at all. */

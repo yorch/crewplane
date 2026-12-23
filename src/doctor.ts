@@ -29,6 +29,7 @@ export type DoctorProblemCode =
   | "POLICY_UNKNOWN_KEYS"
   | "POLICY_MISSING"
   | "TASK_CARDS_MISSING"
+  | "ROLE_UNFILLED"
   | "TASKS_NOT_ALLOWED";
 
 export interface DoctorProblem {

@@ -25,6 +25,7 @@ import { type DoctorProblem, failureMessage } from "./doctor.ts";
 import {
   inspectConfiguration,
   inspectSupervisorFiles,
+  roleNotice,
 } from "./doctor-config.ts";
 import { main as agents } from "./engine/agents.mjs";
 import { control } from "./engine/control-policy.ts";
@@ -970,6 +971,8 @@ async function main() {
         'Configuration needs "binary" or "binaries": the absolute path of each harness CLI (see docs/USAGE.md "Configure explicit execution")',
       );
     const config = await installConfig(value, installTarget);
+    const roles = roleNotice(policy, config.lanes);
+    if (roles) console.error(`crewplane: warning: ${roles}`);
     return output({
       configured: true,
       started: false,
@@ -1112,6 +1115,10 @@ async function main() {
       policyProblem === null
         ? await missingCardsNotice(root, controlDir, policy.tasksPath)
         : null;
+    const unfilled =
+      policyProblem === null && inspection.config
+        ? roleNotice(policy, inspection.config.lanes)
+        : null;
     const warnings: DoctorProblem[] = [
       ...(unknownKeys
         ? [{ code: "POLICY_UNKNOWN_KEYS" as const, message: unknownKeys }]
@@ -1134,6 +1141,9 @@ async function main() {
               message: notAllowedNotice(excluded),
             },
           ]
+        : []),
+      ...(unfilled
+        ? [{ code: "ROLE_UNFILLED" as const, message: unfilled }]
         : []),
       ...(existsSync(join(root, "crewplane.json"))
         ? []

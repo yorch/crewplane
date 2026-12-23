@@ -127,7 +127,9 @@ never affects `ok` or the exit code: `INSTRUCTIONS_GLOBAL_UNAVAILABLE` reports
 a missing or unusable global instructions file, `TASKS_NOT_ALLOWED` names open
 tasks that an enabled agent owns but `allowedTasks` excludes, so nothing will run
 them (`start`, `agents assign` and `agents schedule` say the same on stderr).
-`POLICY_UNKNOWN_KEYS` names keys of `crewplane.json` that are ignored, and
+`ROLE_UNFILLED` says that no enabled agent carries the coordinator's ID of
+`crewplane.json`, or none of the reviewers' IDs (`configure` says the same on
+stderr). `POLICY_UNKNOWN_KEYS` names keys of `crewplane.json` that are ignored, and
 `TASK_CARDS_MISSING` allowed tasks without a committed card. `POLICY_MISSING`
 says that there is no `crewplane.json`, so the defaults apply. The problem
 `BOARD_INVALID` names a board record that cannot be read.

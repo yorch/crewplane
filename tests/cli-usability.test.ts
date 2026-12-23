@@ -135,6 +135,33 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
     }
   });
 
+  it("warns when no enabled agent fills a role, at configure and in doctor", () => {
+    const p = project(runner);
+    p.run("init");
+    const configured = p.configure();
+    expect(configured.status, configured.stderr).toBe(0);
+    expect(configured.stderr).toContain(
+      "no enabled agent for any reviewer among reviewer, visual",
+    );
+    expect(configured.stderr).not.toContain("the coordinator");
+    const path = join(p.control, "config.json");
+    const stored = JSON.parse(readFileSync(path, "utf8"));
+    stored.lanes = { captain: { enabled: true } };
+    writeFileSync(path, JSON.stringify(stored));
+    const warning = p
+      .json("doctor")
+      .warnings.find((w: { code: string }) => w.code === "ROLE_UNFILLED");
+    expect(warning.message).toContain("the coordinator coordinator");
+    stored.lanes = {
+      coordinator: { enabled: true },
+      reviewer: { enabled: true },
+    };
+    writeFileSync(path, JSON.stringify(stored));
+    expect(
+      p.json("doctor").warnings.map((w: { code: string }) => w.code),
+    ).not.toContain("ROLE_UNFILLED");
+  });
+
   it("excludes the store from git however it was created", () => {
     const p = project(runner);
     expect(p.run("status").status).toBe(0);
