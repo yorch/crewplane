@@ -1141,7 +1141,9 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     expect(record?.reason).toContain("Advisory output recorded");
     expect(record?.summary).toBe("Advisory findings recorded");
     expect(record?.sessionId).toBe("00000000-0000-4000-8000-000000000001");
-    expect(record?.seenMessagesThrough).toBeTruthy();
+    expect(record?.seenMessagesThrough).toMatch(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+    );
     const input = await readFile(
       join(root, ".crewplane-local/headless/control/reviewer/.advisory-input"),
       "utf8",

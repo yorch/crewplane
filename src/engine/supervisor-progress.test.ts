@@ -159,7 +159,9 @@ writeFileSync(out,JSON.stringify({state:'ready',summary:'Synthetic'}));
           await readFile(join(directory, "state.json"), "utf8"),
         ) as State;
         const record = state.records["coordinator:control"];
-        expect(record?.finishedAt).toBeTruthy();
+        expect(record?.finishedAt).toMatch(
+          /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+        );
         expect(record?.status).toBe("idle");
       },
       { timeout: 10000, interval: 50 },

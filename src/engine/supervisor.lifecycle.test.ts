@@ -1409,7 +1409,7 @@ async function retainedGroupScenario(
     await until(async () => (await control()) === "CLEANUP_UNVERIFIED");
     await confirm("33333333-3333-4333-8333-333333333333");
     await until(async () => (await control()) === "LIVE_OWNERSHIP");
-    expect((await record())?.pid).toBeTruthy();
+    expect((await record())?.pid).toBeGreaterThan(0);
     expect((await record())?.status).toBe("paused");
     // The group disappears: identity is cleared by the next loop, not a restart.
     setGroup("dead");

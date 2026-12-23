@@ -1131,7 +1131,7 @@ describe("through a real supervisor", () => {
           ? current.generation
           : undefined;
       });
-      expect(generation).toBeTruthy();
+      expect(generation).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
       const rev = (
         (await (await read("/api/controls")).json()) as {
           lanes: Array<{ lane: string; rev: number }>;

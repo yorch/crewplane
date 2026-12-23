@@ -627,7 +627,7 @@ it("fails closed on new harness models, permissions and foreign settings", () =>
       harness: "codex",
       instructionsPath: "docs/guide.md",
     }),
-  ).toBeTruthy();
+  ).toBe(process.execPath);
   expect(validSessionId("opencode", "ses_abc123")).toBe(true);
   expect(validSessionId("opencode", id)).toBe(false);
   expect(validSessionId("claude", "ses_abc123")).toBe(false);

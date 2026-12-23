@@ -673,7 +673,7 @@ describe("update runs", () => {
       updateCachePath({ CREWPLANE_CACHE_DIR: cacheDirectory }),
     );
     expect(record.latest).toBe(patch);
-    expect(record.updatedAt).toBeDefined();
+    expect(record.updatedAt).toBe(record.lastAttemptAt);
     assert.equal(record.error, undefined);
 
     writeFileSync(target, fakeRelease("0.2.0"), { mode: 0o755 });

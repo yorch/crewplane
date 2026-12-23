@@ -1237,7 +1237,7 @@ it("finishes retiring the source after a crash between publication and retiremen
   expect(existsSync(join(p.control, "identity.json"))).toBe(true);
   expect(
     JSON.parse(readFileSync(join(p.store, "control-binding.json"), "utf8")).id,
-  ).toBeTruthy();
+  ).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 
   const tampered = project();
   tampered.seed();

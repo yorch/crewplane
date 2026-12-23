@@ -337,7 +337,9 @@ finish(n===1?'needs_operator':'waiting');`,
     expect(failed.notices.coordinator).toEqual([
       "Denied: DO NOT deploy to prod",
     ]);
-    expect(failed.noticeQueuedAt?.coordinator).toBeTruthy();
+    expect(failed.noticeQueuedAt?.coordinator).toMatch(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+    );
     expect(failed.records[key]?.deliveredNotes).toBeUndefined();
     await f.command({ action: "retry", lane: "coordinator" });
     await eventually(async () => {
@@ -543,7 +545,7 @@ const hang = "setInterval(()=>{},1000);";
 const running = (f: Awaited<ReturnType<typeof fixture>>) =>
   eventually(async () => {
     expect((await f.prompts()).length).toBe(1);
-    expect((await f.record()).pid).toBeTruthy();
+    expect((await f.record()).pid).toBeGreaterThan(0);
   });
 
 it("starts nothing when a stop signal arrives during the board read", async () => {
@@ -648,7 +650,9 @@ async function faulted() {
   await running(f);
   // The write that stores a new session id tolerates a failure, so let it pass.
   await eventually(async () =>
-    expect((await f.record()).sessionId).toBeTruthy(),
+    expect((await f.record()).sessionId).toBe(
+      "00000000-0000-4000-8000-000000000001",
+    ),
   );
   fail = true;
   await eventually(async () => {
