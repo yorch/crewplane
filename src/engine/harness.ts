@@ -599,6 +599,9 @@ export interface HarnessStream {
 }
 const tokens = (n: unknown) =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
+/** A sum that stays a safe integer: the persisted state accepts nothing else. */
+export const addTokens = (total: number, more: number) =>
+  Math.min(Number.MAX_SAFE_INTEGER, total + more);
 const sameCwd = (actual: unknown, expected: string) => {
   if (typeof actual !== "string") return false;
   try {
@@ -761,8 +764,14 @@ export function consumeEvent(
     stream.outputTokensKnown ||=
       Number.isSafeInteger(part?.tokens?.output) &&
       (part?.tokens?.output as number) >= 0;
-    stream.inputTokens += tokens(part?.tokens?.input);
-    stream.outputTokens += tokens(part?.tokens?.output);
+    stream.inputTokens = addTokens(
+      stream.inputTokens,
+      tokens(part?.tokens?.input),
+    );
+    stream.outputTokens = addTokens(
+      stream.outputTokens,
+      tokens(part?.tokens?.output),
+    );
     if (
       typeof part?.cost === "number" &&
       Number.isFinite(part.cost) &&
@@ -820,8 +829,14 @@ export function consumeEvent(
     stream.outputTokensKnown ||=
       Number.isSafeInteger(usage?.output_tokens) &&
       (usage?.output_tokens as number) >= 0;
-    stream.inputTokens += tokens(usage?.input_tokens);
-    stream.outputTokens += tokens(usage?.output_tokens);
+    stream.inputTokens = addTokens(
+      stream.inputTokens,
+      tokens(usage?.input_tokens),
+    );
+    stream.outputTokens = addTokens(
+      stream.outputTokens,
+      tokens(usage?.output_tokens),
+    );
   }
   if (harness === "pi" && event.type === "message_end") {
     const message = event.message as
@@ -841,8 +856,14 @@ export function consumeEvent(
     stream.outputTokensKnown ||=
       Number.isSafeInteger(message.usage?.output) &&
       (message.usage?.output as number) >= 0;
-    stream.inputTokens += tokens(message.usage?.input);
-    stream.outputTokens += tokens(message.usage?.output);
+    stream.inputTokens = addTokens(
+      stream.inputTokens,
+      tokens(message.usage?.input),
+    );
+    stream.outputTokens = addTokens(
+      stream.outputTokens,
+      tokens(message.usage?.output),
+    );
     if (message.model) {
       const observed = safeModel(
         `${message.provider ?? "unknown"}/${message.model}`,

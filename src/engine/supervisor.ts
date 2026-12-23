@@ -73,6 +73,7 @@ import {
   writeFailureLog,
 } from "./failure-log.ts";
 import {
+  addTokens,
   assertSwitch,
   type HarnessStream,
   harnessCapabilities,
@@ -1871,8 +1872,14 @@ export async function serve(
                 record.observedModel = stream.observedModel;
               record.inputTokensKnown ||= stream.inputTokensKnown === true;
               record.outputTokensKnown ||= stream.outputTokensKnown === true;
-              record.inputTokens += stream.inputTokens - previousInput;
-              record.outputTokens += stream.outputTokens - previousOutput;
+              record.inputTokens = addTokens(
+                record.inputTokens,
+                stream.inputTokens - previousInput,
+              );
+              record.outputTokens = addTokens(
+                record.outputTokens,
+                stream.outputTokens - previousOutput,
+              );
             } catch {
               if (adapter.strictStream) stream.invalid = true;
               if (!stdoutOmitted) {

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Config, RecordState, State } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
 import { processIdentity, recordOwnedRun } from "../run-ownership.ts";
+import { validState } from "./control-policy.ts";
 import { snapshot } from "./dashboard.ts";
 import { boundedNotes, serve } from "./supervisor.ts";
 
@@ -396,6 +397,28 @@ it("returns the notes of a run that a crashed supervisor left behind", async () 
     const state = await f.load();
     expect(state.notices.coordinator).toEqual(["FIRST", "SECOND"]);
     expect(state.noticeQueuedAt?.coordinator).toBe("2026-01-01T00:00:00.000Z");
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("writes a readable state when a harness reports absurd token counts", async () => {
+  const f = await fixture(
+    `console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:Number.MAX_SAFE_INTEGER,output_tokens:5}}));${complete()}`,
+  );
+  await seed(f, { status: "idle", inputTokens: 7, outputTokens: 7 }, ["go"]);
+  f.run();
+  try {
+    await eventually(async () => {
+      expect((await f.prompts()).length).toBe(1);
+      expect((await f.record()).status).toBe("idle");
+    });
+    const state = await f.load();
+    expect(state.records[key]).toMatchObject({
+      inputTokens: Number.MAX_SAFE_INTEGER,
+      outputTokens: 12,
+    });
+    expect(validState(state)).toBe(true);
   } finally {
     await f.stop();
   }
