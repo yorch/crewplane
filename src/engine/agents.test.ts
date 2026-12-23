@@ -2671,3 +2671,27 @@ it("warns when a review request does not name the current submission", async () 
       expect(stored).not.toHaveProperty("warnings");
   });
 });
+
+it("reads --file from the directory the command runs in", async () => {
+  await fixture(({ root }) => {
+    const sub = join(root, "docs");
+    mkdirSync(sub);
+    writeFileSync(join(root, "note.md"), "from the root\n");
+    writeFileSync(join(sub, "note.md"), "from the subdirectory\n");
+    const send = (cwd: string, file: string) =>
+      cli(
+        cwd,
+        ...["send", "--agent", "coordinator", "--to", "B", "--kind", "update"],
+        ...["--file", file],
+      );
+    const sent = (cwd: string, file: string) =>
+      JSON.parse(send(cwd, file).output).text;
+    expect(sent(sub, "note.md")).toBe("from the subdirectory\n");
+    expect(sent(sub, "../note.md")).toBe("from the root\n");
+    expect(sent(root, "note.md")).toBe("from the root\n");
+    const missing = send(sub, "absent.md");
+    expect(missing.code).toBe(1);
+    expect(missing.error).toContain('Cannot read --file "absent.md" (ENOENT)');
+    expect(missing.error).not.toContain(root);
+  });
+});

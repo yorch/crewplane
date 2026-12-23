@@ -186,7 +186,11 @@ async function text(options, cwd) {
     "Provide exactly one of --text or --file",
   );
   const value = options.file
-    ? await readFile(resolve(cwd, options.file), "utf8")
+    ? await readFile(resolve(cwd, options.file), "utf8").catch((error) => {
+        throw new Error(
+          `Cannot read --file ${JSON.stringify(options.file)} (${error.code ?? error.message}); a relative path starts in the directory you run the command from`,
+        );
+      })
     : options.text;
   ensure(
     value.trim().length > 0 && value.length <= 32768,
@@ -196,7 +200,7 @@ async function text(options, cwd) {
 }
 async function context(cwd) {
   const identity = discoverProject(cwd);
-  return { ...identity, policy: projectPolicy(identity.primary) };
+  return { ...identity, cwd, policy: projectPolicy(identity.primary) };
 }
 
 /**
@@ -670,7 +674,7 @@ const help = `Crewplane coordination commands (JSON output)
   crewplane agents board|brief
   crewplane agents accept --agent COORDINATOR --task ID --commit SHA --text VALIDATION [--strategy ff|rebase|squash --integration-base SHA]
   crewplane agents release --agent COORDINATOR --task ID --text REASON
-Use configured role IDs; --file replaces --text for multiline notes. Pin review requests to an exact SHA. Acceptance never performs Git integration. No daemon, auto-merge or auto-execution.`;
+Use configured role IDs; --file PATH (relative to your current directory) replaces --text for multiline notes. Pin review requests to an exact SHA. Acceptance never performs Git integration. No daemon, auto-merge or auto-execution.`;
 
 export async function main(args = process.argv.slice(2), cwd = process.cwd()) {
   const [command, ...rest] = args;
@@ -937,7 +941,7 @@ async function execute(command, o, ctx) {
       ...(reviewCommit ? { reviewCommit } : {}),
       task: messageTask,
       replyTo: o["reply-to"] ?? null,
-      text: await text(o, ctx.root),
+      text: await text(o, ctx.cwd),
     });
     return withWarnings(sent, warnings);
   }
@@ -1078,7 +1082,7 @@ async function execute(command, o, ctx) {
       owner,
       baseCommit,
       at: new Date().toISOString(),
-      text: await text(o, ctx.root),
+      text: await text(o, ctx.cwd),
     };
     await put(ctx, taskPath(ctx, id, "assignment.json"), assignment, true);
     return assignment;
@@ -1130,7 +1134,7 @@ async function execute(command, o, ctx) {
       ),
       "Cannot release task with a running native record or retained native ownership",
     );
-    const note = await text(o, ctx.root);
+    const note = await text(o, ctx.cwd);
     await closeRequests(
       ctx,
       await messages(ctx),
@@ -1258,7 +1262,7 @@ async function execute(command, o, ctx) {
       strategy,
       integrationBase,
       at: new Date().toISOString(),
-      text: await text(o, ctx.root),
+      text: await text(o, ctx.cwd),
     };
     const warnings = await scopeWarnings(
       ctx,
@@ -1362,7 +1366,7 @@ async function execute(command, o, ctx) {
     ...(checkpointing ? { checkpointed: true } : {}),
     commit,
     at: new Date().toISOString(),
-    text: await text(o, ctx.root),
+    text: await text(o, ctx.cwd),
   };
   // Read everything that can fail before the first write.
   let warnings = [];
