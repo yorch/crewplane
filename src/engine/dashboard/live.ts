@@ -38,9 +38,53 @@ export const MAX_INTERVAL_MS = 30000;
 /** The recomputation interval is at least this many times the last compute duration. */
 export const INTERVAL_PER_COMPUTE = 5;
 
+/** The times a running supervisor moves by itself; pings carry them. */
+export interface Heartbeat {
+  checkedAt: string | null;
+  reloadEvaluatedAt: string | null;
+}
+interface Computed {
+  hash: string;
+  data: string;
+  heartbeat?: Heartbeat | undefined;
+}
+interface Beating {
+  updatedAt: string;
+  headless: {
+    checkedAt: string | null;
+    configReload: { evaluatedAt: string | null } | null;
+    lanes: Array<{ heartbeatAt: string | null }>;
+  };
+}
+/**
+ * A snapshot without the times that move although nothing happened: hashed
+ * with them, a live supervisor would make every read a change. What follows
+ * from them (`state`, `status`) stays in.
+ */
+export const steadyContent = (view: Beating) => ({
+  ...view,
+  updatedAt: undefined,
+  headless: {
+    ...view.headless,
+    checkedAt: undefined,
+    configReload: view.headless.configReload && {
+      ...view.headless.configReload,
+      evaluatedAt: undefined,
+    },
+    lanes: view.headless.lanes.map((lane) => ({
+      ...lane,
+      heartbeatAt: undefined,
+    })),
+  },
+});
+export const heartbeatOf = ({ headless }: Beating): Heartbeat => ({
+  checkedAt: headless.checkedAt,
+  reloadEvaluatedAt: headless.configReload?.evaluatedAt ?? null,
+});
+
 export interface LiveOptions {
   /** One shared computation. `hash` identifies content; `data` is the JSON text sent. */
-  compute: () => Promise<{ hash: string; data: string }>;
+  compute: () => Promise<Computed>;
   /** Safe message sent in an `error` event when `compute` fails. */
   errorMessage: string;
   /** Minimum time between computations; grows with the compute duration. */
@@ -78,6 +122,7 @@ interface Latest {
   hash: string;
   data: string;
   at: number;
+  heartbeat?: Heartbeat | undefined;
 }
 
 /** Last-Event-ID values this hub could have issued; anything else is ignored. */
@@ -166,6 +211,9 @@ export function createLiveHub(options: LiveOptions) {
             : null,
         id: fresh && latest && latest.kind !== "resync" ? latest.id : null,
         kind: fresh && latest ? latest.kind : null,
+        ...(fresh && latest?.kind === "snapshot" && latest.heartbeat
+          ? { heartbeat: latest.heartbeat }
+          : {}),
       }),
     );
   const deliver = (client: Client) => {
@@ -201,7 +249,7 @@ export function createLiveHub(options: LiveOptions) {
     cycleTimer = undefined;
     const startedAt = now();
     const startedGeneration = generation;
-    let result: { hash: string; data: string } | null;
+    let result: Computed | null;
     try {
       result = await options.compute();
     } catch {
@@ -251,6 +299,7 @@ export function createLiveHub(options: LiveOptions) {
           hash: result.hash,
           data: result.data,
           at: finishedAt,
+          heartbeat: result.heartbeat,
         };
       else {
         // Same content under the same id, but the snapshot's own `updatedAt`
@@ -258,6 +307,7 @@ export function createLiveHub(options: LiveOptions) {
         // that already holds a newer polled snapshot an earlier time.
         latest.at = finishedAt;
         latest.data = result.data;
+        latest.heartbeat = result.heartbeat;
       }
     }
     fresh = clients.size > 0;

@@ -175,6 +175,9 @@ export function projectHeadless(
         : null,
     held: value?.held ?? [],
     instanceHeld: value?.instanceHeld === true,
+    // Moves with every recorded command outcome, so that the page reads the
+    // control log again although nothing else changed (a refusal).
+    controlSeq: count(value?.controlSeq),
     budgets,
     lanes: [
       ...new Set([

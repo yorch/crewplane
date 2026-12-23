@@ -102,6 +102,22 @@ it("accepts a heartbeat only for the event it already shows", () => {
   expect(log).toEqual(["mode:live", "fresh:t1"]);
 });
 
+it("hands the supervisor's heartbeat of a confirmed ping to the page", () => {
+  const seen: unknown[] = [];
+  const live = createLiveSession({
+    applySnapshot: () => {},
+    markFresh: (...args: unknown[]) => seen.push(args),
+    showDisconnected: () => {},
+    setMode: () => {},
+  });
+  const send = (event: string, value: object, id: string | null = null) =>
+    live.handle({ event, data: JSON.stringify(value), id });
+  send("snapshot", {}, "a-1");
+  const heartbeat = { checkedAt: "t2", reloadEvaluatedAt: null };
+  send("ping", { at: "t1", id: "a-1", kind: "snapshot", heartbeat });
+  expect(seen).toEqual([["t1", heartbeat]]);
+});
+
 it("reports a server resync (not a heartbeat that repeats it, nor any other fall back to polling)", () => {
   const { log, send } = session();
   send("snapshot", { n: 1 }, "a-1");

@@ -56,8 +56,10 @@ import {
 } from "./dashboard/evidence-view.ts";
 import {
   createLiveHub,
+  heartbeatOf,
   type LiveTimers,
   type SseSink,
+  steadyContent,
 } from "./dashboard/live.ts";
 import {
   answersNotListed,
@@ -227,8 +229,9 @@ export function createDashboard(
   };
   let liveProblem = "";
   // One computation serves every event-stream client; it only runs while a
-  // client is connected. The hash ignores `updatedAt` so an unchanged board
-  // never produces a push.
+  // client is connected. The hash ignores the times that move by themselves
+  // (`updatedAt`, the supervisor's heartbeat), so an unchanged board never
+  // produces a push.
   const live = createLiveHub({
     ...options.live,
     get errorMessage() {
@@ -239,10 +242,10 @@ export function createDashboard(
         liveProblem = unreadable(error);
         throw error;
       });
-      const { updatedAt: _updatedAt, ...content } = full;
       return {
-        hash: sha256Hex(JSON.stringify(content)),
+        hash: sha256Hex(JSON.stringify(steadyContent(full))),
         data: JSON.stringify(full),
+        heartbeat: heartbeatOf(full),
       };
     },
   });

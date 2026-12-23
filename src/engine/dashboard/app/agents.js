@@ -19,7 +19,7 @@ import { PROCESS_ORDER, progressLabels } from "./labels.js";
 import { taskLink } from "./links.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
-import { date, timeEl } from "./time.js";
+import { date, heartbeatNode, timeEl } from "./time.js";
 
 export function agentRecords() {
   const lanes = store.data.headless?.lanes ?? [];
@@ -375,7 +375,9 @@ function renderAgentDetail(all) {
         ],
         [
           "Supervisor heartbeat",
-          agent.heartbeatAt ? timeEl(agent.heartbeatAt) : null,
+          agent.heartbeatAt
+            ? heartbeatNode(timeEl(agent.heartbeatAt), "checkedAt")
+            : null,
         ],
         ...(["paused", "stale"].includes(agent.status)
           ? []

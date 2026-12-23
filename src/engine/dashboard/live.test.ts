@@ -1,12 +1,15 @@
 import { EventEmitter } from "node:events";
 import { connect, createServer, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
+import { contentSignature } from "./app/heartbeat-core.js";
 import { MAX_EVENT_CHARS } from "./app/live-core.js";
 import {
   createLiveHub,
+  heartbeatOf,
   type LiveTimers,
   MAX_EVENT_BYTES,
   MAX_INTERVAL_MS,
+  steadyContent,
 } from "./live.ts";
 
 /** Manually driven timers: nothing runs until a test fires it. */
@@ -115,6 +118,75 @@ function harness(
     },
   };
 }
+
+const view = (second: number, extra: object = {}) => {
+  const at = new Date(Date.UTC(2026, 10, 8, 1, 0, second)).toISOString();
+  return {
+    updatedAt: at,
+    tasks: [{ id: "T1" }],
+    headless: {
+      state: "running",
+      checkedAt: at as string | null,
+      configReload: { outcome: "unchanged", evaluatedAt: at },
+      lanes: [{ lane: "a", status: "running", heartbeatAt: at }],
+      ...extra,
+    },
+  };
+};
+
+describe("what counts as a change", () => {
+  const server = (value: ReturnType<typeof view>) =>
+    JSON.stringify(steadyContent(value));
+  it("leaves out the times a live supervisor moves, on both sides", () => {
+    for (const same of [server, contentSignature]) {
+      expect(same(view(1))).toBe(same(view(2)));
+      // What follows from the age of a heartbeat is news.
+      expect(same(view(2, { state: "stale" }))).not.toBe(same(view(2)));
+      expect(
+        same(
+          view(2, { lanes: [{ lane: "a", status: "stale", heartbeatAt: "" }] }),
+        ),
+      ).not.toBe(same(view(2)));
+      expect(
+        same(
+          view(2, { configReload: { outcome: "invalid", evaluatedAt: "" } }),
+        ),
+      ).not.toBe(same(view(2)));
+    }
+    expect(heartbeatOf(view(3))).toEqual({
+      checkedAt: "2026-11-08T01:00:03.000Z",
+      reloadEvaluatedAt: "2026-11-08T01:00:03.000Z",
+    });
+  });
+
+  it("carries the newest heartbeat in a ping when nothing was pushed", async () => {
+    const clock = fakeTimers();
+    let second = 0;
+    const hub = createLiveHub({
+      timers: clock.timers,
+      errorMessage: "",
+      compute: async () => {
+        const full = view(++second);
+        return {
+          hash: server(full),
+          data: JSON.stringify(full),
+          heartbeat: heartbeatOf(full),
+        };
+      },
+    });
+    const sink = new FakeSink();
+    hub.add(sink);
+    await settle();
+    clock.fireTimeouts();
+    await settle();
+    clock.fireIntervals();
+    expect(sink.events("snapshot")).toHaveLength(1);
+    expect(sink.events("ping").at(-1)).toContain(
+      '"heartbeat":{"checkedAt":"2026-11-08T01:00:02.000Z","reloadEvaluatedAt":"2026-11-08T01:00:02.000Z"}',
+    );
+    hub.close();
+  });
+});
 
 describe("live hub", () => {
   it("sends a retry hint, an immediate ping and the first snapshot with an id", async () => {
