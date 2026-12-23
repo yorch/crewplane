@@ -24,6 +24,9 @@
   color: var(--muted, #566072);
   font-size: 12px;
 }
+.relay-graph-detail:empty {
+  margin: 0;
+}
 .relay-graph-controls {
   display: flex;
   flex-wrap: wrap;

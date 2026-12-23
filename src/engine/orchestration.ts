@@ -11,6 +11,7 @@ import {
 } from "./fair-scheduler.ts";
 import { harnessKey } from "./harness.ts";
 import type { snapshot } from "./read-model.ts";
+import { awaitsReply, takenOverRequests } from "./wait-policy.ts";
 
 type Board = Awaited<ReturnType<typeof snapshot>>;
 
@@ -46,6 +47,23 @@ export function evaluateOrchestration(
       at < through ||
       (at === through && !!record.seenMessagesAtBoundary?.includes(message.id))
     );
+  };
+
+  const takenOver = takenOverRequests(state);
+  const isReviewRequest = (m: Board["messages"][number]) =>
+    m.kind === "request" &&
+    !!m.reviewCommit &&
+    reviewersOf(config).includes(m.to);
+  /** The review request a message belongs to by its reply chain, or null. */
+  const reviewThread = (message: Board["messages"][number]) => {
+    const visited = new Set<string>();
+    let m: Board["messages"][number] | undefined = message;
+    while (m && !visited.has(m.id)) {
+      if (isReviewRequest(m)) return m.id;
+      visited.add(m.id);
+      m = m.replyTo ? messageById.get(m.replyTo) : undefined;
+    }
+    return null;
   };
 
   const laneNames = Object.keys(config.lanes);
@@ -138,21 +156,37 @@ export function evaluateOrchestration(
     /^[A-Za-z0-9][A-Za-z0-9:_./-]{0,199}$/.test(value)
       ? value
       : null;
-  // A task whose scheduling metadata is invalid is isolated (unschedulable), never allowed to fail the whole evaluation.
-  const invalidScheduling = new Set<string>();
-  for (const t of board.tasks)
-    if (t.live && needed.has(t.id) && !validMetadata(t.live.scheduling ?? null))
-      invalidScheduling.add(t.id);
+  // A task whose scheduling metadata or reported state is invalid is isolated
+  // (unschedulable), never allowed to fail the whole evaluation. Only the
+  // coordinator's record accepts a task, so a status saying so is invalid too.
+  const invalidScheduling = new Map<
+    string,
+    "INVALID_SCHEDULING_METADATA" | "INVALID_TASK_STATUS"
+  >();
+  for (const t of board.tasks) {
+    if (!t.live || !needed.has(t.id)) continue;
+    if (!validMetadata(t.live.scheduling ?? null))
+      invalidScheduling.set(t.id, "INVALID_SCHEDULING_METADATA");
+    else if (
+      !t.live.accepted &&
+      !["assigned", "working", "blocked", "ready"].includes(
+        t.live.status?.state ?? "assigned",
+      )
+    )
+      invalidScheduling.set(t.id, "INVALID_TASK_STATUS");
+  }
   const tasks: ScheduleTask[] = board.tasks
     .filter((t) => t.live && needed.has(t.id))
     .map((t) => ({
       id: t.id,
       state: t.live?.accepted
         ? "accepted"
-        : ((t.live?.status?.state ?? "assigned") as ScheduleTask["state"]),
+        : invalidScheduling.has(t.id)
+          ? "assigned"
+          : ((t.live?.status?.state ?? "assigned") as ScheduleTask["state"]),
       readyCommit: commitId(t.live?.status?.commit),
-      acceptedCommit: t.live?.accepted?.commit ?? null,
-      acceptedSourceCommit: t.live?.accepted?.sourceCommit ?? null,
+      acceptedCommit: commitId(t.live?.accepted?.commit),
+      acceptedSourceCommit: commitId(t.live?.accepted?.sourceCommit),
       metadata: invalidScheduling.has(t.id)
         ? null
         : (t.live?.scheduling ?? null),
@@ -173,9 +207,7 @@ export function evaluateOrchestration(
     work.events = work.events.filter(
       (event) => !event.startsWith("message:") || !eventSeen(old, event),
     );
-    const outboundWait = board.unanswered.some(
-      (m) => m.from === work.lane && (!work.task || m.task === work.task),
-    );
+    const outboundWait = awaitsReply(board, work, takenOver);
     const unfinished =
       (work.lane === coordinator && old?.finalState === "working") ||
       kind === "review" ||
@@ -304,25 +336,49 @@ export function evaluateOrchestration(
         now,
       );
     } else if (reviewersOf(config).includes(lane)) {
-      for (const request of board.unanswered.filter(
+      const requests = board.unanswered.filter(
         (m) =>
           m.from === coordinator &&
           m.to === lane &&
           m.kind === "request" &&
           m.task &&
           !!m.reviewCommit,
-      )) {
+      );
+      const open = requests.some((m) => !takenOver.has(m.id));
+      for (const request of requests) {
+        const served = takenOver.get(request.id);
+        const messages = incoming.filter((m) => {
+          if (m.task !== request.task) return false;
+          if (!served) return true;
+          // Served: only something new for this very review can start it again,
+          // not another request for the task or a broadcast about it.
+          const thread = reviewThread(m);
+          return thread === request.id || (thread === null && m.to === lane);
+        });
+        if (
+          served &&
+          messages.every((m) => eventSeen(served, `message:${m.id}`)) &&
+          !state.notices[lane]?.some((note) =>
+            noteAppliesTo(note, { lane, task: request.task }, coordinator),
+          )
+        )
+          continue;
+        // A note goes to one run: a review still open must get it first.
+        const yields = !!served && open;
+        const enqueuedAt = yields ? now : instant(request.at, now);
         const key = `${lane}:${request.id}${suffix}`;
         const virtualId = `review:${request.id}`;
         const source = tasks.find((t) => t.id === request.task);
         const metadata: Metadata = {
           version: 1,
-          priority: source?.metadata?.priority ?? "gate-critical",
+          priority: yields
+            ? "low"
+            : (source?.metadata?.priority ?? "gate-critical"),
           dependsOn: [],
           reviewOf: request.reviewCommit
             ? { taskId: request.task as string, commit: request.reviewCommit }
             : null,
-          enqueuedAt: instant(request.at, now),
+          enqueuedAt,
           updatedBy: coordinator,
         };
         tasks.push({
@@ -339,14 +395,12 @@ export function evaluateOrchestration(
           task: request.task,
           events: [
             `review:${request.id}`,
-            ...incoming
-              .filter((m) => m.task === request.task)
-              .map((m) => `message:${m.id}`),
+            ...messages.map((m) => `message:${m.id}`),
           ],
           reason:
             "Complete the exact pinned review and answer its original thread",
         };
-        add(work, "review", instant(request.at, now), virtualId);
+        add(work, "review", enqueuedAt, virtualId);
       }
     } else {
       for (const t of active.filter((t) => t.live?.assignment.owner === lane)) {
@@ -556,12 +610,22 @@ export function evaluateOrchestration(
     for (const [id, task] of required) projectedTasks.set(id, task);
     projectedCandidates.push(candidate);
   }
+  // A pause stops its lane while the lane still owns the task. Once the task
+  // moved to another lane, the old run is nothing this lane could still retry;
+  // assigned to the same lane again, it still needs the operator's decision.
+  // Reviewers never own the tasks they review.
   const failurePaused = (lane: string) =>
     Object.values(state.records).some(
       (r) =>
         r.lane === lane &&
         r.status === "paused" &&
-        (!r.task || active.some((t) => t.id === r.task)),
+        (!r.task ||
+          active.some(
+            (t) =>
+              t.id === r.task &&
+              (reviewersOf(config).includes(lane) ||
+                t.live?.assignment.owner === lane),
+          )),
     );
   const result = evaluateSchedule({
     version: 1,
@@ -620,7 +684,9 @@ export function evaluateOrchestration(
       lane: candidate.lane,
       taskId: candidate.taskId,
       status: "blocked" as const,
-      reason: "INVALID_SCHEDULING_METADATA" as const,
+      reason:
+        invalidScheduling.get(candidate.taskId) ??
+        ("INVALID_SCHEDULING_METADATA" as const),
       position: null,
       components: {
         priority: 0,
@@ -652,7 +718,7 @@ export function evaluateOrchestration(
   return {
     work: result.selected.flatMap((key) => works.filter((w) => w.key === key)),
     queue: result,
-    invalidSchedulingTaskIds: [...invalidScheduling].sort(),
+    invalidSchedulingTaskIds: [...invalidScheduling.keys()].sort(),
     planning: planningId
       ? {
           event: planningId,

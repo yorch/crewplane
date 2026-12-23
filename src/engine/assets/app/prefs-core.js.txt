@@ -12,6 +12,14 @@ export const ALERTS_KEY = "crewplane.alerts";
 export const THEMES = ["system", "light", "dark"];
 export const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" };
 
+/** The named storage, or null where the browser blocks it (reading the property throws). */
+export function browserStorage(name = "localStorage") {
+  try {
+    return window[name];
+  } catch {
+    return null;
+  }
+}
 function read(storage, key) {
   try {
     return storage?.getItem(key) ?? null;

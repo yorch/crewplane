@@ -25,12 +25,13 @@ import type {
   WatchdogSettings,
   WatchdogState,
 } from "./policy.ts";
-import { evaluateWatchdog } from "./policy.ts";
+import { evaluateWatchdog, recordNudge } from "./policy.ts";
 export interface WatchdogOptions {
   directory: string;
   readInput(): Promise<WatchdogInput>;
   settings: WatchdogSettings;
-  notify(notice: WatchdogNotice): Promise<void>;
+  /** Publishes the notice; resolves to the id of the queued nudge, if any. */
+  notify(notice: WatchdogNotice): Promise<string | null>;
   requestRecovery(recovery: "request-restart"): Promise<void>;
   signal: AbortSignal;
   clock?: {
@@ -140,6 +141,10 @@ async function run(
         throw new Error("Invalid watchdog state");
     }
     let result: WatchdogResult | null = null;
+    // Each `start` gets its own startup grace: a supervisor started alongside
+    // must not be reported before its first heartbeat. A one-off check keeps
+    // the persisted time, or it would never get past its own grace.
+    let restarted = !once;
     while (!options.signal.aborted) {
       let input: WatchdogInput;
       try {
@@ -158,6 +163,8 @@ async function run(
         now - input.now > options.settings.intervalMs
       )
         throw new Error("Watchdog observation time mismatch");
+      if (restarted && previous) previous = { ...previous, startedAt: now };
+      restarted = false;
       // Snapshot freshness is distinct from evaluation/scheduling time. Keep all
       // observed event timestamps intact, but never schedule from cached input.now.
       result = evaluateWatchdog({ ...input, now }, previous, options.settings);
@@ -180,7 +187,17 @@ async function run(
       let callbackFailed = false;
       if (result.notice && !options.signal.aborted) {
         try {
-          await options.notify(structuredClone(result.notice));
+          const id = await options.notify(structuredClone(result.notice));
+          // Only a queued nudge counts; any other is tried again next check.
+          if (id && result.notice.nudge) {
+            result.state = recordNudge(
+              result.state,
+              result.notice.nudge,
+              id,
+              now,
+            );
+            previous = result.state;
+          }
         } catch {
           callbackFailed = true;
         }

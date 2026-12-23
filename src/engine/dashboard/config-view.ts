@@ -270,7 +270,7 @@ export async function configView(
       ? [
           problem({
             code: "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
-            message: inspection.globalInstructionsProblem,
+            message: `${input.policy.instructionsPath}: ${inspection.globalInstructionsProblem}`,
           }),
         ]
       : []),

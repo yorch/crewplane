@@ -627,7 +627,7 @@ it("fails closed on new harness models, permissions and foreign settings", () =>
       harness: "codex",
       instructionsPath: "docs/guide.md",
     }),
-  ).toBeTruthy();
+  ).toBe(process.execPath);
   expect(validSessionId("opencode", "ses_abc123")).toBe(true);
   expect(validSessionId("opencode", id)).toBe(false);
   expect(validSessionId("claude", "ses_abc123")).toBe(false);
@@ -1043,6 +1043,36 @@ it("records Claude denials, per-invocation cost and the native budget error", ()
   expect(missing.permissionDenialsKnown).toBeUndefined();
   expect(missing.permissionDenials).toBeUndefined();
 });
+it("keeps summed token counters within what the supervisor state accepts", () => {
+  const huge = Number.MAX_SAFE_INTEGER;
+  const session = "ses_00000000000000000000000000";
+  const events = {
+    codex: {
+      type: "turn.completed",
+      usage: { input_tokens: huge, output_tokens: huge },
+    },
+    pi: {
+      type: "message_end",
+      message: { role: "assistant", usage: { input: huge, output: huge } },
+    },
+    opencode: {
+      type: "step_finish",
+      sessionID: session,
+      part: { reason: "tool-calls", tokens: { input: huge, output: huge } },
+    },
+  };
+  for (const [harness, event] of Object.entries(events)) {
+    const stream = emptyStream();
+    for (let i = 0; i < 2; i++)
+      consumeEvent(harness as keyof typeof events, stream, event);
+    expect([harness, stream.inputTokens, stream.outputTokens]).toEqual([
+      harness,
+      huge,
+      huge,
+    ]);
+  }
+});
+
 it("sums OpenCode per-step reported cost without treating it as billing", () => {
   const session = "ses_00000000000000000000000000";
   const stream = emptyStream();

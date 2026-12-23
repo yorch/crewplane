@@ -235,6 +235,10 @@ function attentionCallout(agent) {
     box.append(link(hrefFor("runs", { lane: agent.lane }), "See its runs"));
   return box;
 }
+/** Whether a message names this agent: one loaded here, or one the board counts. */
+const inMessages = (id) =>
+  Object.hasOwn(store.data.messageCounts?.byAgent ?? {}, id) ||
+  store.data.messages.some((m) => m.from === id || m.to === id);
 function renderAgentDetail(all) {
   const pane = $("agent-detail");
   const split = $("agents-split");
@@ -261,10 +265,15 @@ function renderAgentDetail(all) {
     pane.replaceChildren(
       closeLink(closeHref, "Close agent details"),
       detailHeading(id, "agent-detail-title"),
-      emptyState(
-        "No process record for this agent.",
-        "It is named in task or message data, but the supervisor has not recorded a run. Model and process state are unknown.",
-      ),
+      agent || inMessages(id)
+        ? emptyState(
+            "No process record for this agent.",
+            "It is named in task or message data, but the supervisor has not recorded a run. Model and process state are unknown.",
+          )
+        : emptyState(
+            "No agent of this name is known.",
+            "It is not in the configuration, and no task or loaded message names it. Check the link, or close this to see all agents.",
+          ),
       links,
     );
     return;

@@ -50,6 +50,10 @@ export const scalar = (value: unknown, max = 200): unknown => {
   return null;
 };
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A lowercase 8-4-4-4-12 UUID, the only shape `crypto.randomUUID()` yields. */
+export const isUuid = (value: string) => uuid.test(value);
+
 const maxJsonBytes = 16 * 1024 * 1024;
 /**
  * Reads a control-plane JSON file without following a final symlink or reading
@@ -76,13 +80,5 @@ export async function readJsonStrict(
     throw new Error("Invalid private state; inspect before recovery");
   } finally {
     await handle?.close();
-  }
-}
-/** Like `readJsonStrict`, but anything unusable (missing included) is null. */
-export async function readJsonFile(path: string): Promise<unknown | null> {
-  try {
-    return await readJsonStrict(path);
-  } catch {
-    return null;
   }
 }

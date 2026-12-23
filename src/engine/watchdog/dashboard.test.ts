@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { watchdogHealth } from "./dashboard.ts";
 import type { WatchdogInput } from "./policy.ts";
-import { readHealth, settings } from "./runner.ts";
+import { readHealth, settings, watchdogMain } from "./runner.ts";
 import { checkWatchdog } from "./service.ts";
 
 it("delivers synthetic dead/paused/mismatch faults visibly without controlling live processes", async () => {
@@ -35,6 +35,7 @@ it("delivers synthetic dead/paused/mismatch faults visibly without controlling l
       signal: new AbortController().signal,
       notify: async () => {
         notices++;
+        return null;
       },
       requestRecovery: async () => {
         throw Error("Must not restart");
@@ -97,7 +98,7 @@ it("keeps failed rollout observable while protecting a live drain and intentiona
       readInput: async () => input,
       settings: { ...settings, startupGraceMs: 0 },
       signal: new AbortController().signal,
-      notify: async () => {},
+      notify: async () => null,
       requestRecovery: async () => {
         throw Error("Recovery disabled");
       },
@@ -193,6 +194,44 @@ it("calls a check dated well in the future stale", async () => {
     );
     expect((await watchdogHealth(store, 900000)).state).toBe("stale");
   } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("says a check from a stopped watchdog is stale, on the dashboard and in status", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-stale-watchdog-"));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await mkdir(join(store, "watchdog"), { mode: 0o700 });
+    const checkedAt = Date.now() - 86_400_000;
+    await writeFile(
+      join(store, "watchdog/latest.json"),
+      JSON.stringify({
+        checkedAt,
+        nextCheck: checkedAt + 180000,
+        observations: [{ code: "pause-failure" }],
+      }),
+      { mode: 0o600 },
+    );
+    expect(await watchdogHealth(store, checkedAt + 86_400_000)).toMatchObject({
+      state: "stale",
+      stale: true,
+      codes: ["pause-failure"],
+    });
+    expect(await watchdogHealth(store, checkedAt + 60000)).toMatchObject({
+      state: "alert",
+      stale: false,
+    });
+    // An unchanged check reads the same later on, or every snapshot would differ.
+    expect(await watchdogHealth(store, checkedAt + 61000)).toEqual(
+      await watchdogHealth(store, checkedAt + 60000),
+    );
+    await watchdogMain(["status"], { control: store });
+    const printed = JSON.parse(log.mock.calls[0]?.[0] as string);
+    expect(printed).toMatchObject({ checkedAt, stale: true });
+    expect(printed.ageSeconds).toBeGreaterThanOrEqual(86400);
+  } finally {
+    log.mockRestore();
     await rm(store, { recursive: true, force: true });
   }
 });

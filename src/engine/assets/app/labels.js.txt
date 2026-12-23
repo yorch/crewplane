@@ -84,7 +84,6 @@ const watchdogText = {
   "pause-unknown": "An agent is paused for an unknown reason",
   "operation-stalled": "A supervisor operation is not finishing",
   "orphan-or-unknown-child": "An agent process may be running unsupervised",
-  "task-failed": "A task's run failed",
   "review-stalled": "A review is not progressing",
   "eligible-stalled": "Work that could start is not starting",
 };

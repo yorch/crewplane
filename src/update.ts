@@ -1248,16 +1248,20 @@ export async function runUpdate(
     // Another command may have written the cache while this lock was pending.
     previous = await readUpdateCache(cacheFile);
     const result = await perform();
-    if (request.auto === true)
-      await writeUpdateCache(
-        cacheFile,
-        mergeCache(previous, {
-          target,
-          lastAttemptAt: checkedAt,
-          ...(result.latest === undefined ? {} : { latest: result.latest }),
-          ...(result.status === "updated" ? { updatedAt: checkedAt } : {}),
-        }),
-      );
+    // An explicit update records its success too, or the error of an earlier
+    // automatic attempt would still be reported after it was resolved.
+    const recorded = writeUpdateCache(
+      cacheFile,
+      mergeCache(previous, {
+        target,
+        lastAttemptAt: checkedAt,
+        ...(result.latest === undefined ? {} : { latest: result.latest }),
+        ...(result.status === "updated" ? { updatedAt: checkedAt } : {}),
+      }),
+    );
+    // A cache that cannot be written must not turn a finished update into a
+    // failure for the person who asked for it.
+    await (request.auto === true ? recorded : recorded.catch(() => {}));
     return result;
   } catch (error) {
     if (request.auto !== true) throw error;

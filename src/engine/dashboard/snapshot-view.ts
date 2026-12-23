@@ -7,6 +7,7 @@ import {
   buildGraphBundle,
   type GraphInput,
 } from "./graph-builder.ts";
+import { movedAway } from "./headless.ts";
 import type { MessageFileInfo } from "./message-store.ts";
 import {
   boundMessages,
@@ -15,6 +16,7 @@ import {
   readableMessageFile,
   recordBytes,
 } from "./message-window.ts";
+import { isUuid } from "./sanitize.ts";
 
 /**
  * The dashboard's view of a snapshot. Core reads the raw, whole board; only
@@ -26,7 +28,6 @@ type CoreSnapshot = Awaited<ReturnType<typeof snapshot>>;
 
 /** Most ids of unread open messages the snapshot names (ids only, never text). */
 export const UNREADABLE_OPEN_IDS = 20;
-const idShape = /^[a-f0-9-]{36}$/;
 
 /**
  * One rule for what the dashboard reads, shared with the paging reader
@@ -98,19 +99,19 @@ export function dashboardSnapshot(
     const result = classify(raw);
     if (typeof result === "string") {
       hiddenOpen++;
-      if (typeof raw?.id === "string" && idShape.test(raw.id))
-        hiddenIds.push(raw.id);
+      if (typeof raw?.id === "string" && isUuid(raw.id)) hiddenIds.push(raw.id);
     } else open.push(result);
   }
   hiddenIds.sort();
   const window = boundMessages(all, open, context.assignmentIds);
-  const graphSelection = graphMessages(all, open, [
-    "question",
-    "request",
-    "answer",
-    "update",
-    "handoff",
-  ]);
+  // A record without a sender or recipient is still a message, but it joins
+  // nobody: left in, the graph validator would refuse the whole input.
+  const drawable = (m: Message) => m.from !== "" && m.to !== "";
+  const graphSelection = graphMessages(
+    all.filter(drawable),
+    open.filter(drawable),
+    ["question", "request", "answer", "update", "handoff"],
+  );
   const graphInput: GraphInput = {
     version: 1,
     tasks: tasks
@@ -166,8 +167,8 @@ export function dashboardSnapshot(
       from: m.from,
       to: m.to,
       kind: m.kind as GraphInput["messages"][number]["kind"],
-      task: m.task,
-      replyTo: m.replyTo,
+      task: m.task || null,
+      replyTo: m.replyTo || null,
       at: m.at,
     })),
     unansweredIds: graphSelection.unansweredIds,
@@ -202,7 +203,8 @@ export function dashboardSnapshot(
     tasksPath: policy.tasksPath,
     decisions: pendingDecisions(
       runtime,
-      new Set(tasks.filter((t) => t.live?.accepted).map((t) => t.id)),
+      context.acceptedTasks,
+      movedAway(configured, context.taskOwners),
     ),
     graphs,
     ...(graphModels ? { graphModels } : {}),

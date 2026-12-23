@@ -24,6 +24,7 @@ import { createServer as createHttpServer } from "node:http";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { until as poll } from "./support/wait.ts";
 
 const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")) as {
   version: string;
@@ -75,17 +76,8 @@ const command = (...args: string[]) => {
   return result.stdout.trim();
 };
 const json = (...args: string[]) => JSON.parse(command(...args));
-const until = async (
-  check: () => boolean | Promise<boolean>,
-  label: string,
-) => {
-  const deadline = Date.now() + 25000;
-  while (!(await check())) {
-    if (Date.now() > deadline)
-      throw Error(`Timed out: ${label}\n${nativeLogs}`);
-    await Bun.sleep(30);
-  }
-};
+const until = (check: () => boolean | Promise<boolean>, label: string) =>
+  poll(check, 25000, () => `${label}\n${nativeLogs}`, 30);
 const start = (...args: string[]) => {
   const child = spawn(bin, ["--project", root, ...args], {
     env,

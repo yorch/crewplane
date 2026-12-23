@@ -199,7 +199,8 @@ html {
 .connection[data-state="live"] .connection-dot {
   background: var(--dot-ok);
 }
-.connection[data-state="disconnected"] .connection-dot {
+.connection[data-state="disconnected"] .connection-dot,
+.connection[data-state="partial"] .connection-dot {
   background: var(--dot-bad);
 }
 .connection-text {
@@ -1298,6 +1299,10 @@ details.info p {
 }
 
 @media (max-width: 860px) {
+  /* The menu lists the same views; here the panel would only push the page down. */
+  .shortcuts-panel {
+    display: none;
+  }
   html {
     /* The sticky top bar must not cover focused or scrolled-to elements. */
     scroll-padding-top: calc(var(--topbar-height) + 12px);
@@ -1394,6 +1399,42 @@ details.info p {
   }
 }
 
+/* Eight columns do not fit beside a tablet's edges: stack this table sooner. */
+@media (min-width: 721px) and (max-width: 900px) {
+  .lanes-table tbody,
+  .lanes-table tr {
+    display: block;
+  }
+  .lanes-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .lanes-table tr {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+  }
+  .lanes-table tbody tr:first-child {
+    border-top: 0;
+  }
+  .lanes-table td {
+    display: grid;
+    grid-template-columns: 140px minmax(0, 1fr);
+    gap: 8px;
+    padding: 3px 0;
+    border: 0;
+  }
+  .lanes-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .lanes-table td > .badge {
+    justify-self: start;
+  }
+}
 @media (max-width: 720px) {
   .agents-table,
   .agents-table tbody,
@@ -2340,6 +2381,12 @@ a.control-button:hover {
   flex-wrap: wrap;
   gap: 8px;
 }
+/* Stop acts on everything above it, not on the limits it follows. */
+#headless-budgets > .control-actions {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
 .control-tasks {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3045,7 +3092,6 @@ body:has(.modal[open]) {
     overflow: visible;
   }
   .compare-scroll,
-  .table-scroll,
   [role="region"] {
     max-height: none;
     overflow: visible;
@@ -3084,4 +3130,8 @@ body:has(.modal[open]) {
 .messages-note {
   margin: 0 0 8px;
   overflow-wrap: anywhere;
+}
+/* The live region stays in the page while it has nothing to say. */
+.messages-note:empty {
+  margin: 0;
 }

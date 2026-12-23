@@ -5,6 +5,7 @@ import type { Config, Lane, State } from "../../contracts.ts";
 import { validId, validTaskId } from "../../project.ts";
 import { type Control, control, controlSubject } from "../control-policy.ts";
 import { isNarrowingAction, queueFileName } from "../control-queue.ts";
+import { isAdvisoryRun } from "../harness.ts";
 import { clean } from "./sanitize.ts";
 
 /**
@@ -24,7 +25,6 @@ export const dashboardVerbs = [
   "cancel",
   "stop",
 ] as const;
-export type DashboardVerb = (typeof dashboardVerbs)[number];
 /** Verbs and options that stay CLI-only, with the reason shown to operators. */
 export const cliOnly = [
   {
@@ -341,6 +341,8 @@ interface TaskControls {
   pauseKind: string | null;
   pauseId: string | null;
   cleanupUnverified: boolean;
+  /** A no-tools run: approving its decision ends the review, denying reruns it. */
+  advisory?: true;
   verbs: string[];
 }
 /**
@@ -452,6 +454,7 @@ export function controlsView(
         pauseKind: clean(r.pauseKind, 16),
         pauseId,
         cleanupUnverified: r.cleanupUnverified === true,
+        ...(isAdvisoryRun(r) ? { advisory: true as const } : {}),
         verbs: recordVerbs,
       };
     });

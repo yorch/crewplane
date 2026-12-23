@@ -198,11 +198,13 @@ export function processInfo(pid: number): ProcessInfo {
     /* no /proc: fall back to ps */
   }
   try {
-    const ps = (field: string) =>
+    const ps = (field: string, env = process.env) =>
       execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], {
         encoding: "utf8",
+        env,
       }).trim();
-    const start = Date.parse(ps("lstart"));
+    // The C locale: Date.parse reads only English month and day names.
+    const start = Date.parse(ps("lstart", { ...process.env, LC_ALL: "C" }));
     return {
       start: Number.isFinite(start) ? start : null,
       exe: ps("comm") || null,
@@ -1286,6 +1288,19 @@ export async function migrateControl(
           : ""
       }. A forged directory can be set aside with \`crewplane migrate --discard-legacy\``,
     );
+  // A crash between the two publishing renames below leaves no destination and
+  // the previous one, with its queued halts, under `<control>.prior-*`.
+  const interrupted = (): string | null => {
+    const parent = dirname(options.control);
+    if (!isEmptyDirectory(options.control) || !existsSync(parent)) return null;
+    const prefix = `${basename(options.control)}.prior-`;
+    const found = readdirSync(parent).filter((name) => name.startsWith(prefix));
+    if (found.length > 1)
+      throw new Error(
+        `Refusing to migrate: more than one ${printable(prefix)}* directory is left in ${printable(parent)}; keep the one with the halts you want as ${printable(options.control)} and move the others away`,
+      );
+    return found[0] === undefined ? null : join(parent, found[0]);
+  };
   /**
    * The destination may already hold a matching identity.json and validated
    * narrowing commands (halts queued before migrating); those are carried into
@@ -1294,12 +1309,15 @@ export async function migrateControl(
   const inspectDestination = () => {
     const carried = new Map<string, string>();
     const carriedCommands: PendingCommand[] = [];
-    if (!checkControlDirectory(options.control))
+    // Read an interrupted run's previous destination where it was left, so a
+    // dry run reviews the same halts the real run restores.
+    const destination = interrupted() ?? options.control;
+    if (!checkControlDirectory(destination))
       return { busy: false, carried, carriedCommands, bindingId: null };
     let bindingId: string | null = null;
-    for (const name of readdirSync(options.control)) {
+    for (const name of readdirSync(destination)) {
       if (name === "identity.json") {
-        const found = object(readJson(join(options.control, name)));
+        const found = object(readJson(join(destination, name)));
         if (
           !found ||
           found.primaryRoot !==
@@ -1309,7 +1327,7 @@ export async function migrateControl(
         bindingId =
           typeof found.bindingId === "string" ? found.bindingId : null;
       } else if (name === "commands") {
-        const directory = join(options.control, name);
+        const directory = join(destination, name);
         if (!lstatSync(directory).isDirectory())
           return { busy: true, carried, carriedCommands, bindingId };
         for (const file of readdirSync(directory)) {
@@ -1475,6 +1493,12 @@ export async function migrateControl(
           `Refusing to migrate: ${again} (appeared during migration)`,
         );
       if (destinationBusy()) throw new Error(busyMessage());
+      const stranded = interrupted();
+      if (stranded) {
+        if (existsSync(options.control)) await rmdir(options.control);
+        await rename(stranded, options.control);
+        await syncDirectory(dirname(options.control));
+      }
     }
     deadline();
     createdLeaf = !existsSync(options.control);

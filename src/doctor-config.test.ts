@@ -94,10 +94,17 @@ it("reads the configuration through the supplied reader, and an unreadable one i
   const broken = await inspectConfiguration(
     input({
       readJson: async () => {
-        throw new Error("Invalid private state; inspect before recovery");
+        throw new Error("EACCES: /private/config.json");
       },
     }),
   );
   expect(broken.configState).toBe("invalid");
-  expect(broken.configProblems.map((p) => p.code)).toEqual(["CONFIG_INVALID"]);
+  // Says which file and what to do, whatever the cause, and names no path.
+  expect(broken.configProblems).toEqual([
+    {
+      code: "CONFIG_INVALID",
+      message:
+        "The installed configuration file cannot be read as JSON. Install it again with crewplane configure --file PATH",
+    },
+  ]);
 });

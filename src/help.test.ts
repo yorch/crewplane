@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { control } from "./engine/control-policy.ts";
-import { help } from "./help.ts";
+import { commandHelp, help } from "./help.ts";
 import { setupOptions } from "./setup/command.ts";
 
 /**
@@ -109,6 +109,22 @@ it("documents each control verb once, with an explicit boolean value", () => {
 it("documents the dashboard controls opt-in and the agents help pointer", () => {
   expect(help).toContain("dashboard [--port PORT] [--controls true]");
   expect(help).toContain("crewplane agents help");
+});
+
+it("lists the monitor and evidence options the commands accept", () => {
+  for (const needle of [
+    "[--interval SECONDS] [--stale-minutes N]",
+    "[--unanswered-minutes N]",
+    "evidence list [--task ID]",
+    "evidence create --input FILE",
+    "evidence append --run ID --input FILE --file PATH",
+    "evidence manifest --run ID",
+    "3 when stale",
+    "agents held with --lane stay held",
+  ])
+    expect(help).toContain(needle);
+  expect(commandHelp("evidence")).toContain("evidence manifest --run ID");
+  expect(commandHelp("monitor")).toContain("--unanswered-minutes");
 });
 
 it("documents what doctor probes and its exit code", () => {

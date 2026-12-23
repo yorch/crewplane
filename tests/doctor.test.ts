@@ -148,6 +148,7 @@ describe("crewplane doctor", () => {
     // Neither missing file is a failure: the project has defaults for both.
     expect(report.warnings.map((item) => item.code)).toEqual([
       "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      "ROLE_UNFILLED",
       "POLICY_MISSING",
     ]);
     expect(report.runtime).toBe("compiled");
@@ -274,6 +275,7 @@ describe("crewplane doctor", () => {
     expect(report.globalInstructions).not.toBe("ok");
     expect(report.warnings.map((item) => item.code)).toEqual([
       "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      "ROLE_UNFILLED",
       "POLICY_MISSING",
     ]);
   });

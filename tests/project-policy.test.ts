@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +15,7 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { controlDirectory } from "../src/control.ts";
-import { main } from "../src/engine/agents.mjs";
+import { main } from "../src/engine/agents.ts";
 import {
   ProjectVersionError,
   printablePath,
@@ -370,6 +371,8 @@ it("dispatches a pinned project to the retained copy of its release", () => {
     const releases = join(f.outer, "releases");
     const retained = join(releases, "0.3.0", "crewplane");
     mkdirSync(join(releases, "0.3.0"), { recursive: true });
+    chmodSync(releases, 0o755);
+    chmodSync(join(releases, "0.3.0"), 0o755);
     writeFileSync(
       retained,
       [
@@ -380,6 +383,7 @@ it("dispatches a pinned project to the retained copy of its release", () => {
       ].join("\n"),
       { mode: 0o755 },
     );
+    chmodSync(retained, 0o755);
     const dispatchEnv = { ...env, CREWPLANE_RELEASES_DIR: releases };
     f.save({ ...f.policy, requiredVersion: "0.3.0" });
 
@@ -435,6 +439,8 @@ it("refuses when the retained copy is not the pinned release", () => {
     const releases = join(f.outer, "releases");
     const retained = join(releases, "0.3.0", "crewplane");
     mkdirSync(join(releases, "0.3.0"), { recursive: true });
+    chmodSync(releases, 0o755);
+    chmodSync(join(releases, "0.3.0"), 0o755);
     writeFileSync(
       retained,
       [
@@ -445,6 +451,7 @@ it("refuses when the retained copy is not the pinned release", () => {
       ].join("\n"),
       { mode: 0o755 },
     );
+    chmodSync(retained, 0o755);
     f.save({ ...f.policy, requiredVersion: "0.3.0" });
     const refused = spawnSync(
       resolve("dist/crewplane"),
@@ -467,6 +474,8 @@ it("does not dispatch into a store a newer release already owns", () => {
   try {
     const releases = join(f.outer, "releases");
     mkdirSync(join(releases, "0.3.0"), { recursive: true });
+    chmodSync(releases, 0o755);
+    chmodSync(join(releases, "0.3.0"), 0o755);
     writeFileSync(
       join(releases, "0.3.0", "crewplane"),
       [
@@ -477,6 +486,7 @@ it("does not dispatch into a store a newer release already owns", () => {
       ].join("\n"),
       { mode: 0o755 },
     );
+    chmodSync(join(releases, "0.3.0", "crewplane"), 0o755);
     mkdirSync(controlDirectory(f.root), { recursive: true, mode: 0o700 });
     writeFileSync(
       join(controlDirectory(f.root), "state.json"),
@@ -509,6 +519,8 @@ it("fails closed on unusable supervisor state and ignores a dead owner", () => {
     const bin = resolve("dist/crewplane");
     const releases = join(f.outer, "releases");
     mkdirSync(join(releases, "0.3.0"), { recursive: true });
+    chmodSync(releases, 0o755);
+    chmodSync(join(releases, "0.3.0"), 0o755);
     writeFileSync(
       join(releases, "0.3.0", "crewplane"),
       [
@@ -519,6 +531,7 @@ it("fails closed on unusable supervisor state and ignores a dead owner", () => {
       ].join("\n"),
       { mode: 0o755 },
     );
+    chmodSync(join(releases, "0.3.0", "crewplane"), 0o755);
     const stateFile = join(controlDirectory(f.root), "state.json");
     mkdirSync(controlDirectory(f.root), { recursive: true, mode: 0o700 });
     f.save({ ...f.policy, requiredVersion: "0.3.0" });

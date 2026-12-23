@@ -103,6 +103,7 @@ export function factsFromSnapshot(data, logEntries) {
   const unreadable = named.slice(0, hidden);
   for (let n = unreadable.length; n < hidden; n++)
     unreadable.push(`unread-${n + 1}`);
+  const log = Array.isArray(logEntries) ? logEntries : null;
   return {
     unreadable,
     questions,
@@ -127,12 +128,26 @@ export function factsFromSnapshot(data, logEntries) {
     ),
     // null until the control log has been read: nothing is known yet, so
     // nothing may be announced when it first arrives.
-    control: Array.isArray(logEntries)
+    // The log is ascending, so its end is what is new.
+    control: log
       ? ids(
-          logEntries.filter((entry) =>
-            ["refused", "stale", "invalid"].includes(entry?.outcome),
-          ),
+          log
+            .filter((entry) =>
+              ["refused", "stale", "invalid"].includes(entry?.outcome),
+            )
+            .slice(-MAX_FACT_IDS),
           (entry) => entry.seq,
+        )
+      : null,
+    // The newest command loaded, whatever its outcome; null while there is none.
+    controlTop: log
+      ? log.reduce(
+          (top, entry) =>
+            Number.isSafeInteger(entry?.seq) &&
+            (top === null || entry.seq > top)
+              ? entry.seq
+              : top,
+          null,
         )
       : null,
     supervisor:
@@ -144,8 +159,8 @@ export function factsFromSnapshot(data, logEntries) {
     checkedAt: timeOf(headless?.checkedAt),
     // The newest stop command the operator got applied; null until the log
     // has been read. It tells a requested stop from a crash.
-    stopSeq: Array.isArray(logEntries)
-      ? logEntries.reduce(
+    stopSeq: log
+      ? log.reduce(
           (top, entry) =>
             entry?.action === "stop" &&
             entry?.outcome === "applied" &&
@@ -173,6 +188,12 @@ export function createAlertState() {
      */
     oldestQuestionAt: null,
     questionsComplete: true,
+    /**
+     * The highest command number seen so far. Commands are numbered in order,
+     * so one that appears later with a lower number is an older page the
+     * person loaded, not news.
+     */
+    controlTop: 0,
     supervisor: createSupervisorWatch(),
   };
 }
@@ -271,6 +292,15 @@ function observeSupervisor(state, facts, prefs, now, events) {
   }
 }
 
+/** Forgets the commands of a control log that started again from a lower number. */
+function noticeLogReset(state, facts) {
+  if (!Number.isSafeInteger(facts.controlTop)) return;
+  if (facts.controlTop >= state.controlTop) return;
+  state.controlTop = 0;
+  state.present.control = new Set();
+  state.alerted.control = [];
+}
+
 /**
  * Compares `facts` with the previous observation. The first call never alerts
  * (everything on screen at load is already known). An id alerts once: while it
@@ -293,6 +323,7 @@ export function observe(
   now = Date.now(),
 ) {
   const events = [];
+  noticeLogReset(state, facts);
   for (const category of CATEGORIES.filter((name) => name !== "supervisor")) {
     // Not read yet (null): nothing is known, so the next read is the baseline.
     if (!Array.isArray(facts[category])) continue;
@@ -315,9 +346,12 @@ export function observe(
       memory.push(id);
       if (memory.length > MAX_ALERTED)
         memory.splice(0, memory.length - MAX_ALERTED);
+      if (category === "control" && Number(id) <= state.controlTop) continue;
       if (!first && prefs.categories?.[category] !== false && !reentry(id))
         events.push({ category, id });
     }
+    if (category === "control")
+      state.controlTop = Math.max(state.controlTop, facts.controlTop ?? 0);
     if (category === "questions") {
       // Timestamps in the future are clock skew or a bad record: they say
       // nothing about where the list is cut, so they are not considered.

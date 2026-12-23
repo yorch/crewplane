@@ -84,6 +84,7 @@ export type ScheduleReason =
   | "DEPENDENCY_MISSING"
   | "DEPENDENCY_WAITING"
   | "INVALID_SCHEDULING_METADATA"
+  | "INVALID_TASK_STATUS"
   | "SCHEDULE_INPUT_OVERFLOW";
 export interface ScheduleEntry {
   key: string;
@@ -115,7 +116,7 @@ const count = (x: unknown): x is number =>
 const object = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
 /** Per-task scheduling metadata check, shared so a bad task can be isolated instead of failing the whole input. */
-export function validMetadata(m: unknown): boolean {
+export function validMetadata(m: unknown): m is Metadata | null {
   if (m === null) return true;
   if (
     !object(m) ||
@@ -259,17 +260,30 @@ export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
     const t = tasks.get(taskId);
     if (!t) return "DEPENDENCY_MISSING";
     const next = new Set(path).add(taskId);
+    // Look at every dependency: one that merely waits must not hide a cycle,
+    // which never resolves by itself, or one that nobody was assigned.
+    const found = new Set<ScheduleReason>();
     for (const d of t.metadata?.dependsOn ?? []) {
       const ref = tasks.get(d.taskId);
-      if (!ref) return "DEPENDENCY_MISSING";
-      // Accepted work is finished: its own old pins no longer bind anyone.
-      if (ref.state !== "accepted") {
-        const nested = dependencyReason(d.taskId, next);
-        if (nested) return nested;
+      if (!ref) {
+        found.add("DEPENDENCY_MISSING");
+        continue;
       }
-      if (!dependencySatisfied(d, ref)) return "DEPENDENCY_WAITING";
+      // Accepted work is finished: its own old pins no longer bind anyone.
+      const nested =
+        ref.state === "accepted" ? null : dependencyReason(d.taskId, next);
+      if (nested) found.add(nested);
+      else if (!dependencySatisfied(d, ref)) found.add("DEPENDENCY_WAITING");
     }
-    return null;
+    return (
+      (
+        [
+          "DEPENDENCY_CYCLE",
+          "DEPENDENCY_MISSING",
+          "DEPENDENCY_WAITING",
+        ] as const
+      ).find((reason) => found.has(reason)) ?? null
+    );
   };
   const rows = input.candidates.map((c) => {
     const t = tasks.get(c.taskId),
@@ -364,9 +378,14 @@ export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
       row.entry.reason = "REVISION_PENDING";
     }
   const ascii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  // With a single slot nothing is reserved for coordination, and equally urgent
+  // work could keep questions and handoffs waiting for as long as it runs.
+  const controlFirst = input.coordinatorReserved ? 0 : 1;
+  const isControl = (c: ScheduleCandidate) => Number(c.kind === "control");
   rows.sort(
     (a, b) =>
       a.effective - b.effective ||
+      controlFirst * (isControl(b.c) - isControl(a.c)) ||
       b.entry.components.unblocks - a.entry.components.unblocks ||
       a.entry.components.enqueue - b.entry.components.enqueue ||
       ascii(a.c.key, b.c.key),

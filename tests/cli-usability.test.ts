@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { controlDirectory } from "../src/control.ts";
+import { until } from "./support/wait.ts";
 
 const scratch: string[] = [];
 const children: ReturnType<typeof spawn>[] = [];
@@ -89,13 +91,8 @@ function project(runner: string[]) {
     },
   };
 }
-const waitFor = async (check: () => boolean) => {
-  const deadline = Date.now() + 15000;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await new Promise((done) => setTimeout(done, 50));
-  }
-};
+const waitFor = (check: () => boolean) =>
+  until(check, 15000, "CLI condition", 50);
 
 describe.each(runners)("%s CLI usability", (_name, runner) => {
   it("keeps halting and diagnosis working when crewplane.json is unusable", () => {
@@ -133,6 +130,102 @@ describe.each(runners)("%s CLI usability", (_name, runner) => {
         expect(refused.stderr).toContain(reason);
       }
     }
+  });
+
+  it("warns when no enabled agent fills a role, at configure and in doctor", () => {
+    const p = project(runner);
+    p.run("init");
+    const configured = p.configure();
+    expect(configured.status, configured.stderr).toBe(0);
+    expect(configured.stderr).toContain(
+      "no enabled agent for any reviewer among reviewer, visual",
+    );
+    expect(configured.stderr).not.toContain("the coordinator");
+    const path = join(p.control, "config.json");
+    const stored = JSON.parse(readFileSync(path, "utf8"));
+    stored.lanes = { captain: { enabled: true } };
+    writeFileSync(path, JSON.stringify(stored));
+    const warning = p
+      .json("doctor")
+      .warnings.find((w: { code: string }) => w.code === "ROLE_UNFILLED");
+    expect(warning.message).toContain("the coordinator coordinator");
+    stored.lanes = {
+      coordinator: { enabled: true },
+      reviewer: { enabled: true },
+    };
+    writeFileSync(path, JSON.stringify(stored));
+    expect(
+      p.json("doctor").warnings.map((w: { code: string }) => w.code),
+    ).not.toContain("ROLE_UNFILLED");
+  });
+
+  it("says a saved setup report is not a configuration", () => {
+    const p = project(runner);
+    p.run("init");
+    const file = join(p.base, "preview.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, mode: "non-interactive", config: {} }),
+    );
+    const refused = p.run("configure", "--file", file);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("setup report");
+    expect(refused.stderr).toContain("--out");
+  });
+
+  it("does not wait for a control that the next start will refuse", () => {
+    const p = project(runner);
+    p.run("init");
+    p.configure();
+    const started = Date.now();
+    const retried = p.run("retry", "--lane", "coordinator", "--wait", "30");
+    expect(retried.status, retried.stderr).toBe(3);
+    expect(Date.now() - started).toBeLessThan(15000);
+    expect(JSON.parse(retried.stdout)).toMatchObject({ outcome: "queued" });
+    expect(retried.stderr).toContain(
+      "Run crewplane start, then run retry again",
+    );
+    expect(readdirSync(join(p.control, "commands"))).toHaveLength(1);
+    // A pause still applies at the next start, so it is still waited for.
+    const paused = p.run("pause", "--all", "true", "--wait", "1");
+    expect(paused.status, paused.stderr).toBe(124);
+  });
+
+  it("names the agents that stay held after resume --all", () => {
+    const p = project(runner);
+    p.run("init");
+    p.configure();
+    writeFileSync(
+      join(p.control, "state.json"),
+      JSON.stringify({
+        version: 2,
+        running: false,
+        draining: false,
+        held: ["coordinator"],
+        commands: [],
+        records: {},
+        notices: {},
+      }),
+    );
+    const resumed = p.run("resume", "--all", "true");
+    expect(resumed.status, resumed.stderr).toBe(0);
+    expect(resumed.stderr).toContain("still held individually: coordinator");
+    expect(resumed.stderr).toContain("crewplane resume --lane ID");
+    const lane = p.run("resume", "--lane", "coordinator");
+    expect(lane.stderr).not.toContain("still held");
+  });
+
+  it("names what a bare resolve is missing", () => {
+    const p = project(runner);
+    p.run("init");
+    const bare = p.run("resolve");
+    expect(bare.status).toBe(1);
+    expect(bare.stderr).toContain(
+      "resolve needs --lane and --pause and --text and --approve true or --deny true",
+    );
+    expect(bare.stderr).toContain("Usage: crewplane");
+    const both = p.run("resolve", "--approve", "true", "--deny", "true");
+    expect(both.stderr).toContain("only one of --approve true or --deny true");
   });
 
   it("excludes the store from git however it was created", () => {

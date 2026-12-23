@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
 import {
@@ -14,6 +14,7 @@ import {
   removeTree,
   writeMessageFiles,
 } from "./support/message-fixture.ts";
+import { noOverflow } from "./support/page.ts";
 
 // The Messages view on a board far larger than the snapshot window: a real
 // browser against the real server, with synthetic messages written straight
@@ -240,10 +241,6 @@ async function open(hash: string, width = 1440) {
   return { page, errors, requests };
 }
 const rows = (page: Page) => page.locator("#messages .message-row").count();
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 /** Reveals the loaded rows (100 at a time) until the "load older" button shows. */
 async function revealLoadOlder(page: Page) {
   for (let guard = 0; guard < 60; guard++) {
@@ -326,9 +323,11 @@ it("says honestly how much is loaded, loads older messages and keeps selection a
   expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
   expect(await page.evaluate(() => window.location.hash)).toBe(selected);
   expect(await page.locator(".message-row.is-selected").count()).toBe(1);
-  expect(await page.locator("#messages-note").textContent()).toContain(
+  // Only the answer to the button is in the live region, not the counts.
+  expect(await page.locator("#messages-notice").textContent()).toBe(
     "Loaded 100 older messages.",
   );
+  expect(await page.locator("#messages-note").getAttribute("role")).toBeNull();
   expect(await page.locator("#message-count").textContent()).toBe(
     String(total),
   );
@@ -352,11 +351,11 @@ it("a busy server (503 with Retry-After) is retried instead of failing at once",
   await revealLoadOlder(page);
   await page.locator("#messages-load-older").click();
   await page
-    .locator("#messages-note", { hasText: "Loaded 100 older messages." })
+    .locator("#messages-notice", { hasText: "Loaded 100 older messages." })
     .waitFor();
   expect(refused).toBe(2);
   expect(requests.filter((r) => r.includes("before=")).length).toBe(2);
-  expect(await page.locator("#messages-note").textContent()).not.toContain(
+  expect(await page.locator("#messages-notice").textContent()).not.toContain(
     "Could not load",
   );
   // The refused attempt is the browser's own console line for a 503.
@@ -382,7 +381,7 @@ it("caps loaded history with a clear message", async () => {
           if (
             (label() !== before && !label().startsWith("Loading")) ||
             document
-              .querySelector("#messages-note")
+              .querySelector("#messages-notice")
               ?.textContent?.includes("Could not") ||
             Date.now() > end
           )

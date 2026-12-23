@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+import { sha256Hex } from "../src/hash.ts";
 
 const run = promisify(execFile);
 
@@ -26,8 +26,6 @@ const assetArch = process.arch === "x64" ? "x86_64" : "arm64";
 const asset = `crewplane-v${patch}-${assetOs}-${assetArch}`;
 const script = (version: string) =>
   `#!/bin/sh\n[ "\${1:-}" = "--version" ] && printf '%s\\n' ${version}\nexit 0\n`;
-const sha256 = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
 const installer = resolve("install.sh");
 
 type Release = {
@@ -80,7 +78,7 @@ beforeEach(() => {
   release = {
     tag: patch,
     payload: script(patch),
-    checksum: sha256(script(patch)),
+    checksum: sha256Hex(script(patch)),
     checksumName: asset,
     checksumEol: "\n",
     apiStatus: 200,
@@ -186,7 +184,7 @@ describe("install.sh", () => {
 
   it("refuses a binary whose reported version differs from the tag", async () => {
     release.payload = script("0.0.0");
-    release.checksum = sha256(release.payload);
+    release.checksum = sha256Hex(release.payload);
     const directory = join(temporary(), "bin");
     const result = await install(directory);
     assert.notEqual(result.status, 0);
@@ -242,6 +240,21 @@ describe("install.sh", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Would install crewplane v9\.9\.9/);
     assert(!existsSync(directory));
+  });
+
+  it("refuses a flag where --dir or --version expects a value", async () => {
+    for (const args of [
+      ["--dir", "--dry-run"],
+      ["--prefix", "--dry-run"],
+      ["--version", "--dry-run"],
+    ]) {
+      const directory = join(temporary(), "bin");
+      const result = await install(directory, args);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.match(result.stderr, /requires a value, not the option --dry-run/);
+      assert(!existsSync(directory));
+      assert(!existsSync("--dry-run"));
+    }
   });
 
   it("accepts --version=, --dir= and --prefix= forms without hanging", async () => {

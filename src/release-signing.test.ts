@@ -214,15 +214,15 @@ describe("release signatures", () => {
       [current.key],
       [retired.key, current.key],
     ])
-      expect(
+      expect(keys.map((key) => key.id)).toContain(
         verifyReleaseSignature({
           keys,
           tag: "v1.0.0",
           asset: asset100,
           sha256: h,
           signatureText: dual,
-        }),
-      ).toBeTruthy();
+        }).keyId,
+      );
     const input = {
       keys: [current.key],
       tag: "v1.0.0",

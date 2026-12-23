@@ -8,9 +8,10 @@ import {
   type Page,
 } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard } from "../src/engine/dashboard.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { noOverflow } from "./support/page.ts";
 import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   ALLOWED_EXEMPTIONS,
@@ -161,10 +162,6 @@ async function open(
 }
 
 const go = gotoRoute;
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 
 /** A 1000 task model stubbed into the real snapshot (cluster and focus controls). */
 async function bigGraph(page: Page) {

@@ -1,7 +1,7 @@
 import { badge } from "./app/badges.js";
 import { emptyState, link, el as make } from "./app/dom.js";
-import { clearButton, syncClear } from "./app/filters.js";
-import { failureText } from "./app/resource.js";
+import { clearButton, setControl, syncClear } from "./app/filters.js";
+import { readJson } from "./app/resource.js";
 import { hrefFor } from "./app/route.js";
 import {
   comparable,
@@ -18,8 +18,6 @@ import {
 
 (() => {
   const get = (id) => document.getElementById(id);
-  const SESSION_MESSAGE =
-    "Session missing or expired. Reopen the URL printed by crewplane dashboard.";
   const RUN_ID =
     /^\d{13}-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   const statusTones = {
@@ -39,6 +37,8 @@ import {
   let pendingOlder = false;
   let generation = 0;
   let tailing = -1;
+  // The generation whose run the server no longer has.
+  let missing = -1;
   let viewActive = false;
   let filterKey = null;
   let urlRun = null;
@@ -80,7 +80,10 @@ import {
     return node;
   };
   const timelinePlaceholder = (text) => {
-    get("run-events").replaceChildren(make("li", text, "timeline-empty"));
+    const list = get("run-events");
+    // A failed read repeats: the same answer must not be a new node each time.
+    if (list.querySelector(".timeline-empty")?.textContent === text) return;
+    list.replaceChildren(make("li", text, "timeline-empty"));
   };
   function copyLine(e) {
     return `${e.at} #${e.sequence} [${e.channel}] ${e.kind}${e.tool ? ` · ${e.tool}` : ""}${e.status ? ` · ${e.status}` : ""} · ${e.message}${e.model ? ` · model ${e.model}` : ""}${e.effort ? ` · effort ${e.effort}` : ""}${e.inputTokens !== null ? ` · input ${e.inputTokens}` : ""}${e.outputTokens !== null ? ` · output ${e.outputTokens}` : ""}`;
@@ -292,12 +295,19 @@ import {
   }
 
   // Comparison of the selected run with another one of the same task or agent.
+  // What the panel was drawn from: a following run is read every few seconds,
+  // and tables rebuilt for nothing lose their scroll position and focus.
+  let compared = null;
+  function clearCompare() {
+    compared = null;
+    get("run-compare-body").replaceChildren();
+  }
   function closeCompare(restoreFocus) {
     other = null;
     cancelOther();
     get("run-compare").hidden = true;
     get("run-compare-toggle").setAttribute("aria-expanded", "false");
-    get("run-compare-body").replaceChildren();
+    clearCompare();
     text(get("run-compare-status"), "");
     if (restoreFocus) get("run-compare-toggle").focus();
   }
@@ -330,7 +340,7 @@ import {
       AbortSignal.timeout(10000),
     ]);
     other = null;
-    get("run-compare-body").replaceChildren();
+    clearCompare();
     if (!RUN_ID.test(id)) return;
     text(get("run-compare-status"), "Loading the other run…");
     // Both runs are compared over their LATEST events, the window this page
@@ -342,12 +352,10 @@ import {
     let complete = false;
     try {
       for (let page = 0; page < COMPARE_MAX_PAGES; page++) {
-        const response = await window.crewplaneFetch(
+        const value = await readJson(
           `/api/runs/${encodeURIComponent(id)}?after=${after}&limit=100`,
-          { cache: "no-store", signal },
+          { signal },
         );
-        if (!response.ok) throw Error("The other run is not available.");
-        const value = await response.json();
         if (token !== otherToken) return;
         total += value.events.length;
         loaded = loaded.concat(value.events).slice(-MAX_EVENTS);
@@ -359,7 +367,12 @@ import {
       }
     } catch (error) {
       if (token === otherToken)
-        text(get("run-compare-status"), failureText(error));
+        text(
+          get("run-compare-status"),
+          error.status === 404
+            ? "The other run is no longer retained."
+            : error.message,
+        );
       return;
     }
     if (otherAbort === controller) otherAbort = null;
@@ -403,6 +416,14 @@ import {
   }
   function renderCompare() {
     if (!other) return;
+    const drawnFrom = JSON.stringify([
+      generation,
+      cursor,
+      meta?.events,
+      other.id,
+    ]);
+    if (drawnFrom === compared) return;
+    compared = drawnFrom;
     const result = compareRuns(events, other.events, {
       a: meta?.events,
       b: other.total,
@@ -483,7 +504,7 @@ import {
     );
   }
   async function tail() {
-    if (!selected || tailing === generation) return;
+    if (!selected || tailing === generation || missing === generation) return;
     const run = generation;
     const id = selected;
     tailing = run;
@@ -493,14 +514,9 @@ import {
       // search and the exports never work on the first part only.
       let more = true;
       for (let page = 0; more && page < MAX_EVENTS / TAIL_PAGE; page++) {
-        const response = await window.crewplaneFetch(
+        const value = await readJson(
           `/api/runs/${encodeURIComponent(id)}?after=${cursor}&limit=${TAIL_PAGE}`,
-          { cache: "no-store", signal: AbortSignal.timeout(10000) },
         );
-        if (response.status === 401) throw Error(SESSION_MESSAGE);
-        if (!response.ok)
-          throw Error("Selected run unavailable or no longer retained");
-        const value = await response.json();
         if (run !== generation) return;
         events.push(...value.events);
         events = events.slice(-MAX_EVENTS);
@@ -514,9 +530,18 @@ import {
       if (!events.length)
         timelinePlaceholder("No events retained for this run.");
     } catch (error) {
-      if (run === generation && !events.length)
-        timelinePlaceholder(failureText(error));
-      throw error;
+      // Only this run's timeline failed: the list has its own status line.
+      if (run !== generation) return;
+      const gone = error.status === 404;
+      // A run that is not even listed was pruned or never existed; asking
+      // again every few seconds cannot bring it back.
+      if (gone && !runs.has(id)) missing = run;
+      const message = gone
+        ? "Selected run unavailable or no longer retained"
+        : error.message;
+      if (events.length)
+        setText("run-note", `Showing what was loaded before. ${message}`);
+      else timelinePlaceholder(message);
     } finally {
       if (tailing === run) tailing = -1;
     }
@@ -642,13 +667,7 @@ import {
       ])
         if (get(id).value) query.set(key, get(id).value);
       if (older && before) query.set("before", before);
-      const response = await window.crewplaneFetch(`/api/runs?${query}`, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(10000),
-      });
-      if (response.status === 401) throw Error(SESSION_MESSAGE);
-      if (!response.ok) throw Error("Run history unavailable; check filters");
-      const value = await response.json();
+      const value = await readJson(`/api/runs?${query}`);
       if (startKey !== filterKey) return;
       if (older || !olderLoaded) before = value.nextCursor;
       if (older) olderLoaded = true;
@@ -685,7 +704,12 @@ import {
       }
       await tail();
     } catch (error) {
-      setText("runs-status", failureText(error));
+      setText(
+        "runs-status",
+        error.status === 400
+          ? "Run history unavailable; check filters"
+          : error.message,
+      );
     } finally {
       busy = false;
       if (pending) {
@@ -695,16 +719,6 @@ import {
       }
     }
   }
-  function setControl(id, value) {
-    const control = get(id);
-    if (
-      control.tagName === "SELECT" &&
-      value &&
-      ![...control.options].some((option) => option.value === value)
-    )
-      control.add(new Option(value, value));
-    if (control.value !== value) control.value = value;
-  }
   function syncRoute(route) {
     const wasActive = viewActive;
     viewActive = route.view === "runs";
@@ -713,7 +727,7 @@ import {
       if (otherAbort) {
         cancelOther();
         other = null;
-        get("run-compare-body").replaceChildren();
+        clearCompare();
         get("run-compare-select").value = "";
         text(
           get("run-compare-status"),
@@ -724,9 +738,9 @@ import {
     }
     const { lane = "", harness = "", task = "", run = null } = route.params;
     syncClear("runs");
-    setControl("run-lane", lane);
-    setControl("run-harness", harness);
-    setControl("run-task", task);
+    setControl(get("run-lane"), lane);
+    setControl(get("run-harness"), harness);
+    setControl(get("run-task"), task);
     const key = JSON.stringify([lane, harness, task]);
     const filtersChanged = key !== filterKey;
     const runChanged = run !== urlRun;
@@ -804,7 +818,7 @@ import {
     else {
       other = null;
       cancelOther();
-      get("run-compare-body").replaceChildren();
+      clearCompare();
     }
   });
   // The page-wide helper other views use to find loaded runs (palette).

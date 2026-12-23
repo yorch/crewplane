@@ -18,7 +18,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import { evidenceArtifactHeaders } from "./dashboard/evidence-view.ts";
-import { createDashboard, newSessionToken } from "./dashboard.ts";
+import {
+  createDashboard,
+  dashboardView,
+  newSessionToken,
+} from "./dashboard.ts";
 import { createEvidenceStore } from "./evidence/store.ts";
 import { createTraceStore } from "./operational-traces.ts";
 
@@ -133,6 +137,13 @@ describe("access control on every new route", () => {
         path,
       ).toBe(403);
     }
+  });
+  it("forbids other sites from loading anything, pages and scripts included", async () => {
+    for (const path of ["/", "/theme-boot.js", "/api/usage"])
+      expect(
+        (await get(path)).headers.get("cross-origin-resource-policy"),
+        path,
+      ).toBe("same-origin");
   });
   it("answers only GET", async () => {
     for (const path of routes)
@@ -301,6 +312,7 @@ describe("GET /api/config", () => {
       ok: false,
     });
     expect(body.problems[0].code).toBe("CONFIG_INVALID");
+    expect(body.problems[0].message).toContain("crewplane configure --file");
   });
 
   it("rejects parameters", async () => {
@@ -380,6 +392,26 @@ describe("GET /api/config", () => {
       },
     });
     expect((await json("/api/config")).body.budgets.reloadPending).toBe(false);
+    // The warning names the instructions file it is about.
+    expect(
+      pending.warnings.find(
+        (w: { code: string }) => w.code === "INSTRUCTIONS_GLOBAL_UNAVAILABLE",
+      ).message,
+    ).toContain("AGENTS.md: ");
+    // A different configuration waits for a reload only while one runs.
+    const configState = async (running: boolean, fingerprint: string) => {
+      writeControl("state.json", {
+        version: 2,
+        running,
+        checkedAt: new Date().toISOString(),
+        scheduling: { fingerprint, allowedTasks: [], enabledLanes: [] },
+      });
+      return (await dashboardView(root)).headless.configState;
+    };
+    const old = "f".repeat(64);
+    expect(await configState(true, old)).toMatch(/^reload required/);
+    expect(await configState(false, old)).toMatch(/^loads on next start/);
+    expect(await configState(false, pending.digest)).toBe("current");
     rmSync(join(controlDir, "state.json"), { force: true });
   });
 
@@ -534,8 +566,7 @@ describe("GET /api/control-log", () => {
     }
   });
   it("sanitizes hostile persisted values and never echoes them raw", async () => {
-    const hostile =
-      '<img src=x onerror="alert(1)">\u0000\u001b[31m\n' + "x".repeat(500);
+    const hostile = `<img src=x onerror="alert(1)">\u0000\u001b[31m\n${"x".repeat(500)}`;
     writeControl("state.json", {
       version: 2,
       controlSeq: 2,
@@ -732,8 +763,7 @@ describe("GET /api/control-log history paging", () => {
     rmSync(historyFile(), { force: true });
   });
   it("sanitizes hostile history lines and never echoes them raw", async () => {
-    const hostile =
-      '<img src=x onerror="alert(1)">\u0000\u001b[31m' + "y".repeat(400);
+    const hostile = `<img src=x onerror="alert(1)">\u0000\u001b[31m${"y".repeat(400)}`;
     writeHistory(
       [
         entry(1, {
@@ -1048,8 +1078,8 @@ describe("evidence additions", () => {
     for (const query of [
       "?limit=0",
       "?limit=201",
-      "?cursor=ev_" + "0".repeat(32),
-      "?cursor=qa_" + "0".repeat(32),
+      `?cursor=ev_${"0".repeat(32)}`,
+      `?cursor=qa_${"0".repeat(32)}`,
       "?x=1",
     ])
       expect((await get(`/api/evidence/artifacts${query}`)).status, query).toBe(
@@ -1092,10 +1122,10 @@ describe("evidence additions", () => {
       "?task=../x",
       "?task=a%20b",
       "?limit=1",
-      "?cursor=qa_" + "0".repeat(32),
+      `?cursor=qa_${"0".repeat(32)}`,
       "?bogus=1",
       "?task=CP-1&task=CP-2",
-      "?run=" + "qa_".repeat(40),
+      `?run=${"qa_".repeat(40)}`,
     ]) {
       const response = await get(`/api/evidence/count${query}`);
       expect(response.status, query).toBe(400);
@@ -1104,6 +1134,38 @@ describe("evidence additions", () => {
       expect(text).not.toContain("bogus");
     }
     expect((await get("/api/evidence/count/extra")).status).toBe(404);
+  });
+  it("answers 503, not 400, when stored evidence cannot be read", async () => {
+    const runDir = join(store, "evidence", "CP-1", runA, "a".repeat(40));
+    const manifest = join(runDir, "manifest.json");
+    const original = readFileSync(manifest);
+    const payload = join(runDir, "initial/chromium/390x844", artifactA);
+    const bytes = readFileSync(payload);
+    const unreadable = async (path: string) => {
+      const response = await get(path);
+      expect(response.status, path).toBe(503);
+      const text = await response.text();
+      expect(JSON.parse(text).error, path).toContain("stored evidence");
+      expect(text, path).not.toContain(store);
+    };
+    try {
+      // A missing payload makes its run unavailable: the list still names it.
+      rmSync(payload);
+      await unreadable(`/api/evidence/artifacts/${artifactA}`);
+      writeFileSync(manifest, "not json");
+      for (const path of [
+        "/api/evidence",
+        `/api/evidence?run=${runA}`,
+        "/api/evidence/artifacts",
+        "/api/evidence/count?task=CP-7",
+        `/api/evidence/runs/${runA}`,
+        `/api/evidence/artifacts/${artifactA}`,
+      ])
+        await unreadable(path);
+    } finally {
+      writeFileSync(manifest, original);
+      writeFileSync(payload, bytes, { mode: 0o600 });
+    }
   });
   it("serves artifacts with sandboxing headers and exact bytes", async () => {
     const response = await get(`/api/evidence/artifacts/${artifactA}`);
@@ -1454,6 +1516,35 @@ describe("run and evidence route errors", () => {
     symlinkSync("elsewhere", path);
     try {
       expect((await get(`/api/runs/${unknownRun}`)).status).toBe(503);
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+});
+
+describe("run route faults", () => {
+  const id = "1794100000008-00000000-0000-4000-8000-000000000008";
+  it("blames the request only for what the request got wrong", async () => {
+    for (const path of [
+      "/api/runs?before=nope",
+      "/api/runs?limit=0",
+      "/api/runs?limit=21",
+      "/api/runs?task=../x",
+      "/api/runs?lane=%20",
+      `/api/runs/${id}?limit=101`,
+      `/api/runs/${id}?after=x`,
+    ])
+      expect((await get(path)).status, path).toBe(400);
+    const path = join(store, "operational-traces", `${id}.meta.json`);
+    try {
+      for (const content of ["not json", "{}", "x".repeat(9000)]) {
+        writeFileSync(path, content, { mode: 0o600 });
+        const response = await get(`/api/runs/${id}`);
+        expect(response.status, content.slice(0, 8)).toBe(503);
+        const text = await response.text();
+        expect(JSON.parse(text).error).toContain("run records");
+        expect(text).not.toContain(store);
+      }
     } finally {
       rmSync(path, { force: true });
     }

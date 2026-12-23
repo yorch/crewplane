@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import type { Config, ControlLogEntry, State } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
 import { historyFileName } from "./control-history.ts";
@@ -86,13 +87,8 @@ async function fixture() {
   return { root, directory, load, config, history, lines };
 }
 type F = Awaited<ReturnType<typeof fixture>>;
-const until = async (check: () => Promise<boolean> | boolean, ms = 12000) => {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("History fixture timed out");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
+const until = (check: () => Promise<boolean> | boolean, ms = 12000) =>
+  poll(check, ms, "History fixture");
 let tick = 0;
 const send = async (f: F, body: object): Promise<string> => {
   const id = crypto.randomUUID();

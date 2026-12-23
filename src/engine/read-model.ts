@@ -6,6 +6,7 @@ import type { Board, LiveTask } from "../contracts.ts";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
 import type { PlanParser } from "../ports.ts";
+import { readPrivateJson } from "../private-json.ts";
 import {
   coordinatorOf,
   defaultPolicy,
@@ -18,7 +19,7 @@ import {
   cardOwner,
   cardStatus,
 } from "../task-card.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import {
   normalizeConfig,
   normalizeState,
@@ -129,54 +130,55 @@ export function plannedTasks(
   );
 }
 
+interface MonitorAlert {
+  key: string;
+  kind: string;
+  agent: string;
+  task: string | null;
+  text: string;
+}
+/** The known fields of an alert, or nothing when one is missing or mistyped. */
+function monitorAlert(value: unknown): MonitorAlert[] {
+  const alert = value as MonitorAlert | null;
+  if (
+    typeof alert?.key !== "string" ||
+    typeof alert.kind !== "string" ||
+    typeof alert.agent !== "string" ||
+    typeof alert.text !== "string" ||
+    !(alert.task === null || typeof alert.task === "string")
+  )
+    return [];
+  const { key, kind, agent, task, text } = alert;
+  return [{ key, kind, agent, task, text }];
+}
+
+/** Agents can write the monitor's snapshot, so only checked fields leave here. */
 export async function monitorStatus(store: string, now = new Date()) {
-  try {
-    const value = JSON.parse(
-      await readFile(join(store, "monitor/latest.json"), "utf8"),
-    ) as {
-      running: boolean;
-      checkedAt: string;
-      intervalSeconds: number;
-      alerts: Array<{
-        key: string;
-        kind: string;
-        agent: string;
-        task: string | null;
-        text: string;
-      }>;
-      error: string | null;
-    };
-    if (
-      !Number.isFinite(Date.parse(value.checkedAt)) ||
-      !Number.isFinite(value.intervalSeconds) ||
-      value.intervalSeconds < 1 ||
-      !Array.isArray(value.alerts)
-    )
-      throw new Error("Invalid monitor snapshot");
-    const stale =
-      now.getTime() - Date.parse(value.checkedAt) >
-      (value.intervalSeconds * 2 + 5) * 1000;
+  const read = readPrivateJson(join(store, "monitor/latest.json"));
+  const value = read.kind === "value" ? read.value : null;
+  const { running, checkedAt, intervalSeconds, alerts, error } = (value ??
+    {}) as Record<string, unknown>;
+  if (
+    typeof checkedAt !== "string" ||
+    !Number.isFinite(Date.parse(checkedAt)) ||
+    typeof intervalSeconds !== "number" ||
+    intervalSeconds < 1 ||
+    !Array.isArray(alerts)
+  )
     return {
-      ...value,
-      state: !value.running
-        ? "stopped"
-        : stale
-          ? "stale"
-          : value.error
-            ? "error"
-            : "running",
-    };
-  } catch (error) {
-    return {
-      state:
-        (error as NodeJS.ErrnoException).code === "ENOENT"
-          ? "not-started"
-          : "unavailable",
+      state: read.kind === "absent" ? "not-started" : "unavailable",
       checkedAt: null,
       alerts: [],
       error: null,
     };
-  }
+  const stale =
+    now.getTime() - Date.parse(checkedAt) > (intervalSeconds * 2 + 5) * 1000;
+  return {
+    checkedAt,
+    alerts: alerts.flatMap(monitorAlert),
+    error: typeof error === "string" ? error : null,
+    state: !running ? "stopped" : stale ? "stale" : error ? "error" : "running",
+  };
 }
 
 export const headlessStatus = readHeadless;
@@ -202,6 +204,10 @@ export interface SnapshotContext {
   policy: ReturnType<typeof projectPolicy>;
   /** Ids of the assignments not yet accepted (the board's, cards or not). */
   assignmentIds: string[];
+  /** Ids of the accepted tasks (the board's, cards or not). */
+  acceptedTasks: ReadonlySet<string>;
+  /** Owner of every task still open; null when the board was not read. */
+  taskOwners: ReadonlyMap<string, string> | null;
   /** The coordination store the board was read from (so a presentation layer never rediscovers it). */
   store: string;
 }
@@ -308,10 +314,20 @@ export async function snapshotWithContext(
     /** Whether the allowlist lets an agent run it; null when none is known. */
     allowed: taskAllowed(task.id, runtime, configured),
   }));
+  const acceptedTasks = new Set(
+    board.tasks.filter((t) => t.accepted).map((t) => t.task),
+  );
+  const taskOwners = new Map(
+    board.tasks
+      .filter((t) => !t.accepted)
+      .map((t) => [t.task, t.assignment.owner]),
+  );
+  const openOwners = withoutBoard ? null : taskOwners;
   const headless = await headlessStatus(
     control,
-    board.tasks.filter((t) => !t.accepted).map((t) => t.assignment.owner),
-    new Set(board.tasks.filter((t) => t.accepted).map((t) => t.task)),
+    [...taskOwners.values()],
+    acceptedTasks,
+    openOwners,
   );
   // Branch names are decoration: a slow or failing git must not fail the snapshot.
   let worktreeList = "";
@@ -364,7 +380,9 @@ export async function snapshotWithContext(
           ? "unknown (runtime provenance unavailable)"
           : runtime.scheduling.fingerprint === schedulingFingerprint(configured)
             ? "current"
-            : "reload required (disk config differs from runtime)",
+            : ["stopped", "not-started"].includes(headless.state)
+              ? "loads on next start (disk config differs from what the last run loaded)"
+              : "reload required (disk config differs from runtime)",
       lanes: agents,
     },
     tasks: observed,
@@ -387,6 +405,8 @@ export async function snapshotWithContext(
     assignmentIds: board.tasks.flatMap((t) =>
       !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
     ),
+    acceptedTasks,
+    taskOwners: openOwners,
     store: board.store,
   };
   return { view, context };

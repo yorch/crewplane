@@ -23,6 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { probeProcess } from "../src/liveness.ts";
+import { until as poll } from "./support/wait.ts";
 
 if (process.platform !== "darwin" && process.platform !== "linux")
   throw Error("Lifecycle acceptance requires macOS/Linux");
@@ -45,6 +46,7 @@ assert(
   ).success,
 );
 const controllers: ChildProcess[] = [],
+  terminals: Bun.Subprocess[] = [],
   groups = new Set<number>(),
   escaped = new Set<number>();
 // Signal 0 also sees a killed process that its new parent has not reaped yet;
@@ -57,13 +59,8 @@ const alive = (pid: number) => {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 };
-const until = async (check: () => boolean, label: string, limit = 20000) => {
-  const end = Date.now() + limit;
-  while (!check()) {
-    if (Date.now() > end) throw Error(`Native lifecycle timeout: ${label}`);
-    await Bun.sleep(30);
-  }
-};
+const until = (check: () => boolean, label: string, limit = 20000) =>
+  poll(check, limit, `Native lifecycle: ${label}`, 30);
 const exit = async (child: ChildProcess, limit = 15000) => {
   await until(
     () => child.exitCode !== null || child.signalCode !== null,
@@ -171,8 +168,9 @@ function setup(name: string, mode: string, interval = 1) {
       pauseKind?: string;
       reason?: string;
     }>;
-  const start = () => {
-    const child = spawn(bin, ["--project", root, "start"], {
+  const start = (...wrapper: string[]) => {
+    const [file = bin, ...args] = [...wrapper, bin, "--project", root, "start"];
+    const child = spawn(file, args, {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -201,6 +199,7 @@ function setup(name: string, mode: string, interval = 1) {
   };
   return {
     root,
+    env,
     control,
     cli,
     state,
@@ -253,6 +252,52 @@ try {
     .filter((f) => f.endsWith(".meta.json"))
     .map((f) => JSON.parse(readFileSync(join(traceDirectory, f), "utf8")));
   assert(settled.length > 0 && settled.every((t) => t.status !== "running"));
+  // Closing the terminal drains like SIGTERM: the running agent finishes and
+  // is recorded, although nothing can be written to that terminal any more.
+  const hangup = setup("hangup", "drain"),
+    hungUp = Bun.spawn([bin, "--project", hangup.root, "start"], {
+      env: hangup.env,
+      terminal: { data: (_, bytes) => (logs += Buffer.from(bytes)) },
+    });
+  terminals.push(hungUp);
+  await until(() => !!hangup.pids(), "running hangup fixture");
+  hangup.collect();
+  hungUp.terminal?.close();
+  await until(() => hangup.state()?.draining === true, "hangup drain intent");
+  hungUp.kill("SIGHUP"); // A shell passes the hangup on as well: ignored.
+  await until(() => hungUp.exitCode !== null, "hangup exit");
+  assert.equal(hungUp.exitCode, 0);
+  assert(hangup.records().every((r) => r.status === "idle" && !r.pid));
+  assert.equal(hangup.cli("status").desired.reason, "intentional-stop");
+  assert(!existsSync(join(hangup.control, "watcher.lock")));
+  // The same when its output goes to a pipe whose reader died with the terminal.
+  const piped = setup("piped", "drain"),
+    pipedController = piped.start();
+  await until(() => !!piped.pids(), "running piped fixture");
+  piped.collect();
+  pipedController.stdout?.destroy();
+  pipedController.stderr?.destroy();
+  pipedController.kill("SIGHUP");
+  await exit(pipedController);
+  assert.equal(pipedController.exitCode, 0);
+  assert(piped.records().every((r) => r.status === "idle" && !r.pid));
+  // `nohup crewplane start` survives a logout, and still stops when asked to.
+  const nohup = setup("nohup", "drain"),
+    nohupController = nohup.start("/usr/bin/nohup");
+  await until(() => !!nohup.pids(), "running nohup fixture");
+  nohup.collect();
+  nohupController.kill("SIGHUP");
+  await until(
+    () => nohup.records().some((r) => r.status === "idle"),
+    "nohup run completes",
+  );
+  await Bun.sleep(1500); // Longer than the supervisor takes to serve a signal.
+  assert.equal(nohupController.exitCode, null);
+  assert.equal(nohup.state()?.running, true);
+  assert.notEqual(nohup.state()?.draining, true);
+  nohupController.kill("SIGTERM");
+  await exit(nohupController, 5000);
+  assert.equal(nohupController.exitCode, 0);
   // Once a crashed native group is actually dead, restart pauses and explicit retry resumes its session.
   const recovery = setup("recovery", "hold-nochild"),
     crashed = recovery.start();
@@ -411,7 +456,7 @@ try {
   deadline.cli("stop");
   await exit(deadlineController);
   console.log(
-    "Native lifecycle acceptance passed: enabled coordinator, durable prompt/PID/session handshake, prompt SIGTERM drain, process-group cleanup, in-flight drain, dead-group session recovery, live-group restart refusal, bounded escaped-stdio failure and real production deadline.",
+    "Native lifecycle acceptance passed: enabled coordinator, durable prompt/PID/session handshake, prompt SIGTERM drain, hangup drain and nohup, process-group cleanup, in-flight drain, dead-group session recovery, live-group restart refusal, bounded escaped-stdio failure and real production deadline.",
   );
 } catch (error) {
   console.error(logs);
@@ -420,6 +465,7 @@ try {
   for (const child of controllers)
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
+  for (const child of terminals) child.kill("SIGKILL");
   for (const group of groups)
     try {
       process.kill(-group, "SIGKILL");

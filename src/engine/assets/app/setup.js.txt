@@ -12,11 +12,13 @@ import {
   describeWarning,
   digestFacts,
   laneRows,
+  loadedLast,
   nextSteps,
   reloadNote,
   rolesNote,
   stateInfo,
   stopFirst,
+  supervisorIdle,
   truncationNotes,
 } from "./config-core.js";
 import { copyButton } from "./copy.js";
@@ -116,8 +118,19 @@ function problemsPanel(config) {
   }
   for (const text of truncationNotes(config).filter((n) => /problems/.test(n)))
     nodes.push(el("p", text, "text-warning"));
-  for (const warning of warnings)
-    nodes.push(el("p", `${warning.code}: ${warning.text}`, "note"));
+  if (warnings.length) {
+    nodes.push(el("h3", "Warnings", "subheading"));
+    for (const warning of warnings)
+      nodes.push(
+        el(
+          "p",
+          [warning.text, warning.detail, `(${warning.code})`]
+            .filter(Boolean)
+            .join(" "),
+          "text-warning",
+        ),
+      );
+  }
   return panel(
     "setup-problems-heading",
     "Problems",
@@ -242,13 +255,16 @@ function lanesPanel(config) {
 function budgetsPanel(config) {
   const budgets = config.budgets;
   const rows = budgetRows(budgets);
+  const supervisor = store.data?.headless?.state;
   const nodes = [
     dataTable({
       label: "Budgets: installed and loaded",
       columns: [
         "Setting",
         "Installed configuration",
-        "Running supervisor",
+        loadedLast(supervisor)
+          ? "Supervisor last loaded"
+          : "Running supervisor",
         "Status",
       ],
       rows: rows.map((row) => ({
@@ -266,15 +282,21 @@ function budgetsPanel(config) {
       })),
     }),
   ];
-  const note = reloadNote(budgets, store.data?.headless?.state);
+  const note = reloadNote(budgets, supervisor);
   if (note)
     nodes.push(
-      el("p", note, budgets.reloadPending === true ? "text-warning" : "note"),
+      el(
+        "p",
+        note,
+        budgets.reloadPending === true && !supervisorIdle(supervisor)
+          ? "text-warning"
+          : "note",
+      ),
     );
   nodes.push(
     el(
       "p",
-      "Every effective limit in the agents table comes from the installed configuration. The running supervisor does not record per-agent values, so the loaded column shows shared defaults only.",
+      "Every effective limit in the agents table comes from the installed configuration. The supervisor does not record per-agent values, so the loaded column shows shared defaults only.",
       "note",
     ),
   );
@@ -282,7 +304,7 @@ function budgetsPanel(config) {
 }
 
 function digestPanel(config) {
-  const facts = digestFacts(config);
+  const facts = digestFacts(config, store.data?.headless?.state);
   const roles = config.roles;
   const digestCell = facts.short
     ? (() => {

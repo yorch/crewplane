@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import {
-  createHash,
-  generateKeyPairSync,
-  type KeyObject,
-  sign,
-} from "node:crypto";
+import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+import { sha256Hex } from "../src/hash.ts";
 
 const run = promisify(execFile);
 const patch = "9.9.9";
@@ -32,13 +28,11 @@ const otherPlatformAsset =
     .map((suffix) => `crewplane-v${patch}-${suffix}`)
     .find((name) => name !== asset) ?? "";
 const payload = `#!/bin/sh\n[ "\${1:-}" = "--version" ] && printf '%s\\n' ${patch}\nexit 0\n`;
-const sha256 = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
 const installer = resolve("install.sh");
 const temporary = () => mkdtempSync(join(tmpdir(), "crewplane-signing-"));
 
 let signature: string | null = null;
-let checksum = sha256(payload);
+let checksum = sha256Hex(payload);
 const server = createServer((request, response) => {
   const url = request.url ?? "/";
   const binary = `/download/v${patch}/${asset}`;
@@ -62,7 +56,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   signature = null;
-  checksum = sha256(payload);
+  checksum = sha256Hex(payload);
 });
 
 // The same RFC 8032 test 2 vector the installer probes with, authored here
@@ -124,7 +118,9 @@ const keypair = (): Pair => {
 const signed = (key: KeyObject, tag: string, name: string) =>
   sign(
     null,
-    Buffer.from(`crewplane-release-v1\n${tag}\n${name}\n${sha256(payload)}\n`),
+    Buffer.from(
+      `crewplane-release-v1\n${tag}\n${name}\n${sha256Hex(payload)}\n`,
+    ),
     key,
   ).toString("base64");
 

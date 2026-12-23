@@ -162,10 +162,23 @@ export function renderSystem() {
       ],
     ]),
   );
+  const codes = watchdog?.codes ?? [];
+  const over = watchdog?.stale === true || watchdog?.state === "stale";
   $("watchdog-alerts").replaceChildren(
-    ...(watchdog?.codes ?? []).map((code) =>
+    ...(over && codes.length
+      ? [
+          el(
+            "p",
+            "The watchdog is not running. These were true at its last check and may be over.",
+            "note",
+          ),
+        ]
+      : []),
+    ...codes.map((code) =>
       alertNode(
-        `${watchdogMessage(code)}. The watchdog keeps seeing this; check it before you retry anything.`,
+        over
+          ? `${watchdogMessage(code)}.`
+          : `${watchdogMessage(code)}. The watchdog keeps seeing this; check it before you retry anything.`,
       ),
     ),
   );

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,6 +24,22 @@ const failWith = (code: string) =>
   vi.spyOn(process, "kill").mockImplementation(() => {
     throw Object.assign(new Error(code), { code });
   });
+
+it("sees whether it ignores hangups, from /proc or from the C library", () => {
+  const module = JSON.stringify(new URL("./liveness.ts", import.meta.url).href);
+  // Run by Bun, like the executable: Node has no `bun:ffi`.
+  const answers = (...command: string[]) =>
+    ["/proc", "/no-such-proc"].map((proc) => {
+      const script = `const { ignoresHangup } = await import(${module}); process.stdout.write(String(await ignoresHangup("${proc}")));`;
+      const [file = "", ...args] = [...command, "bun", "-e", script];
+      return execFileSync(file, args, {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    });
+  expect(answers("/usr/bin/env")).toEqual(["false", "false"]);
+  expect(answers("nohup")).toEqual(["true", "true"]);
+});
 
 it("classifies signal-0 outcomes: only ESRCH is dead; EPERM and others are unknown", () => {
   failWith("ESRCH");

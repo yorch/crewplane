@@ -63,7 +63,15 @@ export interface RecordState {
   finalState?: "working" | "waiting" | "ready" | "needs_operator";
   pauseKind?: "failure" | "operator" | "decision" | "no-progress";
   pauseId?: string;
+  /**
+   * The operator took over the findings of this no-tools review, so its request
+   * is served although nobody answered it. Holds only while `runId` is still the
+   * record's latest run.
+   */
+  takenOver?: { requestId: string; runId: string };
   cancelRequested?: boolean;
+  /** Operator notes the running turn was given; queued again unless it completes. */
+  deliveredNotes?: string[];
   inputTokens: number;
   outputTokens: number;
 }
@@ -128,6 +136,8 @@ export interface State {
     planningSince: number | null;
     backlog: number;
     oldestReadyAt?: number | null;
+    /** The task `oldestReadyAt` is about. */
+    oldestReadyTask?: string;
   };
   noticeQueuedAt?: Partial<Record<Lane, string>>;
   scheduling?: LoadedScheduling;

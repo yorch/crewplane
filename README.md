@@ -26,9 +26,9 @@ Recommended: generate the runtime configuration with the guided setup, which nee
 ```sh
 crewplane --project /path/to/repo init
 crewplane --project /path/to/repo setup
-crewplane doctor
-crewplane task list
-crewplane start
+crewplane --project /path/to/repo doctor
+crewplane --project /path/to/repo task list
+crewplane --project /path/to/repo start
 ```
 
 Scripts can run `crewplane setup --non-interactive true --template codex|claude|opencode|mixed --tasks ID,ID` with flags instead (`--tasks` is required; task cards on disk never authorize tasks); see [guided setup](docs/USAGE.md#guided-setup). Writing the runtime JSON by hand remains supported:

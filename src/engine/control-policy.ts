@@ -223,6 +223,12 @@ export const noteAppliesTo = (
   return task === null || work.lane === coordinator || task === work.task;
 };
 
+/** How many operator notes can wait for one lane. */
+export const maxNotes = 100;
+const validNotes = (notes: unknown) =>
+  Array.isArray(notes) &&
+  notes.length <= maxNotes &&
+  notes.every((n) => typeof n === "string" && n.length <= 32768);
 export function validState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
@@ -326,6 +332,11 @@ export function validState(value: unknown): value is State {
           !/^[a-f0-9-]{36}$/.test(r.pauseId))) ||
       (r.cancelRequested !== undefined &&
         typeof r.cancelRequested !== "boolean") ||
+      (r.deliveredNotes !== undefined && !validNotes(r.deliveredNotes)) ||
+      (r.takenOver !== undefined &&
+        (!r.takenOver ||
+          typeof r.takenOver.requestId !== "string" ||
+          typeof r.takenOver.runId !== "string")) ||
       (r.lastSessionReset !== undefined &&
         (!r.lastSessionReset ||
           typeof r.lastSessionReset !== "object" ||
@@ -355,11 +366,7 @@ export function validState(value: unknown): value is State {
   )
     return false;
   return Object.entries(s.notices).every(
-    ([l, notes]) =>
-      validId(l) &&
-      Array.isArray(notes) &&
-      notes.length <= 100 &&
-      notes.every((n) => typeof n === "string" && n.length <= 32768),
+    ([l, notes]) => validId(l) && validNotes(notes),
   );
 }
 
@@ -372,6 +379,41 @@ export function controlSubject(c: Control): {
     scope: c.all ? "instance" : c.run ? "run" : c.task ? "task" : "lane",
     target: c.all ? "all" : (c.run ?? c.task ?? c.lane ?? null),
   };
+}
+
+/**
+ * The one record of a lane's task that a recovery verb means, or the code that
+ * refuses it. A task can have several records (one per review request or
+ * assignment): the run or session the operator named decides, then the first of
+ * `needs` that any of them meets.
+ */
+export function recoveryTarget(
+  records: RecordState[],
+  c: Pick<Control, "expectRun" | "expectSession">,
+  needs: Array<(record: RecordState) => boolean>,
+): RecordState | string {
+  const [first] = records;
+  if (!first) return "UNKNOWN_TARGET";
+  // The caller compares the pins of a single record in its own order.
+  if (records.length === 1) return first;
+  let left = records;
+  if (c.expectRun) {
+    left = left.filter((r) => r.runId === c.expectRun);
+    if (!left.length) return "STALE_RUN";
+  }
+  if (c.expectSession !== undefined) {
+    left = left.filter((r) => r.sessionId === c.expectSession);
+    if (!left.length) return "STALE_REVISION";
+  }
+  for (const need of needs) {
+    if (left.length === 1) break;
+    const matching = left.filter(need);
+    if (matching.length) {
+      left = matching;
+      break;
+    }
+  }
+  return left.length === 1 && left[0] ? left[0] : "AMBIGUOUS_TARGET";
 }
 
 /**

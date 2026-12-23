@@ -32,18 +32,27 @@ import {
 } from "./contract.ts";
 
 const rejection = "Evidence rejected";
+const damage = "Evidence unreadable";
+/** The request is refused: invalid, unknown or over a limit. */
 function fail(): never {
   throw new Error(rejection);
+}
+/** What is on disk cannot be read or trusted; the request may be fine. */
+function unreadable(): never {
+  throw new Error(damage);
 }
 /** True for a request the store refused as invalid, as opposed to a read failure. */
 export const evidenceRejected = (error: unknown) =>
   error instanceof Error && error.message === rejection;
+export const evidenceUnreadable = (error: unknown) =>
+  error instanceof Error && error.message === damage;
 const id = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 const validEvidenceId = (value: unknown, prefix: string): value is string =>
   typeof value === "string" &&
   new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value);
 const keys = (value: object, allowed: string[]) => {
-  if (Object.keys(value).some((k) => !allowed.includes(k))) fail();
+  // Callers pass parsed input, so null can arrive where an object is typed.
+  if (!value || Object.keys(value).some((k) => !allowed.includes(k))) fail();
 };
 const runKeys = ["task", "lane", "testedCommit"];
 const captureKeys = [
@@ -122,7 +131,7 @@ function safe(path: string, directory: boolean) {
     (directory ? !stat.isDirectory() : !stat.isFile()) ||
     (stat.mode & 0o077) !== 0
   )
-    fail();
+    unreadable();
   return stat;
 }
 /** Directory entries, without the file Finder leaves in every folder it opens. */
@@ -137,8 +146,8 @@ async function privateDir(path: string, root: string) {
   safe(path, true);
 }
 function readPrivate(path: string, max: number) {
-  if (safe(path, false).size > max) fail();
-  return readPrivateFileSync(path, max, "Evidence rejected");
+  if (safe(path, false).size > max) unreadable();
+  return readPrivateFileSync(path, max, damage);
 }
 function atomic(path: string, bytes: Uint8Array) {
   const temp = join(dirname(path), `.partial-${randomUUID()}`);
@@ -242,7 +251,16 @@ async function openStore(
   const save = (m: EvidenceManifest) =>
     atomic(join(runPath(m), "manifest.json"), Buffer.from(JSON.stringify(m)));
   const unavailableRuns = new Set<string>();
+  // The validators below are shared with requests, so any failure while reading
+  // the store is renamed here: it is never the caller's request.
   function load(recover = false): EvidenceManifest[] {
+    try {
+      return scan(recover);
+    } catch {
+      return unreadable();
+    }
+  }
+  function scan(recover: boolean): EvidenceManifest[] {
     unavailableRuns.clear();
     const result: EvidenceManifest[] = [];
     for (const task of entries(absolute)) {
@@ -398,7 +416,7 @@ async function openStore(
       sha256Hex(bytes) !== a.sha256 ||
       !mimeValid(a.mime, bytes)
     )
-      fail();
+      unreadable();
     return bytes;
   }
   const stored = (m: EvidenceManifest, a: EvidenceArtifact) => {
@@ -517,7 +535,7 @@ async function openStore(
       const runs = load(true);
 
       const m = runs.find((r) => r.runId === runId);
-      if (unavailableRuns.has(runId)) fail();
+      if (unavailableRuns.has(runId)) unreadable();
       if (!m) fail();
       if (
         input.recheckOf &&
@@ -600,7 +618,7 @@ async function openStore(
       if (!validEvidenceId(artifactId, "ev")) fail();
       for (const m of load()) {
         const a = m.artifacts.find((x) => x.artifactId === artifactId);
-        if (a && unavailableRuns.has(m.runId)) fail();
+        if (a && unavailableRuns.has(m.runId)) unreadable();
         if (a) return { artifact: structuredClone(a), content: content(m, a) };
       }
       return null;
@@ -626,14 +644,14 @@ export async function createEvidenceStore(
               return await withProcessLock(lock, () =>
                 Reflect.apply(method, target, args),
               );
-            } catch {
-              return fail();
+            } catch (error) {
+              return evidenceRejected(error) ? fail() : unreadable();
             }
           };
         },
       });
     });
   } catch {
-    return fail();
+    return unreadable();
   }
 }

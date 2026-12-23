@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import type { Config } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
 import { serve } from "./supervisor.ts";
@@ -67,13 +68,8 @@ setTimeout(() => process.exit(0), 60000);
   };
   return { root, directory, config, load };
 }
-const until = async (check: () => Promise<boolean>, label: string) => {
-  const deadline = Date.now() + 10000;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(label);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
+const until = (check: () => Promise<boolean>, label: string) =>
+  poll(check, 10000, label);
 it("cancels a SIGTERM-ignoring run and preserves the lane", async () => {
   const f = await fixture();
   const controller = new AbortController();

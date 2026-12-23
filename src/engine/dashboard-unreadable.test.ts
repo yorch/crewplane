@@ -11,6 +11,7 @@ import {
 } from "../../tests/support/message-fixture.ts";
 import { snapshot } from "../board.ts";
 import type { Config, State } from "../contracts.ts";
+import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import {
   createDashboard,
@@ -317,5 +318,57 @@ describe("the snapshot and the paging API follow one rule", () => {
     // And the open filter of the API lists what the snapshot lists.
     const open = await api.get("/api/messages?open=1&limit=100");
     expect(open.body.total).toBe(view.messageCounts.unanswered);
+  });
+});
+
+describe("records that must not break the snapshot's views", () => {
+  it("draws the graphs although a message has no sender or recipient", async () => {
+    const { root, dir } = await project("crewplane-graph-partial-");
+    raw(dir, `${uuid(1)}.json`, record(1));
+    raw(dir, `${uuid(2)}.json`, record(2, { to: undefined }));
+    raw(dir, `${uuid(3)}.json`, record(3, { from: "", task: "" }));
+    raw(dir, `${uuid(4)}.json`, record(4, { task: "", replyTo: "" }));
+    const view = await dashboardView(root);
+    expect(view.graphCoverage.state).toBe("available");
+    expect(view.graphCoverage.messagesIncluded).toBe(2);
+    // They are still messages: listed and counted as before.
+    expect(view.messagesTotal).toBe(4);
+    expect(view.messagesInvalid).toBe(0);
+  });
+
+  it("marks a decision on an accepted task that has no card as accepted", async () => {
+    const { root } = await project("crewplane-decision-nocard-");
+    const task = join(discoverProject(root).store, "tasks", "CP-9");
+    mkdirSync(task, { recursive: true });
+    writeFileSync(
+      join(task, "assignment.json"),
+      JSON.stringify({ owner: "builder" }),
+    );
+    writeFileSync(
+      join(task, "accepted.json"),
+      JSON.stringify({ commit: "a".repeat(40) }),
+    );
+    const control = controlDirectory(root);
+    await ensureControlDirectory(control);
+    writeFileSync(
+      join(control, "state.json"),
+      JSON.stringify({
+        records: {
+          "builder:CP-9": {
+            lane: "builder",
+            task: "CP-9",
+            status: "paused",
+            pauseKind: "decision",
+            pauseId: uuid(5),
+            summary: "May I?",
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const view = await dashboardView(root);
+    expect(view.decisions).toEqual([
+      expect.objectContaining({ task: "CP-9", accepted: true }),
+    ]);
   });
 });

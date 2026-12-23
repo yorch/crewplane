@@ -268,6 +268,46 @@ it("keeps unreported and legacy usage unknown while preserving explicitly report
   ).toMatchObject({ inputTokens: 0, outputTokens: 0 });
 });
 
+it("shows no pause for a task that moved to another lane, as the scheduler sees it", () => {
+  const paused = structuredClone(state);
+  const record = paused.records.b;
+  if (!record) throw Error("Missing fixture");
+  Object.assign(record, { status: "paused", pauseKind: "failure" });
+  delete record.pid;
+  const lane = (
+    owners: Array<[string, string]> | null,
+    cfg: Config = config,
+    value: State = paused,
+  ) =>
+    projectHeadless(
+      cfg,
+      value,
+      now,
+      () => false,
+      [],
+      new Set(),
+      owners && new Map(owners),
+    ).lanes.find((l) => l.lane === "B");
+  // Still its task, or no board to ask: the operator has to decide.
+  expect(lane([["P1-06", "B"]])?.status).toBe("paused");
+  expect(lane(null)?.status).toBe("paused");
+  // Not on the board any more: nothing says that somebody else took it over.
+  expect(lane([])?.status).toBe("paused");
+  // Moved to another lane: nothing to retry here.
+  expect(lane([["P1-06", "other"]])).toMatchObject({
+    status: "idle",
+    pauseKind: null,
+  });
+  // A reviewer never owns what it reviews.
+  expect(
+    lane([["P1-06", "other"]], { ...config, reviewers: ["B"] })?.status,
+  ).toBe("paused");
+  // Processes that may still be alive block the lane whoever owns the task.
+  const left = structuredClone(paused);
+  Object.assign(left.records.b ?? {}, { cleanupUnverified: true });
+  expect(lane([["P1-06", "other"]], config, left)?.status).toBe("paused");
+});
+
 it("reports an instance-wide hold on every lane instead of an empty held list", () => {
   const instanceHeld = {
     ...state,

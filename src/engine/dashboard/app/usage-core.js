@@ -2,6 +2,7 @@
 // table alternative and the wording of caps and coverage. No DOM. Every figure
 // comes from /api/usage; unknown (null) is carried through as null and never
 // drawn or counted as 0.
+import { loadedLast, supervisorIdle } from "./config-core.js";
 import {
   formatCount,
   formatDuration,
@@ -136,11 +137,13 @@ export function niceMax(value) {
   return Math.ceil(value / 2) * 2;
 }
 
-/** "14:00" in the viewer's local time. */
+/** "14:00" in the viewer's local time ("14:30" where the zone is off the hour). */
 export function hourLabel(iso) {
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return "";
-  return `${String(at.getHours()).padStart(2, "0")}:00`;
+  return [at.getHours(), at.getMinutes()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
 }
 
 /**
@@ -239,8 +242,11 @@ export function seriesRows(series, bucketStarts) {
 }
 
 /** Wording for where caps come from (one source) and how they relate to what the supervisor loaded. */
-export function capsNotice(caps) {
+export function capsNotice(caps, supervisor) {
   const lines = [];
+  const loader = loadedLast(supervisor)
+    ? "the supervisor last loaded"
+    : "the running supervisor loaded";
   const perHour = caps?.perLaneDefault?.maxRunsPerHour;
   const minutes = caps?.perLaneDefault?.maxRunMinutes;
   if (!caps || caps.source === null || caps.source === undefined)
@@ -252,7 +258,7 @@ export function capsNotice(caps) {
   lines.push(
     caps.source === "configured"
       ? "Every cap here comes from the installed configuration."
-      : `${caps.configMissing ? "No configuration is installed" : "The installed configuration could not be read"}, so these are the caps the running supervisor loaded. Per-agent caps are unknown; only the default applies.`,
+      : `${caps.configMissing ? "No configuration is installed" : "The installed configuration could not be read"}, so these are the caps ${loader}. Per-agent caps are unknown; only the default applies.`,
   );
   if (known(perHour))
     lines.push(
@@ -266,10 +272,10 @@ export function capsNotice(caps) {
     const loaded = caps.loaded;
     if (caps.loadedDiffers === true)
       lines.push(
-        `The running supervisor loaded different caps (${formatCount(loaded?.maxRunsPerHour) ?? "unknown"} runs per hour, ${formatCount(loaded?.maxRunMinutes) ?? "unknown"} minutes). The installed values apply only after the supervisor reloads.`,
+        `${loader.replace("the", "The")} different caps (${formatCount(loaded?.maxRunsPerHour) ?? "unknown"} runs per hour, ${formatCount(loaded?.maxRunMinutes) ?? "unknown"} minutes). The installed values apply ${supervisorIdle(supervisor) ? "when it starts" : "only after the supervisor reloads"}.`,
       );
     else if (caps.loadedDiffers === false)
-      lines.push("These match what the running supervisor loaded.");
+      lines.push(`These match what ${loader}.`);
     else
       lines.push(
         "What the supervisor loaded is unknown (it is not running or has not recorded it).",

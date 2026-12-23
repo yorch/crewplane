@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { constants } from "node:fs";
 import {
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -522,3 +525,49 @@ it("drops events past the cap without waiting for the store lock and counts them
     await rm(`${root}.lock`, { force: true });
   }
 }, 8000);
+
+it("never blocks on a FIFO planted as a trace file", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "relay-traces-")));
+  const planted = join(root, `${run(2)}.meta.json`);
+  const events = join(root, `${run(1)}.events.jsonl`);
+  let reader: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    execFileSync("mkfifo", [planted]);
+    const store = await createTraceStore(root);
+    const writer = await store.begin({
+      runId: run(1),
+      lane: "coordinator",
+      task: null,
+      harness: "codex",
+    });
+    await writer.emit({ kind: "started" });
+    expect(await store.list()).toMatchObject({
+      runs: [{ runId: run(1) }],
+      incomplete: true,
+    });
+    expect(await store.reconcile([])).toEqual({
+      reconciled: 1,
+      incomplete: true,
+    });
+    await rm(events);
+    execFileSync("mkfifo", [events]);
+    await expect(store.tail(run(1))).rejects.toThrow();
+    await expect(writer.emit({ kind: "assistant" })).rejects.toMatchObject({
+      code: "ENXIO",
+    });
+    // With a reader the open succeeds, and the file is still refused.
+    reader = await open(events, constants.O_RDONLY | constants.O_NONBLOCK);
+    await expect(writer.emit({ kind: "assistant" })).rejects.toThrow(
+      "not a regular file",
+    );
+  } finally {
+    await reader?.close();
+    // Release a reader or writer that did block, so a failure cannot hang.
+    for (const path of [planted, events])
+      await open(path, constants.O_RDWR | constants.O_NONBLOCK).then(
+        (handle) => handle.close(),
+        () => undefined,
+      );
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15_000);

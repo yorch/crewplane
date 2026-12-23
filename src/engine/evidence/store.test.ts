@@ -99,6 +99,10 @@ it("rejects untrusted metadata, paths, MIME and overlarge bytes without manifest
       store.append(m.runId, { ...capture, route } as EvidenceCaptureInput, png),
     ).rejects.toThrow("Evidence rejected");
   await expect(store.append("../secret", capture, png)).rejects.toThrow();
+  // Refused input, not damaged storage.
+  await expect(store.createRun(null as never)).rejects.toThrow(
+    "Evidence rejected",
+  );
   await expect(
     store.append(m.runId, { ...capture, mime: "video/webm" }, png),
   ).rejects.toThrow();
@@ -275,7 +279,7 @@ it("isolates a missing payload while preserving healthy runs and permits subsequ
   expect((await reopened.list()).unavailableRunIds).toEqual([broken.runId]);
   expect((await reopened.manifest(broken.runId))?.artifacts).toHaveLength(1);
   await expect(reopened.read(artifact.artifactId)).rejects.toThrow(
-    "Evidence rejected",
+    "Evidence unreadable",
   );
   expect((await reopened.manifest(healthy.runId))?.artifacts).toHaveLength(1);
 });
@@ -293,8 +297,8 @@ it("ignores Finder's .DS_Store files but no other stray entry", async () => {
   ).toHaveLength(1);
   rmSync(join(p, ".DS_Store"));
   symlinkSync(commit, join(p, ".DS_Store"));
-  await expect(store.list()).rejects.toThrow("Evidence rejected");
+  await expect(store.list()).rejects.toThrow("Evidence unreadable");
   rmSync(join(p, ".DS_Store"));
   writeFileSync(join(p, "stray.txt"), "synthetic", { mode: 0o600 });
-  await expect(store.list()).rejects.toThrow("Evidence rejected");
+  await expect(store.list()).rejects.toThrow("Evidence unreadable");
 });

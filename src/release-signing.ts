@@ -85,10 +85,6 @@ export function parseReleaseTrust(value: unknown): ReleaseTrust {
   return { keys, signedSince: typeof since === "string" ? since : null };
 }
 
-export function parseReleaseKeys(value: unknown): ReleaseKey[] {
-  return parseReleaseTrust(value).keys;
-}
-
 /** Whether a release at `tag` must carry a valid signature. */
 export function signatureRequired(trust: ReleaseTrust, tag: string): boolean {
   if (trust.keys.length === 0) return false;

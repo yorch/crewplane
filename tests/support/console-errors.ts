@@ -1,21 +1,15 @@
 import type { Page } from "@playwright/test";
 
 /**
- * Console messages that are allowed in a browser test. It is empty on
- * purpose: every `console.error`, page error and failed same-origin load
- * (a 404 included, the favicon too) is a defect. A test that provokes an
- * error deliberately must say so itself, by filtering its own collected list.
+ * Records every page error and console error into `sink`. Nothing is let
+ * through: every `console.error`, page error and failed same-origin load (a
+ * 404 included, the favicon too) is a defect. A test that provokes an error
+ * deliberately must say so itself, by filtering its own collected list.
  */
-export const ALLOWED_CONSOLE_ERRORS: RegExp[] = [];
-
-/** Records every page error and console error into `sink`. */
 export function failOnConsoleErrors(page: Page, sink: string[]) {
   page.on("pageerror", (error) => sink.push(error.message));
   page.on("console", (message) => {
-    if (message.type() !== "error") return;
-    const text = message.text();
-    if (ALLOWED_CONSOLE_ERRORS.some((pattern) => pattern.test(text))) return;
-    sink.push(text);
+    if (message.type() === "error") sink.push(message.text());
   });
 }
 

@@ -1,7 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { constants } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   rm,
@@ -13,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { until as pollUntil } from "../../tests/support/wait.ts";
+import { processIdentity } from "../liveness.ts";
 import { monitorStatus, type snapshot } from "./dashboard.ts";
 import { acquire, poll, run, summarize } from "./watch.ts";
 
@@ -132,7 +136,7 @@ it("records changes once, recovers read errors and stops cleanly without board w
   const root = await mkdtemp(join(tmpdir(), "relay-watch-board-"));
   const oldStore = process.env.CREWPLANE_COORD_DIR;
   process.env.CREWPLANE_COORD_DIR = "";
-  const cli = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+  const cli = fileURLToPath(new URL("./agents.ts", import.meta.url));
   const command = (...args: string[]) =>
     execFileSync(process.execPath, [cli, ...args], {
       cwd: root,
@@ -221,14 +225,8 @@ it("records changes once, recovers read errors and stops cleanly without board w
       false,
       controller.signal,
     );
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 5000;
-      while (!(await check())) {
-        if (Date.now() > deadline)
-          throw new Error("Watcher transition timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      pollUntil(check, 5000, "Watcher transition");
     try {
       await until(async () => (await monitorStatus(store)).state === "running");
       await writeFile(
@@ -323,3 +321,179 @@ it("reports torn locks and interrupted recovery with a clear manual-inspection e
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+/** Release a reader that did block on a FIFO, so a failure cannot hang the run. */
+const unblock = (path: string) =>
+  open(path, constants.O_WRONLY | constants.O_NONBLOCK).then(
+    (handle) => handle.close(),
+    () => undefined,
+  );
+
+it("takes over a lock whose PID now belongs to another process, only on proof", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-reused-"));
+  const path = join(directory, "watcher.lock");
+  const other = spawn("sleep", ["60"], { stdio: "ignore" });
+  const pid = other.pid as number;
+  const lock = (identity?: string, owner = pid) =>
+    writeFile(path, JSON.stringify({ pid: owner, token: "old", identity }));
+  try {
+    const now = processIdentity(pid) as string;
+    const [scope = "", started] = now.split("|");
+    const reused = [`${scope}|1`];
+    if (process.platform === "linux") {
+      const [os, boot] = scope.split("/");
+      reused.push(`${os}/earlier/pid:[1]|${started}`);
+      // The same boot but another PID namespace: another container may own it.
+      await lock(`${os}/${boot}/pid:[1]|${started}`);
+      await expect(acquire(directory)).rejects.toThrow("already owns");
+    }
+    await lock(now);
+    await expect(acquire(directory)).rejects.toThrow("already owns");
+    // An older release's lock has only the PID: refused, with a way to check.
+    await lock();
+    await expect(acquire(directory)).rejects.toThrow(
+      new RegExp(`already owns.*ps -o lstart,command -p ${pid}.*watcher`),
+    );
+    for (const identity of reused) {
+      await lock(identity);
+      const release = await acquire(directory);
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+        pid: process.pid,
+        identity: processIdentity(process.pid),
+      });
+      await release();
+    }
+    // The same rule for a restart that happened to give us the owner's PID.
+    await lock(`${scope}|1`, process.pid);
+    await (await acquire(directory))();
+    expect(await readdir(directory)).toEqual([]);
+  } finally {
+    other.kill("SIGKILL");
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("leaves no lock behind when it cannot be written", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-full-"));
+  try {
+    // A zero file-size limit fails the write as a full disk does.
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'trap "" XFSZ; ulimit -f 0; exec "$0" --input-type=module -e "$1" "$2"',
+        process.execPath,
+        `const { acquire } = await import(${JSON.stringify(new URL("./watch.ts", import.meta.url).href)});
+         await acquire(process.argv[1]).catch(() => process.exit(7));`,
+        directory,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(7);
+    expect(await readdir(directory)).toEqual([]);
+    await (await acquire(directory))();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("never blocks on a FIFO in place of its lock or its observation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-watch-fifo-"));
+  const store = join(root, ".crewplane-state");
+  const directory = join(store, "monitor");
+  const lock = join(directory, "watcher.lock");
+  const latest = join(directory, "latest.json");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    await mkdir(directory, { recursive: true });
+    execFileSync("mkfifo", [lock, latest]);
+    await expect(acquire(directory)).rejects.toThrow(`manually: ${lock}`);
+    expect((await monitorStatus(store)).state).toBe("unavailable");
+    expect((await poll(root, directory, settings)).changed).toBe(true);
+    expect((await stat(latest)).isFile()).toBe(true);
+    expect((await monitorStatus(store)).state).toBe("running");
+  } finally {
+    await unblock(lock);
+    await unblock(latest);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+it("passes on only well-formed alerts and known fields of a monitor snapshot", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-watch-alerts-"));
+  try {
+    await mkdir(join(store, "monitor"));
+    const good = { key: "k", kind: "stale", agent: "B", task: null, text: "t" };
+    await writeFile(
+      join(store, "monitor/latest.json"),
+      JSON.stringify({
+        running: true,
+        checkedAt: time.toISOString(),
+        intervalSeconds: 30,
+        error: { toString: "x" },
+        extra: "x",
+        alerts: [
+          null,
+          "text",
+          { ...good, kind: 5 },
+          { ...good, task: undefined },
+          { ...good, extra: "x" },
+        ],
+      }),
+    );
+    expect(await monitorStatus(store, time)).toEqual({
+      state: "error",
+      checkedAt: time.toISOString(),
+      alerts: [good],
+      error: null,
+    });
+    await writeFile(join(store, "monitor/latest.json"), "null");
+    expect((await monitorStatus(store)).state).toBe("unavailable");
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("prints only JSON on stdout, without C1 or bidirectional characters", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-watch-output-"));
+  const env = { ...process.env, CREWPLANE_COORD_DIR: "" };
+  const node = (script: string) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+  const main = (...args: string[]) =>
+    node(
+      `const { monitorMain } = await import(${JSON.stringify(new URL("./watch.ts", import.meta.url).href)}); await monitorMain(${JSON.stringify(args)});`,
+    );
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const messages = join(root, ".crewplane-state/messages");
+    await mkdir(messages, { recursive: true });
+    const id = "00000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(messages, `${id}.json`),
+      JSON.stringify({
+        id,
+        at: "2026-01-01T00:00:00.000Z",
+        from: "a\u009b31m\u202eb",
+        to: "B",
+        kind: "question",
+        task: null,
+        replyTo: null,
+        text: "x",
+      }),
+    );
+    const once = main("--once");
+    expect(once.stderr).toContain("Checking coordination once");
+    const line = JSON.parse(once.stdout);
+    expect(line.alerts[0].text).toContain("a\u009b31m\u202eb");
+    for (const text of [once.stdout, main("--status").stdout]) {
+      expect(text).toContain("\\u009b31m\\u202e");
+      expect(text).not.toMatch(/[\u0080-\u009f\u202a-\u202e]/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { snapshot } from "../board.ts";
 import type { Config, State } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
@@ -65,13 +66,8 @@ async function fixture() {
   } as unknown as Config;
   return { root, directory, load, config };
 }
-const until = async (check: () => Promise<boolean>) => {
-  const deadline = Date.now() + 9000;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("Revision fixture timed out");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
+const until = (check: () => Promise<boolean>) =>
+  poll(check, 9000, "Revision fixture");
 const record = (cwd: string, extra: object) => ({
   key: "builder:CP-101",
   lane: "builder",

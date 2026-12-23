@@ -4,6 +4,7 @@ import {
   access,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -12,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory } from "../control.ts";
 import { type Liveness, probeProcess } from "../liveness.ts";
 import { migrateControl } from "../migrate.ts";
@@ -97,12 +99,16 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_t
   return { root, directory, config, load, command };
 }
 let sequence = 0;
-async function until(check: () => Promise<boolean>) {
-  const end = Date.now() + 8000;
-  while (!(await check())) {
-    if (Date.now() > end) throw Error("Audit fixture timed out");
-    await new Promise((r) => setTimeout(r, 20));
-  }
+const until = (check: () => Promise<boolean>) =>
+  poll(check, 8000, "Audit fixture", 20);
+/**
+ * Barrier for "nothing changes" assertions: a command naming no real lane has
+ * no effect, and its removal proves the supervisor scanned its queue since.
+ */
+async function commandPass(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.command("retry", "barrier");
+  const queue = join(f.directory, "commands");
+  await until(async () => (await readdir(queue)).length === 0);
 }
 async function withEnv(run: () => Promise<void>) {
   const old = process.env.CREWPLANE_COORD_DIR;
@@ -458,7 +464,7 @@ it(
             return false;
           }
         });
-        await new Promise((r) => setTimeout(r, 1500));
+        await commandPass(f);
         expect((await f.load()).instanceHeld).toBe(true);
         expect(existsSync(join(f.directory, "commands", resume))).toBe(false);
       } finally {
@@ -521,7 +527,7 @@ it(
             return false;
           }
         });
-        await new Promise((r) => setTimeout(r, 1200));
+        await commandPass(f);
         expect((await f.load()).instanceHeld).toBe(true);
       } finally {
         c.abort();
@@ -1413,7 +1419,7 @@ async function retainedGroupScenario(
     await until(async () => (await control()) === "CLEANUP_UNVERIFIED");
     await confirm("33333333-3333-4333-8333-333333333333");
     await until(async () => (await control()) === "LIVE_OWNERSHIP");
-    expect((await record())?.pid).toBeTruthy();
+    expect((await record())?.pid).toBeGreaterThan(0);
     expect((await record())?.status).toBe("paused");
     // The group disappears: identity is cleared by the next loop, not a restart.
     setGroup("dead");

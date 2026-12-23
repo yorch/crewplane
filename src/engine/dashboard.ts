@@ -24,7 +24,7 @@ import {
   validId,
   validTaskId,
 } from "../project.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import { embeddedAssets } from "./assets.ts";
 import { type Control, control } from "./control-policy.ts";
 import { queueControl } from "./control-queue.ts";
@@ -75,7 +75,11 @@ import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { endUnsupervisedRuns } from "./end-runs.ts";
-import { createEvidenceStore, evidenceRejected } from "./evidence/store.ts";
+import {
+  createEvidenceStore,
+  evidenceRejected,
+  evidenceUnreadable,
+} from "./evidence/store.ts";
 import { validHarness } from "./harness.ts";
 import { createTraceStore, traceIdPattern } from "./operational-traces.ts";
 import { snapshotWithContext } from "./read-model.ts";
@@ -196,7 +200,26 @@ export function createDashboard(
       (error as NodeJS.ErrnoException).code === "RECORD_UNREADABLE"
     )
       return `${error.message}. The board cannot be read until it is repaired.`;
+    if (evidenceUnreadable(error))
+      return "Could not read the stored evidence. Retry; if it continues, inspect the evidence folder in the coordination store for damaged or inaccessible files.";
     return "Could not read coordination data. Check task cards and local board, then retry.";
+  };
+  // Why a control could not be queued. Errors from the control directory name
+  // local paths, so they are recognised and restated, never passed through.
+  const queueFailure = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("Unsafe control directory"))
+      return "Control could not be queued: the control directory is not safe to use (its owner, permissions or a link). The same crewplane command in a terminal names it; fix it, then try again.";
+    if (
+      /control-binding\.json|different project identity|has no matching state/.test(
+        message,
+      )
+    )
+      return "Control could not be queued: the project store does not match its control directory. The same crewplane command in a terminal says how to repair it.";
+    const policy = policyError(root);
+    if (policy)
+      return `Control could not be queued: the project policy cannot be used. ${policy}. Fix crewplane.json, then try again.`;
+    return "Control could not be queued. Retry; if it fails again, run the same crewplane command in a terminal to see why.";
   };
   let liveProblem = "";
   // One computation serves every event-stream client; it only runs while a
@@ -225,6 +248,8 @@ export function createDashboard(
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
+    // No other site may load anything from here, not even to learn it runs.
+    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     response.setHeader(
       "Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -337,8 +362,12 @@ export function createDashboard(
             running
               ? ""
               : value.action === "pause"
-                ? "No supervisor is running; the pause applies when a supervisor starts."
-                : `No supervisor is running; this ${value.action} is bound to the current generation and will be refused as stale by the next start.`,
+                ? "No supervisor is running; the pause applies when a supervisor starts. Run crewplane start when you want agents to work again."
+                : `No supervisor is running, so this ${value.action} will be refused as out of date when one starts. ${
+                    halting
+                      ? "There is no supervisor for it to act on."
+                      : `Run crewplane start, then send the ${value.action} again.`
+                  }`,
             target.warning ?? "",
           ]
             .filter(Boolean)
@@ -506,12 +535,15 @@ export function createDashboard(
         const result = answer(false, afterSeq, running);
         guard.remember(id, print, result);
         return reply(200, result);
-      } catch {
+      } catch (error) {
         if (!response.headersSent)
           response.writeHead(503, { "Content-Type": "application/json" });
         if (!response.writableEnded)
           response.end(
-            JSON.stringify({ error: "Control could not be queued. Retry." }),
+            JSON.stringify({
+              error: queueFailure(error),
+              code: "QUEUE_FAILED",
+            }),
           );
       }
       return;
@@ -870,10 +902,20 @@ export function createDashboard(
       if (request.url?.startsWith("/api/runs")) {
         const url = new URL(request.url, `http://${expectedHost}`);
         const parts = url.pathname.split("/");
-        const number = (name: string, fallback: number) => {
+        // Thrown only for what the request itself got wrong; every other
+        // failure is a failure to read and must not be blamed on the client.
+        class BadRequest extends Error {}
+        const number = (
+          name: string,
+          fallback: number,
+          min = 0,
+          max = Number.MAX_SAFE_INTEGER,
+        ) => {
           const v = url.searchParams.get(name);
-          if (v !== null && !/^\d{1,8}$/.test(v)) throw Error("Invalid cursor");
-          return v === null ? fallback : Number(v);
+          if (v === null) return fallback;
+          if (!/^\d{1,8}$/.test(v) || Number(v) < min || Number(v) > max)
+            throw new BadRequest();
+          return Number(v);
         };
         try {
           const store = await getTraces();
@@ -884,23 +926,24 @@ export function createDashboard(
               new Set(keys).size !== keys.length ||
               keys.some((key) => !allowed.includes(key))
             )
-              throw Error("Invalid parameters");
+              throw new BadRequest();
           };
           if (url.pathname === "/api/runs") {
             only("task", "lane", "harness", "before", "limit");
             const task = url.searchParams.get("task");
-            if (task && !validTaskId(task)) throw Error("Invalid task");
+            if (task && !validTaskId(task)) throw new BadRequest();
             const lane = url.searchParams.get("lane"),
               harness = url.searchParams.get("harness"),
               before = url.searchParams.get("before");
             if ((lane && !validId(lane)) || (harness && !validHarness(harness)))
-              throw Error("Invalid filter");
+              throw new BadRequest();
+            if (before && !traceIdPattern.test(before)) throw new BadRequest();
             value = await store.list({
               ...(lane ? { lane } : {}),
               ...(task ? { task } : {}),
               ...(harness ? { harness } : {}),
               ...(before ? { before } : {}),
-              limit: number("limit", 20),
+              limit: number("limit", 20, 1, 20),
             });
           } else if (
             parts.length === 4 &&
@@ -910,7 +953,7 @@ export function createDashboard(
             value = await store.tail(
               parts[3] ?? "",
               number("after", 0),
-              number("limit", 100),
+              number("limit", 100, 1, 100),
             );
           } else {
             response.writeHead(404).end("Not found");
@@ -919,17 +962,21 @@ export function createDashboard(
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify(value));
         } catch (error) {
-          // A missing run is 404 and any other file system failure is the
-          // outer 503; only the rest is the client's error.
-          const { code } = error as NodeJS.ErrnoException;
-          const missing = code === "ENOENT";
-          if (!missing && /^E[A-Z0-9]+$/.test(code ?? "")) throw error;
+          const bad = error instanceof BadRequest;
+          const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
           response
-            .writeHead(missing ? 404 : 400, {
+            .writeHead(bad ? 400 : missing ? 404 : 503, {
               "Content-Type": "application/json",
             })
             .end(
-              JSON.stringify({ error: "Run unavailable or invalid request" }),
+              JSON.stringify({
+                error:
+                  bad || missing
+                    ? "Run unavailable or invalid request"
+                    : policyError(root)
+                      ? unreadable(error)
+                      : "Could not read the run records. Retry; if it continues, inspect the operational-traces folder in the coordination store.",
+              }),
             );
         }
         return;

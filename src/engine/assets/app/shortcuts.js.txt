@@ -7,7 +7,7 @@ import { anyDialogOpen, createModal } from "./dialog-kit.js";
 import { el } from "./dom.js";
 import { BINDINGS, createKeymap, isTypingTarget } from "./keymap-core.js";
 import { closePalette, openPalette, paletteOpen } from "./palette.js";
-import { readShortcuts, writeShortcuts } from "./prefs-core.js";
+import { browserStorage, readShortcuts, writeShortcuts } from "./prefs-core.js";
 import { hrefFor } from "./route.js";
 import { store } from "./store.js";
 
@@ -17,19 +17,12 @@ let help = null;
 let helpToggle = null;
 const listeners = new Set();
 
-function storage() {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 export function singleKeysEnabled() {
   return singleKeys;
 }
 export function setSingleKeys(enabled) {
   singleKeys = enabled;
-  writeShortcuts(storage(), enabled);
+  writeShortcuts(browserStorage(), enabled);
   keymap.reset();
   if (helpToggle) helpToggle.checked = enabled;
   for (const listener of listeners) listener(enabled);
@@ -125,7 +118,7 @@ function onKey(event) {
   else if (action.startsWith("go:")) goTo(action.slice(3));
 }
 export function initShortcuts() {
-  singleKeys = readShortcuts(storage());
+  singleKeys = readShortcuts(browserStorage());
   document.addEventListener("keydown", onKey);
   // A chord left half typed must not survive a focus change.
   window.addEventListener("blur", () => keymap.reset());

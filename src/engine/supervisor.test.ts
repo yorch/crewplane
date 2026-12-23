@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory } from "../control.ts";
 import type { snapshot } from "./dashboard.ts";
 import {
@@ -378,7 +379,7 @@ console.log(JSON.stringify({type:'step_finish',sessionID:session,part:{type:'ste
       execFileSync(
         process.execPath,
         [
-          fileURLToPath(new URL("./agents.mjs", import.meta.url)),
+          fileURLToPath(new URL("./agents.ts", import.meta.url)),
           "send",
           "--agent",
           "coordinator",
@@ -408,14 +409,8 @@ console.log(JSON.stringify({type:'step_finish',sessionID:session,part:{type:'ste
           return actual;
         },
       });
-      const until = async (check: () => Promise<boolean>) => {
-        const deadline = Date.now() + 7000;
-        while (!(await check())) {
-          if (Date.now() > deadline)
-            throw new Error("Controlled supervisor transition timed out");
-          await new Promise((r) => setTimeout(r, 25));
-        }
-      };
+      const until = (check: () => Promise<boolean>) =>
+        poll(check, 7000, "Controlled supervisor transition");
       const load = async () =>
         JSON.parse(
           await readFile(join(directory, "state.json"), "utf8"),
@@ -713,6 +708,24 @@ if (mode === 'malformed') process.stdout.write('{"type":"broken');
   },
   20000,
 );
+it("names the configuration field to add when version or confirmedStoppedAt is missing", () => {
+  const { version: _version, ...unversioned } = config;
+  expect(() => validateConfig(unversioned as Config)).toThrow(
+    'Configuration needs "version": 1',
+  );
+  expect(() => validateConfig([] as unknown as Config)).toThrow(
+    "must be one JSON object",
+  );
+  const { confirmedStoppedAt: _at, ...unconfirmed } = config;
+  expect(() =>
+    validateConfig({
+      ...unconfirmed,
+      root: process.cwd(),
+      binary: process.execPath,
+    } as Config),
+  ).toThrow(/add "confirmedStoppedAt".*--confirm-stopped true/);
+});
+
 it("rejects no-tools lanes outside review, loose budgets and unknown lane fields", () => {
   const base = {
     ...config,
@@ -943,13 +956,8 @@ it("applies or refuses an audited new-session reset atomically", async () => {
       JSON.parse(
         await readFile(join(directory, "state.json"), "utf8"),
       ) as State;
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 7000;
-      while (!(await check())) {
-        if (Date.now() > deadline) throw new Error("Reset fixture timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      poll(check, 7000, "Reset fixture");
 
     await writeState();
     const applied = await writeConfig();
@@ -1021,7 +1029,7 @@ it("runs a no-tools reviewer as a bounded advisory turn that cannot relaunch", a
     git("add", ".");
     git("commit", "-qm", "test: advisory fixture");
     const base = git("rev-parse", "HEAD").toString().trim();
-    const cli = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+    const cli = fileURLToPath(new URL("./agents.ts", import.meta.url));
     const agents = (...args: string[]) =>
       execFileSync(process.execPath, [cli, ...args], {
         cwd: root,
@@ -1095,8 +1103,10 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeFile(join(directory, "config.json"), JSON.stringify(value));
     const { snapshot: readSnapshot } = await import("../board.ts");
+    let reads = 0;
     running = serve(value, directory, controller.signal, {
       readBoard: async (projectRoot) => {
+        reads++;
         const actual = await readSnapshot(projectRoot);
         const task = actual.tasks.find((candidate) => candidate.id === "T1");
         if (task?.live) {
@@ -1119,14 +1129,8 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
         return undefined;
       }
     };
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 7000;
-      while (!(await check())) {
-        if (Date.now() > deadline)
-          throw new Error("Advisory fixture timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      poll(check, 7000, "Advisory fixture");
     await until(async () =>
       Object.values((await load())?.records ?? {}).some(
         (r) => r.lane === "reviewer" && r.status === "paused",
@@ -1139,7 +1143,9 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     expect(record?.reason).toContain("Advisory output recorded");
     expect(record?.summary).toBe("Advisory findings recorded");
     expect(record?.sessionId).toBe("00000000-0000-4000-8000-000000000001");
-    expect(record?.seenMessagesThrough).toBeTruthy();
+    expect(record?.seenMessagesThrough).toMatch(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+    );
     const input = await readFile(
       join(root, ".crewplane-local/headless/control/reviewer/.advisory-input"),
       "utf8",
@@ -1148,8 +1154,90 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     expect(input).toContain("JSON-encoded data");
     const recordKey = record?.key ?? "";
     const before = (await load())?.records[recordKey]?.runs.length ?? 0;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Later board reads prove at least one whole scheduling pass since the pause.
+    const seen = reads;
+    await until(async () => reads >= seen + 3);
     expect((await load())?.records[recordKey]?.runs.length ?? 0).toBe(before);
+
+    const requestId = record?.seen
+      .find((event) => event.startsWith("review:"))
+      ?.slice("review:".length);
+    const send = async (value: Record<string, unknown>) => {
+      const state = await load();
+      await writeFile(
+        join(directory, "commands", `${crypto.randomUUID()}.json`),
+        JSON.stringify({
+          v: 2,
+          action: "resolve",
+          lane: "reviewer",
+          task: "T1",
+          pauseId: state?.records[recordKey]?.pauseId,
+          generation: state?.generation,
+          at: new Date().toISOString(),
+          ...value,
+        }),
+      );
+    };
+    const pausedAfter = (runs: number) =>
+      until(async () => {
+        const r = (await load())?.records[recordKey];
+        return r?.runs.length === runs && r.status === "paused";
+      });
+    const promptOf = () =>
+      readFile(
+        join(
+          root,
+          ".crewplane-local/headless/control/reviewer/.advisory-input",
+        ),
+        "utf8",
+      );
+    // A denial runs the review once more, with the note, and asks again.
+    await send({ resolution: "deny", text: "Look at the second file too" });
+    await pausedAfter(before + 1);
+    expect(await promptOf()).toContain("Denied: Look at the second file too");
+    // An approval takes the findings over: nothing runs again.
+    await send({ resolution: "approve", text: "I will fix it myself" });
+    await until(
+      async () => (await load())?.records[recordKey]?.status === "idle",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const served = await load();
+    expect(served?.records[recordKey]).toMatchObject({
+      status: "idle",
+      waitingForEvent: true,
+      takenOver: { requestId, runId: served?.records[recordKey]?.runId },
+    });
+    expect(served?.records[recordKey]?.runs).toHaveLength(before + 1);
+    expect(served?.notices.reviewer).toBeUndefined();
+    expect(served?.notices.coordinator).toHaveLength(1);
+    expect(served?.notices.coordinator?.[0]).toContain("I will fix it myself");
+    expect(served?.notices.coordinator?.[0]).toContain(`request ${requestId}`);
+    expect(served?.controlLog?.at(-1)).toMatchObject({
+      outcome: "applied",
+      code: "FINDINGS_TAKEN_OVER",
+    });
+    // The board does not claim an answer.
+    expect(
+      (await readSnapshot(root)).unanswered.some((m) => m.id === requestId),
+    ).toBe(true);
+    // A message to the reviewer about the task starts it again and reaches its prompt.
+    agents(
+      "send",
+      "--agent",
+      "coordinator",
+      "--to",
+      "reviewer",
+      "--kind",
+      "question",
+      "--task",
+      "T1",
+      "--text",
+      "Does this hold for the renamed file?",
+    );
+    await pausedAfter(before + 2);
+    const followUp = await promptOf();
+    expect(followUp).toContain("Does this hold for the renamed file?");
+    expect(followUp).toContain("Synthetic pinned review");
   } finally {
     controller.abort();
     if (running) await running;

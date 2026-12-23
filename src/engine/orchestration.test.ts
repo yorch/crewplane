@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { operatorNote } from "./control-policy.ts";
+import { operatorNote, validState } from "./control-policy.ts";
 import type { snapshot } from "./dashboard.ts";
 import { evaluateOrchestration } from "./orchestration.ts";
 import type { Config, RecordState, State } from "./supervisor.ts";
@@ -936,4 +936,247 @@ it("shows a review of a task outside the allowlist as unauthorized instead of hi
   expect(
     result.queue.queue.find((row) => row.lane === "reviewer"),
   ).toMatchObject({ status: "blocked", reason: "UNAUTHORIZED" });
+});
+it("does not wait on a question the lane asked under an assignment that was released", () => {
+  const b = board([task("P1-01", "B", "working")]);
+  const s = state();
+  remember(
+    s,
+    must(
+      evaluateOrchestration(b, s, config, now).work.find((w) => w.lane === "B"),
+    ),
+    { finalState: "working", waitingForEvent: false },
+  );
+  const runs = (assignmentId?: string) => {
+    b.unanswered = [
+      {
+        ...message("asked", "P1-01", "coordinator", "question"),
+        from: "B",
+        assignmentId,
+      } as Board["unanswered"][number],
+    ];
+    return evaluateOrchestration(b, s, config, now).work.some(
+      (w) => w.lane === "B",
+    );
+  };
+  expect(runs("released-assignment")).toBe(true);
+  expect(runs(new Date(now - 100000).toISOString())).toBe(false);
+  expect(runs()).toBe(false);
+});
+it("frees a lane from a paused run once its task moved to another lane, but not on reassignment to itself", () => {
+  const s = state();
+  const first = must(
+    evaluateOrchestration(board([task("P1-01")]), s, config, now).work.find(
+      (w) => w.lane === "B",
+    ),
+  );
+  remember(s, first, { status: "paused" });
+  const reasons = (owner: string) => {
+    const moved = task("P1-01", owner);
+    Object.assign(moved.live.assignment, { id: "second-assignment" });
+    const { queue } = evaluateOrchestration(
+      board([moved, task("P1-02", "B", "working")]),
+      s,
+      config,
+      now,
+    ).queue;
+    return Object.fromEntries(queue.map((q) => [q.taskId, q.reason]));
+  };
+  expect(reasons("C")).toMatchObject({
+    "P1-01": "SELECTED",
+    "P1-02": "SELECTED",
+  });
+  expect(reasons("B")["P1-02"]).toBe("FAILURE_PAUSED");
+});
+it("keeps a reviewer paused for a task that it reviews and never owns", () => {
+  const b = board([task("P1-01", "B", "ready")]);
+  const review = message("review", "P1-01", "reviewer");
+  b.messages.push(review);
+  b.unanswered.push(review);
+  const s = state();
+  const work = must(
+    evaluateOrchestration(b, s, config, now).work.find(
+      (w) => w.lane === "reviewer",
+    ),
+  );
+  remember(s, { ...work, key: "reviewer:earlier" }, { status: "paused" });
+  expect(
+    evaluateOrchestration(b, s, config, now).queue.queue.find(
+      (q) => q.lane === "reviewer",
+    )?.reason,
+  ).toBe("FAILURE_PAUSED");
+});
+it("isolates a task with a malformed reported state while other tasks keep scheduling", () => {
+  // "accepted" in a status is a claim that only the coordinator's record can make.
+  for (const bad of ["done", "accepted", 7, { state: "ready" }]) {
+    const broken = task("P1-01", "B", "working");
+    must(broken.live.status).state = bad as string;
+    const dependent = task("P1-02", "C");
+    Object.assign(dependent.live, {
+      scheduling: {
+        version: 1,
+        priority: "normal",
+        dependsOn: [{ taskId: "P1-01", require: "accepted", commit: null }],
+        reviewOf: null,
+        enqueuedAt: now - 1000,
+        updatedBy: "coordinator",
+      },
+    });
+    const r = evaluateOrchestration(
+      board([broken, dependent, task("P1-03", "D")]),
+      state(),
+      {
+        ...config,
+        lanes: { ...config.lanes, D: { enabled: true } },
+      },
+      now,
+    );
+    expect(r.invalidSchedulingTaskIds).toEqual(["P1-01"]);
+    expect(
+      Object.fromEntries(r.queue.queue.map((q) => [q.taskId, q.reason])),
+    ).toMatchObject({
+      "P1-01": "INVALID_TASK_STATUS",
+      "P1-02": "DEPENDENCY_WAITING",
+      "P1-03": "SELECTED",
+    });
+  }
+});
+it("treats a malformed accepted commit as absent instead of faulting scheduling", () => {
+  const accepted = task("P1-01");
+  Object.assign(accepted.live, { accepted: { commit: { sha: 1 } } });
+  const next = task("P1-02", "C");
+  Object.assign(next.live, {
+    scheduling: {
+      version: 1,
+      priority: "normal",
+      dependsOn: [
+        { taskId: "P1-01", require: "accepted", commit: "a".repeat(40) },
+      ],
+      reviewOf: null,
+      enqueuedAt: now - 1000,
+      updatedBy: "coordinator",
+    },
+  });
+  const r = evaluateOrchestration(
+    board([accepted, next]),
+    state(),
+    config,
+    now,
+  );
+  expect(r.queue.queue.find((q) => q.taskId === "P1-02")?.reason).toBe(
+    "DEPENDENCY_WAITING",
+  );
+});
+it("runs the coordinator before urgent tasks when there is a single slot", () => {
+  const urgent = task("P1-01");
+  Object.assign(urgent.live, {
+    scheduling: {
+      version: 1,
+      priority: "urgent-operational",
+      dependsOn: [],
+      reviewOf: null,
+      enqueuedAt: now - 90000,
+      updatedBy: "coordinator",
+    },
+  });
+  const b = board([urgent, task("P1-02", "C", "ready")]);
+  expect(
+    evaluateOrchestration(
+      b,
+      state(),
+      { ...config, maxParallel: 1 },
+      now,
+    ).work.map((w) => w.lane),
+  ).toEqual(["coordinator"]);
+});
+
+/** A no-tools review of P1-01 whose findings the operator took over. */
+const takenOverReview = () => {
+  const b = board([task("P1-01", "B", "ready"), task("P1-02", "C", "ready")]);
+  const request = message("review", "P1-01", "reviewer");
+  b.messages.push(request);
+  b.unanswered.push(request);
+  const s = state();
+  const review = () =>
+    evaluateOrchestration(b, s, config, now).work.filter(
+      (w) => w.lane === "reviewer",
+    );
+  const runId = "1794100000001-00000000-0000-4000-8000-000000000001";
+  remember(s, must(review()[0]), {
+    runId,
+    seen: ["review:review"],
+    seenMessagesThrough: request.at,
+    seenMessagesAtBoundary: ["review"],
+    waitingForEvent: true,
+    takenOver: { requestId: "review", runId },
+  });
+  const send = (id: string, extra: Record<string, unknown> = {}) => {
+    const m = {
+      ...message(id, "P1-01", "reviewer", "question"),
+      reviewCommit: undefined,
+      at: new Date(now - 5000).toISOString(),
+      ...extra,
+    } as unknown as Board["messages"][number];
+    b.messages.push(m);
+    if (["question", "request"].includes(m.kind)) b.unanswered.push(m);
+  };
+  return { b, s, review, send };
+};
+it("does not run a review again whose findings the operator took over", () => {
+  const { b, s, review } = takenOverReview();
+  expect(review()).toEqual([]);
+  // As a restart reads it back.
+  const restarted = JSON.parse(JSON.stringify(s)) as State;
+  expect(validState(restarted)).toBe(true);
+  // A new session epoch gives the review another record key.
+  const epoch = {
+    ...config,
+    lanes: { ...config.lanes, reviewer: { enabled: true, sessionEpoch: "e2" } },
+  };
+  for (const value of [config, epoch])
+    expect(
+      evaluateOrchestration(b, restarted, value, now + 60000).work.filter(
+        (w) => w.lane === "reviewer",
+      ),
+    ).toEqual([]);
+});
+it("starts a taken-over review again for a nudge or a message about it, not for a broadcast", () => {
+  const nudged = takenOverReview();
+  nudged.s.notices = { reviewer: [operatorNote("again", "P1-01")] };
+  expect(nudged.review()).toHaveLength(1);
+  const replied = takenOverReview();
+  replied.send("follow-up", { replyTo: "review" });
+  expect(replied.review()[0]?.events).toContain("message:follow-up");
+  const direct = takenOverReview();
+  direct.send("direct");
+  expect(direct.review()).toHaveLength(1);
+  const broadcast = takenOverReview();
+  broadcast.send("broadcast", { to: "all" });
+  expect(broadcast.review()).toEqual([]);
+});
+it("gives a new review request its run and its note, not the taken-over one", () => {
+  const { s, review, send } = takenOverReview();
+  send("second", { kind: "request", reviewCommit: "b".repeat(40) });
+  s.notices = { reviewer: ["for whoever runs next"] };
+  expect(review().map((w) => w.key)).toEqual(["reviewer:second"]);
+  // Once the second one has run, the first stays served.
+  delete s.notices.reviewer;
+  remember(s, must(review()[0]), {
+    waitingForEvent: true,
+    runId: "x",
+    takenOver: { requestId: "second", runId: "x" },
+  });
+  expect(review()).toEqual([]);
+});
+it("no longer counts a taken-over request as something the coordinator waits for", () => {
+  const { b, s } = takenOverReview();
+  const coordinator = () =>
+    evaluateOrchestration(b, s, config, now).work.find(
+      (w) => w.lane === "coordinator",
+    );
+  remember(s, must(coordinator()), { finalState: "working" });
+  expect(coordinator()).toBeDefined();
+  // The same request while a later run of the review is the latest.
+  must(s.records["reviewer:review"]).runId = "later";
+  expect(coordinator()).toBeUndefined();
 });

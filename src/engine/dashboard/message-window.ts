@@ -1,4 +1,5 @@
 import type { Message } from "../../contracts.ts";
+import { isUuid } from "./sanitize.ts";
 
 /**
  * Bounded view of the board's message list for the dashboard.
@@ -102,9 +103,6 @@ export const MESSAGE_AGENT_COUNT_KEYS = 256;
 export const MESSAGES_PAGE_DEFAULT = 50;
 export const MESSAGES_PAGE_MAX = 100;
 
-const uuid = /^[a-f0-9-]{36}$/;
-export const messageIdPattern = uuid;
-
 // C0 and C1 control characters except tab and newline: the data rule says
 // strings are stripped, and JSON would otherwise escape each as six bytes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is the point.
@@ -180,7 +178,7 @@ export function projectMessage(
   const at = text(m.at, 41);
   // The same rule the paging cursor applies, so nothing a walk cannot reach is
   // ever counted: a message needs a UUID-shaped id and a parseable time.
-  if (!id || !uuid.test(id) || at === null || !validAt(at)) return null;
+  if (!id || !isUuid(id) || at === null || !validAt(at)) return null;
   const body = typeof m.text === "string" ? m.text.replace(controls, "") : "";
   let metaTruncated = false;
   const meta = (value: unknown, max: number): string | null => {
@@ -535,7 +533,7 @@ export function decodeCursor(value: string): { at: string; id: string } | null {
     decoded.indexOf("|") < 1 ||
     at.length > 40 ||
     !Number.isFinite(Date.parse(at)) ||
-    !uuid.test(id)
+    !isUuid(id)
   )
     return null;
   return { at, id };
@@ -574,9 +572,9 @@ export function parseMessagesQuery(
   const before = rawBefore === null ? null : decodeCursor(rawBefore);
   if (rawBefore !== null && !before) return null;
   const thread = params.get("thread");
-  if (thread !== null && !uuid.test(thread)) return null;
+  if (thread !== null && !isUuid(thread)) return null;
   const id = params.get("id");
-  if (id !== null && !uuid.test(id)) return null;
+  if (id !== null && !isUuid(id)) return null;
   const task = params.get("task");
   if (task !== null && !valid.task(task)) return null;
   const agent = params.get("agent");

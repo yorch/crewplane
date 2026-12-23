@@ -12,8 +12,8 @@ import { discoverProject } from "../project.ts";
 // must read the board once and take the store from that read, not discover
 // the project and prepare the store again.
 const calls: string[][] = [];
-vi.mock("./agents.mjs", async (original) => {
-  const real = await original<typeof import("./agents.mjs")>();
+vi.mock("./agents.ts", async (original) => {
+  const real = await original<typeof import("./agents.ts")>();
   return {
     ...real,
     main: (args: string[], ...rest: unknown[]) => {

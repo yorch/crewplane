@@ -63,7 +63,7 @@ async function setup() {
     directory: await directory(),
     settings,
     readInput: async () => snapshot(now),
-    notify: vi.fn(async () => {}),
+    notify: vi.fn(async () => null),
     requestRecovery: vi.fn(async () => {}),
     signal: controller.signal,
     clock: {
@@ -393,6 +393,7 @@ describe("private watchdog service", () => {
     };
     options.notify = vi.fn(async () => {
       advance(4000);
+      return null;
     });
     const clock = options.clock;
     if (!clock) throw new Error("Missing fixture clock");
@@ -407,5 +408,29 @@ describe("private watchdog service", () => {
       checkedAt: 901000,
       nextCheck: 1081000,
     });
+  });
+});
+describe("startup grace", () => {
+  it("gives every start its own grace, and a one-off check none anew", async () => {
+    const { options, controller, advance } = await setup();
+    const graced = {
+      ...options,
+      settings: { ...settings, startupGraceMs: 180000 },
+    };
+    await checkWatchdog(graced);
+    advance(86_400_000);
+    // `once` still reports: its grace ended long ago.
+    expect((await checkWatchdog(graced))?.codes).toEqual(["supervisor-dead"]);
+    advance(86_400_000);
+    await startWatchdog({
+      ...graced,
+      clock: {
+        now: options.clock?.now as () => number,
+        sleep: async () => controller.abort(),
+      },
+    });
+    const restarted = await latest(options.directory);
+    expect(restarted.codes).toEqual([]);
+    expect(restarted.state.startedAt).toBe(restarted.checkedAt);
   });
 });

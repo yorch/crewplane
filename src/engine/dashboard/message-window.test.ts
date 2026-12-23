@@ -546,6 +546,9 @@ describe("projectMessage", () => {
     expect(projectMessage(null)).toBeNull();
     expect(projectMessage({ id: 5, at: "x" })).toBeNull();
     expect(projectMessage({ ...base, id: "a" })).toBeNull();
+    // 36 characters of the right alphabet are not an id.
+    for (const id of ["-".repeat(36), "a".repeat(36)])
+      expect(projectMessage({ ...base, id })).toBeNull();
     expect(projectMessage({ ...base, at: "" })).toBeNull();
     expect(projectMessage({ ...base, at: "yesterday" })).toBeNull();
     expect(

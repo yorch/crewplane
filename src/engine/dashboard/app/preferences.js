@@ -12,7 +12,12 @@ import {
   saveAlertPrefs,
 } from "./notify.js";
 import { CATEGORIES, CATEGORY_LABELS } from "./notify-core.js";
-import { resetViewState, THEME_LABELS, THEMES } from "./prefs-core.js";
+import {
+  browserStorage,
+  resetViewState,
+  THEME_LABELS,
+  THEMES,
+} from "./prefs-core.js";
 import {
   onSingleKeysChange,
   setSingleKeys,
@@ -23,16 +28,6 @@ import { currentTheme, onThemeChange, setTheme } from "./theme.js";
 let modal = null;
 let refs = null;
 
-function storages() {
-  const get = (name) => {
-    try {
-      return window[name];
-    } catch {
-      return null;
-    }
-  };
-  return [get("localStorage"), get("sessionStorage")];
-}
 function permissionText() {
   const permission = notificationSupport();
   if (permission === "unsupported")
@@ -202,7 +197,8 @@ function build() {
   const resetStatus = el("p", undefined, "note");
   resetStatus.setAttribute("role", "status");
   resetButton.addEventListener("click", () => {
-    const [local, session] = storages();
+    const local = browserStorage();
+    const session = browserStorage("sessionStorage");
     resetStatus.textContent = resetViewState(local, session)
       ? "Saved layout, scroll positions and open notes were cleared. Theme, shortcut and alert choices were kept."
       : "Some saved state could not be cleared (storage is not available).";

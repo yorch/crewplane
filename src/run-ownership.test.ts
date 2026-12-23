@@ -299,6 +299,31 @@ describe("ending agents without a supervisor", () => {
   });
 });
 
+describe("a lease whose PID was reused", () => {
+  const lease = (identity: string) =>
+    writeFileSync(
+      join(control, "watcher.lock"),
+      JSON.stringify({ pid: process.pid, token: "old", identity }),
+    );
+  it("does not hide an agent, block its end or block recovery", async () => {
+    const pid = await agent();
+    recordOwnedRun(control, owned(pid));
+    saveState(state(pid));
+    const mine = processIdentity(process.pid) as string;
+    lease(mine);
+    expect(unsupervisedRunsIn(control)).toEqual([]);
+    lease(`${mine.split("|")[0]}|1`);
+    expect(unsupervisedRunsIn(control)).toMatchObject([
+      { pid, verified: true },
+    ]);
+    expect((await cancelAll())?.ended).toHaveLength(1);
+    lease(`${mine.split("|")[0]}|1`);
+    expect(
+      await recoverControl({ control, confirmed: false, ignorePids: [] }),
+    ).toMatchObject({ status: "nothing-to-recover" });
+  }, 20_000);
+});
+
 describe("recover", () => {
   const recover = (
     options: Partial<Parameters<typeof recoverControl>[0]> = {},

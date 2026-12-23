@@ -132,7 +132,11 @@ function update(value) {
     const status = pages > 1 ? `Page ${page + 1} of ${pages}` : "";
     if (pageState.textContent !== status) pageState.textContent = status;
   } else scaleBar.hidden = true;
-  note.textContent = `Explicit recorded relationships only. Process status is an observation, not productive work. ${value.coverage?.messagesIncluded ?? 0} of ${value.coverage?.messagesTotal ?? 0} events supplied. Task dependency metadata: ${value.coverage?.dependencyMetadata ?? "unknown"}.${scaleText ? ` ${scaleText}` : ""}`;
+  const noteText =
+    value.coverage?.state === "unavailable"
+      ? "The graph cannot be drawn from what the board holds. Tasks and Messages still list everything."
+      : `Lines are relationships recorded on the board. A running agent is not proof of progress.${scaleText ? ` ${scaleText}` : ""}`;
+  if (note.textContent !== noteText) note.textContent = noteText;
   if (renderer) renderer.update(drawn);
   else
     renderer = renderGraph(document, host, drawn, {
@@ -176,14 +180,14 @@ hopsSelect.addEventListener("change", () =>
 focusClear.addEventListener("click", () =>
   window.crewplane?.setParams({ focus: undefined, hops: undefined }),
 );
-prev.addEventListener("click", () => {
-  page = Math.max(0, page - 1);
+/** Turns to `target`. The first and last page disable a button, which would drop its focus. */
+function turnPage(target, pressed, opposite) {
+  page = Math.max(0, target);
   update(latest);
-});
-next.addEventListener("click", () => {
-  page += 1;
-  update(latest);
-});
+  if (pressed.disabled) opposite.focus();
+}
+prev.addEventListener("click", () => turnPage(page - 1, prev, next));
+next.addEventListener("click", () => turnPage(page + 1, next, prev));
 window.addEventListener("crewplane-graphs", (event) => update(event.detail));
 window.addEventListener("crewplane-route", (event) => {
   if (event.detail.view !== "relationships") return;

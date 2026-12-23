@@ -490,3 +490,30 @@ describe("memory", () => {
     );
   }, 60000);
 });
+
+describe("a load slower than the cache lifetime", () => {
+  it("is still served to the next request", async () => {
+    const { store } = board(3);
+    let clock = Date.now() + 60_000;
+    let opens = 0;
+    const reader = createMessageReader(store, {
+      now: () => clock,
+      settleMs: 0,
+      ttlMs: 10_000,
+      fs: {
+        open: (async (...args: Parameters<typeof open>) => {
+          opens += 1;
+          clock += 15_000;
+          return open(...args);
+        }) as typeof open,
+      },
+    });
+    const first = await reader.read();
+    expect(await reader.read()).toBe(first);
+    expect(opens).toBe(3);
+    clock += 10_000;
+    await reader.read();
+    expect(opens).toBe(6);
+    reader.dispose();
+  });
+});

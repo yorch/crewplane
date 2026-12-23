@@ -7,7 +7,6 @@ import {
   eventMatches,
   exportEvent,
   exportRun,
-  filterEvents,
   firstErrorIndex,
   formatSpan,
   KIND_ORDER,
@@ -48,6 +47,9 @@ const run = [
   ev(5, "error", { message: "Native run failed", status: "failed" }),
 ];
 
+const matching = (kinds: Set<string>, query: string) =>
+  run.filter((event) => eventMatches(event, kinds, query));
+
 describe("filters and counts", () => {
   it("counts by type in the canonical order, unknown types last", () => {
     expect(kindCounts([...run, ev(6, "tool-start"), ev(7, "zzz")])).toEqual([
@@ -63,27 +65,25 @@ describe("filters and counts", () => {
   });
   it("filters by chip and text with folding", () => {
     expect(
-      filterEvents(run, new Set(["error"]), "").map(
+      matching(new Set(["error"]), "").map(
         (e: { sequence: number }) => e.sequence,
       ),
     ).toEqual([5]);
     expect(
-      filterEvents(run, new Set(), "BASH").map(
-        (e: { sequence: number }) => e.sequence,
-      ),
+      matching(new Set(), "BASH").map((e: { sequence: number }) => e.sequence),
     ).toEqual([2, 3]);
     expect(
-      filterEvents(run, new Set(["tool-start"]), "bash").map(
+      matching(new Set(["tool-start"]), "bash").map(
         (e: { sequence: number }) => e.sequence,
       ),
     ).toEqual([2]);
     expect(
-      filterEvents(run, new Set(), "message 4 usage").map(
+      matching(new Set(), "message 4 usage").map(
         (e: { sequence: number }) => e.sequence,
       ),
     ).toEqual([4]);
-    expect(filterEvents(run, new Set(), "nothing like this")).toEqual([]);
-    expect(filterEvents(run, new Set(), "   ")).toHaveLength(5);
+    expect(matching(new Set(), "nothing like this")).toEqual([]);
+    expect(matching(new Set(), "   ")).toHaveLength(5);
     expect(
       eventMatches(ev(9, "usage", { message: "Café" }), new Set(), "cafe"),
     ).toBe(true);
@@ -98,8 +98,8 @@ describe("filters and counts", () => {
       "__proto__",
       "x".repeat(10_000),
     ])
-      expect(() => filterEvents(run, new Set(), query)).not.toThrow();
-    expect(filterEvents(run, new Set(), ".*")).toEqual([]);
+      expect(() => matching(new Set(), query)).not.toThrow();
+    expect(matching(new Set(), ".*")).toEqual([]);
   });
   it("finds the first error by kind or failed status", () => {
     expect(firstErrorIndex(run)).toBe(4);
@@ -263,10 +263,15 @@ describe("comparison", () => {
   });
   it("formats spans", () => {
     expect(formatSpan(null)).toBe("not recorded");
-    expect(formatSpan(340)).toBe("340 ms");
-    expect(formatSpan(1200)).toBe("1.2 s");
-    expect(formatSpan(125000)).toBe("2 min 5 s");
-    expect(formatSpan(-1500)).toBe("-1.5 s");
+    expect(formatSpan(340)).toBe("340ms");
+    expect(formatSpan(1200)).toBe("1.2s");
+    // A span is printed as it rounds: never "1000ms", "60.0s" or "1m 60s".
+    expect(formatSpan(999.7)).toBe("1.0s");
+    expect(formatSpan(59_960)).toBe("1m 00s");
+    expect(formatSpan(119_999)).toBe("2m 00s");
+    expect(formatSpan(3_900_000)).toBe("1h 05m");
+    expect(formatSpan(125000)).toBe("2m 05s");
+    expect(formatSpan(-1500)).toBe("-1.5s");
     expect(formatSpan(Number.NaN)).toBe("not recorded");
   });
 });

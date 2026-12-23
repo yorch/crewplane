@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { controlDirectory } from "./control.ts";
 import {
   describeAdoption,
@@ -30,6 +30,7 @@ import {
   type MigrateOptions,
   migrateControl,
   type Owner,
+  processInfo,
   processOwner,
   registeredSupervisor,
   resolveControlTarget,
@@ -1236,7 +1237,7 @@ it("finishes retiring the source after a crash between publication and retiremen
   expect(existsSync(join(p.control, "identity.json"))).toBe(true);
   expect(
     JSON.parse(readFileSync(join(p.store, "control-binding.json"), "utf8")).id,
-  ).toBeTruthy();
+  ).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 
   const tampered = project();
   tampered.seed();
@@ -1467,4 +1468,55 @@ it("recognizes a real supervisor only when the registry timing and the executabl
     rmSync(file, { force: true });
     child.kill();
   }
+});
+
+it("reads a start time from ps whatever the user's language is", () => {
+  const bin = mkdtempSync(join(tmpdir(), "crewplane-ps-"));
+  scratch.push(bin);
+  // No /proc entry exists for this PID, so the `ps` fallback is used.
+  writeFileSync(
+    join(bin, "ps"),
+    `#!/bin/sh
+case "$2" in
+lstart=) if [ "$LC_ALL" = C ]; then echo "Wed Dec 23 10:00:00 2026"; else echo "mer. 23 déc. 10:00:00 2026"; fi ;;
+*) echo crewplane ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+  vi.stubEnv("LC_ALL", "fr_FR.UTF-8");
+  try {
+    expect(processInfo(2147483647).start).toBe(
+      new Date(2026, 11, 23, 10).getTime(),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("restores halts left aside by a crash between the publishing renames", async () => {
+  const p = project();
+  p.seed(validState(), false);
+  // The crash: the destination was renamed aside, the staged tree not yet in.
+  const prior = `${p.control}.prior-0a1b2c3d`;
+  mkdirSync(join(prior, "commands"), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(prior, "commands", `${uuid(7)}.json`),
+    JSON.stringify({
+      v: 2,
+      action: "pause",
+      all: true,
+      at: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+  const dry = await p.migrate({ dryRun: true });
+  expect(dry.rearmedCommands.map((command) => command.id)).toEqual([uuid(7)]);
+  expect(existsSync(prior)).toBe(true);
+  expect(existsSync(p.control)).toBe(false);
+  const done = await p.migrate();
+  expect(done.status).toBe("migrated");
+  expect(readdirSync(join(p.control, "commands"))).toEqual([`${uuid(7)}.json`]);
+  expect(existsSync(prior)).toBe(false);
 });

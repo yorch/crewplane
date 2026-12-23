@@ -10,15 +10,21 @@ import {
   discoverProject,
   reviewersOf,
   validId,
+  validTaskId,
 } from "../../project.ts";
 import { queueFileName } from "../control-queue.ts";
 import { schedulingFingerprint } from "../scheduling.ts";
 import { type Config, validateConfig } from "../supervisor.ts";
+import { checkAge } from "./dashboard.ts";
 import {
   faultCodes,
   type Liveness,
+  type NudgeSubject,
   type WatchdogInput,
+  type WatchdogNotice,
+  type WatchdogResult,
   type WatchdogSettings,
+  watchdogNote,
 } from "./policy.ts";
 import { checkWatchdog, startWatchdog } from "./service.ts";
 
@@ -136,6 +142,17 @@ const queueState = (
     return "config";
   return null;
 };
+/** Nudges the supervisor consumed but refused or found stale. */
+const droppedNudges = (log: unknown): string[] =>
+  (Array.isArray(log) ? log.slice(-200) : []).flatMap((value) => {
+    const entry = object(value);
+    return entry?.action === "nudge" &&
+      typeof entry.id === "string" &&
+      queueFileName.test(`${entry.id}.json`) &&
+      !["applied", "noop"].includes(entry.outcome as string)
+      ? [entry.id]
+      : [];
+  });
 export async function readHealth(
   control: string,
   now = Date.now(),
@@ -178,6 +195,12 @@ export async function readHealth(
   // `pause --all` holds every lane while the queue still shows work as ready.
   const instanceHeld = state?.instanceHeld === true;
   const coordinatorHeld = instanceHeld || held?.includes(coordinator) === true;
+  const coordinatorRecord = latest.get(coordinator);
+  const coordinatorConfig = object(
+    object(object(config)?.lanes)?.[coordinator],
+  );
+  const runMinutes =
+    coordinatorConfig?.maxRunMinutes ?? object(config)?.maxRunMinutes;
   const pid = pidValue(state?.pid);
   const supervisorAlive = observe(pid);
   let disk: string | null = null;
@@ -234,6 +257,7 @@ export async function readHealth(
       {
         id: value.key,
         lane: value.lane as string,
+        ...(validTaskId(value.taskId) ? { task: value.taskId } : {}),
         state: instanceHeld ? ("hold" as const) : wait,
         since,
         lastProgressAt: progress.length ? Math.max(...progress) : null,
@@ -243,8 +267,8 @@ export async function readHealth(
   // Bounded details prioritize actionable waits, not a benign historical prefix.
   projected.sort(
     (a, b) =>
-      Number(!["eligible", "review", "failed"].includes(a.state)) -
-      Number(!["eligible", "review", "failed"].includes(b.state)),
+      Number(!["eligible", "review"].includes(a.state)) -
+      Number(!["eligible", "review"].includes(b.state)),
   );
   if (
     planningSince !== null &&
@@ -263,6 +287,7 @@ export async function readHealth(
       state: coordinatorHeld ? "hold" : (blocked?.state ?? "eligible"),
       since: planningSince,
       lastProgressAt: planningSince,
+      kind: "planning",
     });
   }
   const oldestReady = instant(attention?.oldestReadyAt);
@@ -278,6 +303,13 @@ export async function readHealth(
       state: coordinatorHeld ? "hold" : (blocked?.state ?? "review"),
       since: oldestReady,
       lastProgressAt: oldestReady,
+      kind: "disposition",
+      ...(validTaskId(attention?.oldestReadyTask)
+        ? { task: attention.oldestReadyTask }
+        : {}),
+      ...(coordinatorRecord?.waitingForEvent === true
+        ? { awaitingReply: true }
+        : {}),
     });
   }
   queue.push(...projected.slice(0, 64 - queue.length));
@@ -376,7 +408,15 @@ export async function readHealth(
       oldestUnhandledAt: coordinatorHeld
         ? null
         : instant(attention?.oldestUnhandledAt),
+      ...(typeof runMinutes === "number" && runMinutes > 0
+        ? { maxRunMs: runMinutes * 60000 }
+        : {}),
+      blocked:
+        coordinatorHeld ||
+        coordinatorRecord?.status === "paused" ||
+        coordinatorConfig?.enabled !== true,
     },
+    droppedNudges: droppedNudges(state?.controlLog),
     availableCapacity,
     lanePauses: instanceHeld
       ? [
@@ -416,28 +456,71 @@ export const settings: WatchdogSettings = {
   maxBackoffMs: 3600000,
   recoveryEnabled: false,
 };
-const noticeText =
-  "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.";
-/** Whether an earlier watchdog nudge is still waiting for the supervisor. */
-async function noticeQueued(directory: string, consumed: unknown) {
+/** How many problems one nudge describes; the board shows any others. */
+const maxDescribed = 5;
+const describe = ({ code, lane, task, kind }: NudgeSubject) => {
+  if (code === "steering-stalled")
+    return "Someone is waiting for you: an open message to you or an operator note has gone unhandled. Read your inbox and answer it";
+  if (kind === "planning")
+    return "Backlog tasks wait for your planning: none is assigned. Assign the next one or say on the board why not";
+  if (kind === "disposition")
+    return `${task ? `Task ${task}` : "A task"} was reported ready and waits for you: request its review or changes, or accept it`;
+  if (code === "review-stalled")
+    return `${task ? `The review of task ${task}` : "A review"}${lane ? ` by agent ${lane}` : ""} is due but does not start or finish`;
+  return `${task ? `Task ${task}` : "Board work"}${lane ? ` for agent ${lane}` : ""} could start, but no run does. Check what it waits for`;
+};
+/**
+ * The note for the coordinator, which cannot read the watchdog's status. The
+ * same problems always give the same text: an equal waiting note is not queued
+ * again. Only validated ids and fixed words go in, so nothing needs escaping.
+ */
+export function nudgeText(about: NudgeSubject[]) {
+  const lines = [
+    ...new Set(
+      about
+        .map(({ code, lane, task, kind }) => ({
+          code,
+          ...(validId(lane) ? { lane } : {}),
+          ...(validTaskId(task) ? { task } : {}),
+          ...(kind ? { kind } : {}),
+        }))
+        .map(describe),
+    ),
+  ].sort();
+  const more = lines.length - maxDescribed;
+  return [
+    watchdogNote,
+    ...lines.slice(0, maxDescribed).map((line) => `${line}.`),
+    ...(more > 0 ? [`${more} more stalled item(s) are on the board.`] : []),
+    "Preserve operator holds, failure pauses, phase gates and runtime budgets.",
+  ].join(" ");
+}
+/** The id of an earlier nudge with this text, still waiting for the supervisor. */
+async function queuedNudge(directory: string, consumed: unknown, note: string) {
   const done = new Set(Array.isArray(consumed) ? consumed : []);
   const files = (await readdir(directory)).filter(
     (name) => queueFileName.test(name) && !done.has(name),
   );
   for (const file of files.slice(0, 1000)) {
     const value = object(await privateJson(join(directory, file), 65536));
-    if (value?.action === "nudge" && value.text === noticeText) return true;
+    if (value?.action === "nudge" && value.text === note)
+      return file.slice(0, -5);
   }
-  return false;
+  return null;
 }
+/**
+ * Writes the notice file and, when the notice names new problems, queues one
+ * nudge for the coordinator. Resolves to the id of the nudge that will tell it
+ * about them, or null when none could be queued.
+ */
 export async function deliverNotice(
   control: string,
-  notice: { key: string; codes: string[] },
-) {
+  notice: WatchdogNotice,
+): Promise<string | null> {
   const codes = [
     ...new Set(notice.codes.filter((code) => faultCodes.has(code))),
   ].sort();
-  if (!codes.length) return;
+  if (!codes.length) return null;
   const safeDirectory = async (path: string) => {
     await durableMkdir(path);
     const st = await lstat(path);
@@ -454,7 +537,8 @@ export async function deliverNotice(
     key: codes.join(","),
     codes,
   });
-  // A notice is a bounded informational wake-up, never a retry, acceptance,
+  if (!notice.nudge?.length) return null;
+  // A nudge is a bounded informational wake-up, never a retry, acceptance,
   // budget increase, service restart, or override of an intentional stop/hold.
   const intent = object(await privateJson(join(control, "desired.json")));
   const state = object(await privateJson(join(control, "state.json")));
@@ -463,20 +547,28 @@ export async function deliverNotice(
     state?.running !== true ||
     typeof state.generation !== "string"
   )
-    return;
+    return null;
   await safeDirectory(control);
   await safeDirectory(join(control, "commands"));
-  // A dead or hung supervisor consumes nothing: one pending nudge is enough.
-  if (await noticeQueued(join(control, "commands"), state.commands)) return;
-  await atomicNotice(join(control, "commands", `${randomUUID()}.json`), {
+  const text = nudgeText(notice.about ?? codes.map((code) => ({ code })));
+  // A hung supervisor consumes nothing: the same nudge need not wait twice.
+  const waiting = await queuedNudge(
+    join(control, "commands"),
+    state.commands,
+    text,
+  );
+  if (waiting) return waiting;
+  const id = randomUUID();
+  await atomicNotice(join(control, "commands", `${id}.json`), {
     action: "nudge",
     generation: state.generation,
     lane: coordinatorOf(
       (await privateJson(join(control, "config.json"))) as Config,
     ),
     at: new Date().toISOString(),
-    text: noticeText,
+    text,
   });
+  return id;
 }
 export async function watchdogMain(
   args = process.argv.slice(2),
@@ -492,8 +584,11 @@ export async function watchdogMain(
   checkControlDirectory(control);
   const directory = join(control, "watchdog");
   if (action === "status") {
+    const latest = object(await privateJson(join(directory, "latest.json")));
     console.log(
-      JSON.stringify(await privateJson(join(directory, "latest.json"))),
+      JSON.stringify(
+        latest && { ...latest, ...checkAge(latest.checkedAt, Date.now()) },
+      ),
     );
     return;
   }
@@ -505,14 +600,52 @@ export async function watchdogMain(
     settings,
     signal: controller.signal,
     readInput: () => readHealth(control),
-    notify: (notice: { key: string; codes: string[] }) =>
-      deliverNotice(control, notice),
+    notify: (notice: WatchdogNotice) => deliverNotice(control, notice),
     requestRecovery: async () => {
       throw Error("Notice-only runner cannot restart supervisor");
     },
   };
-  if (action === "once") await checkWatchdog(options);
-  else await startWatchdog(options);
+  if (action === "once") {
+    const result = await checkWatchdog(options);
+    if (controller.signal.aborted) return;
+    console.log(
+      result
+        ? checkSummary(result)
+        : skippedSummary(
+            object(await privateJson(join(directory, "latest.json"))),
+            Date.now(),
+          ),
+    );
+  } else {
+    console.log(
+      `Watchdog starting: checks every ${settings.intervalMs / 1000} s and reports no fault for the first ${settings.startupGraceMs / 1000} s. Read results with \`crewplane watchdog status\`; stop with Ctrl-C.`,
+    );
+    await startWatchdog(options);
+  }
+}
+/** What one `watchdog once` found, in one line. */
+function checkSummary({ codes, observations, state }: WatchdogResult) {
+  if (codes.length)
+    return `Watchdog check: ${codes.join(", ")}. Details: crewplane watchdog status.`;
+  const idle = observations.find((entry) =>
+    ["intentional-stop", "draining", "desired-unknown"].includes(entry.code),
+  );
+  if (idle)
+    return `Watchdog check: faults are not checked while the supervisor is not meant to be running (${idle.code}).`;
+  const graceLeft =
+    state.startedAt + settings.startupGraceMs - (state.lastCheckAt ?? 0);
+  return graceLeft > 0
+    ? `Watchdog check: still in startup grace, so no fault is reported yet. Run it again in ${Math.ceil(graceLeft / 1000)} s.`
+    : "Watchdog check: nothing to report.";
+}
+/** Why `watchdog once` did not check: the last one is too recent. */
+function skippedSummary(latest: Record<string, unknown> | null, now: number) {
+  const { ageSeconds } = checkAge(latest?.checkedAt, now);
+  const next =
+    typeof latest?.nextCheck === "number"
+      ? Math.max(0, Math.ceil((latest.nextCheck - now) / 1000))
+      : null;
+  return `Watchdog did not check: the last check was ${ageSeconds ?? "?"} s ago and the next is due in ${next ?? "?"} s. Read it with \`crewplane watchdog status\`.`;
 }
 if (import.meta.main)
   watchdogMain().catch((error: unknown) => {

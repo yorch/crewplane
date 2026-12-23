@@ -424,10 +424,11 @@ export async function createTraceStore(
     if (!traceIdPattern.test(id)) throw Error("Invalid run ID");
     return join(root, `${id}.${suffix}`);
   };
+  // Agents can write this directory: O_NONBLOCK, so a FIFO never blocks an open.
   async function read(id: string, suffix: string, max: number) {
     const h = await open(
       path(id, suffix),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     try {
       const s = await h.stat();
@@ -742,9 +743,12 @@ export async function createTraceStore(
                   path(meta.runId, "events.jsonl"),
                   constants.O_APPEND |
                     constants.O_WRONLY |
-                    constants.O_NOFOLLOW,
+                    constants.O_NOFOLLOW |
+                    constants.O_NONBLOCK,
                 );
                 try {
+                  if (!(await h.stat()).isFile())
+                    throw Error("Trace is not a regular file");
                   await h.writeFile(line);
                   await h.sync();
                 } finally {

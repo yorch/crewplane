@@ -3,15 +3,8 @@
 // saved choice before the first paint; this module changes it afterwards and
 // saves it. The attribute is the only thing JavaScript touches: every colour
 // comes from the tokens in theme.css.
-import { readTheme, writeTheme } from "./prefs-core.js";
+import { browserStorage, readTheme, writeTheme } from "./prefs-core.js";
 
-function storage() {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 let current = "system";
 const listeners = new Set();
 
@@ -32,13 +25,13 @@ export function applyTheme(theme) {
 }
 export function setTheme(theme) {
   applyTheme(theme);
-  return writeTheme(storage(), theme);
+  return writeTheme(browserStorage(), theme);
 }
 export function initTheme() {
-  applyTheme(readTheme(storage()));
+  applyTheme(readTheme(browserStorage()));
   // Another tab changing the choice applies here too.
   window.addEventListener("storage", (event) => {
     if (event.key === "crewplane.theme" || event.key === null)
-      applyTheme(readTheme(storage()));
+      applyTheme(readTheme(browserStorage()));
   });
 }

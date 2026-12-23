@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../src/control.ts";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { createTraceStore } from "../src/engine/operational-traces.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
@@ -278,6 +278,35 @@ it("keeps the controls token out of the address bar, history and DOM", async () 
   expect(page.url()).not.toContain(controls.token);
   expect(page.url()).not.toContain(session);
   expect(await page.content()).not.toContain(controls.token);
+  await page.close();
+});
+
+it("asks again when the controls URL is opened while an answer is on its way", async () => {
+  const page = await browser.newPage({
+    viewport: { width: 1200, height: 900 },
+  });
+  let answer = () => {};
+  let asked = 0;
+  await page.route("**/api/controls", async (route) => {
+    asked += 1;
+    if (asked > 1) return route.fallback();
+    await new Promise<void>((done) => {
+      answer = done;
+    });
+    await route.fulfill({ json: { version: 1, enabled: false } });
+  });
+  await page.goto(`${on}#token=${session}`);
+  await page.locator("#loading").waitFor({ state: "hidden", timeout: 15000 });
+  await expect.poll(() => asked).toBe(1);
+  await page.evaluate((token) => {
+    window.location.hash = `#controls=${token}`;
+  }, controls.token);
+  await page.waitForFunction(() => !window.location.hash.includes("controls"));
+  answer();
+  await page
+    .locator(".sidebar-foot")
+    .getByText("Operator controls on")
+    .waitFor();
   await page.close();
 });
 

@@ -21,6 +21,17 @@ export interface InstallTarget {
   identity: { primaryRoot: string; gitCommon: string };
 }
 
+/** Roles come from committed policy, whatever the stored or given JSON says. */
+export const applyPolicyRoles = <T extends object>(
+  value: T,
+  policy: InstallTarget["policy"],
+) => ({
+  ...value,
+  coordinator: policy.coordinator,
+  reviewers: policy.reviewers,
+  reviewerRoles: policy.reviewerRoles,
+});
+
 /**
  * Decode untrusted runtime JSON exactly as `configure` always has: the project
  * supplies root and roles, validateConfig is the only decoder.
@@ -31,13 +42,10 @@ export const decodeConfig = (
   options: { checkBinary?: boolean } = {},
 ) =>
   validateConfig(
-    {
-      ...value,
-      root: target.root,
-      coordinator: target.policy.coordinator,
-      reviewers: target.policy.reviewers,
-      reviewerRoles: target.policy.reviewerRoles,
-    } as unknown as Config,
+    applyPolicyRoles(
+      { ...value, root: target.root },
+      target.policy,
+    ) as unknown as Config,
     options,
   );
 

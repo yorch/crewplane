@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import type { Control } from "./control-policy.ts";
@@ -933,7 +934,9 @@ describe("no supervisor", () => {
         warning: string;
       };
       expect(answer.supervisor).toBe("not-running");
-      expect(answer.warning).toContain("refused as stale by the next start");
+      expect(answer.warning).toContain("refused as out of date");
+      // What to do next, in the terms of the page and the terminal.
+      expect(answer.warning).toContain("Run crewplane start, then send the");
       expect(queued()[0]?.value.generation).toBe("gen-current");
       expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(before);
       expect(readdirSync(dir)).not.toContain("desired.json");
@@ -984,6 +987,22 @@ describe("capability block", () => {
     // The rest of the list is the newest of the others.
     expect(verbs["CP-259"]).toBeDefined();
     expect(verbs["CP-200"]).toBeUndefined();
+  });
+  it("marks a decision of a no-tools run, whose approval ends the review", () => {
+    const records = {
+      "reviewer:a": record({
+        key: "reviewer:a",
+        lane: "reviewer",
+        harness: "pi",
+      }),
+      "builder:CP-101": record({ harness: "claude" }),
+    };
+    const view = controlsView(true, state({ records }) as never, null, {
+      running: true,
+    }) as { lanes: Array<{ lane: string; tasks: object[] }> };
+    const [builder, reviewer] = view.lanes;
+    expect(reviewer?.tasks[0]).toMatchObject({ advisory: true });
+    expect(builder?.tasks[0]).not.toHaveProperty("advisory");
   });
   it("derives per-lane verbs and pins from the persisted state", async () => {
     writeRuntime(
@@ -1100,15 +1119,8 @@ describe("through a real supervisor", () => {
           entries: Array<{ id: string; outcome: string; reason: string }>;
         }
       ).entries;
-    const until = async <T>(check: () => Promise<T | undefined>) => {
-      const deadline = Date.now() + 9000;
-      for (;;) {
-        const value = await check();
-        if (value !== undefined) return value;
-        if (Date.now() > deadline) throw new Error("supervisor did not answer");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-    };
+    const until = <T>(check: () => Promise<T | undefined>) =>
+      poll(check, 9000, "supervisor did not answer", 50);
     try {
       const generation = await until(async () => {
         const current = JSON.parse(
@@ -1121,7 +1133,7 @@ describe("through a real supervisor", () => {
           ? current.generation
           : undefined;
       });
-      expect(generation).toBeTruthy();
+      expect(generation).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
       const rev = (
         (await (await read("/api/controls")).json()) as {
           lanes: Array<{ lane: string; rev: number }>;
@@ -1530,17 +1542,8 @@ describe("through a real supervisor, after the fact", () => {
     confirmedStoppedAt: new Date().toISOString(),
     lanes: { coordinator: { enabled: false }, builder: lane() },
   });
-  const until = async <T>(
-    check: () => T | undefined | Promise<T | undefined>,
-  ) => {
-    const deadline = Date.now() + 9000;
-    for (;;) {
-      const value = await check();
-      if (value !== undefined) return value;
-      if (Date.now() > deadline) throw new Error("supervisor did not answer");
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-  };
+  const until = <T>(check: () => T | undefined | Promise<T | undefined>) =>
+    poll(check, 9000, "supervisor did not answer", 40);
   const persisted = () =>
     JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
       generation?: string;

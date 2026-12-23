@@ -195,6 +195,19 @@ function shorten(label) {
   return text.length > 18 ? `${text.slice(0, 17)}…` : text;
 }
 
+const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+/** What is not in the picture, in words; nothing is said about a zero. */
+const leftOut = (rows) =>
+  rows
+    .map(([label, nodes, edges]) => {
+      const parts = [
+        nodes ? counted(nodes, "node", "nodes") : "",
+        edges ? counted(edges, "relationship", "relationships") : "",
+      ].filter(Boolean);
+      return parts.length ? `${label}: ${parts.join(", ")}.` : "";
+    })
+    .filter(Boolean)
+    .join(" ");
 /** Render only the supplied bounded graph projection. Selection IDs are opaque. */
 export function renderGraph(document, host, initialSnapshot, options = {}) {
   const formatTime = options.formatTime ?? ((value) => String(value));
@@ -215,10 +228,7 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
     return element;
   };
   const title = make("h2");
-  const legend = make(
-    "p",
-    "Arrows run from source to target. Dependency and communication views use explicit supplied relationships only.",
-  );
+  const legend = make("p", "Arrows run from source to target.");
   legend.className = "relay-graph-legend";
   const controls = make("div");
   controls.className = "relay-graph-controls";
@@ -572,6 +582,15 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
         focusButtons.delete(id);
       }
     syncOrder(nodesHost, nodeOrder);
+    // Somebody without a node is still a sender or recipient by name; a task
+    // without one is worth saying, because something waits for it.
+    const nameOf = (id) =>
+      known.get(id)?.label ??
+      (next.view === "dependencies"
+        ? `${id} (not in this graph)`
+        : id === "all"
+          ? "everyone"
+          : id);
     const edges = suppliedEdges.filter(
       (edge) =>
         (next.view === "dependencies"
@@ -590,7 +609,7 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
           row.append(document.createElement("td"));
         edgeElements.set(edge.id, row);
       }
-      row.children[0].textContent = `${known.get(edge.from)?.label ?? `[Missing reference: ${edge.from}]`} → ${known.get(edge.to)?.label ?? `[Missing reference: ${edge.to}]`}`;
+      row.children[0].textContent = `${nameOf(edge.from)} → ${nameOf(edge.to)}`;
       row.children[1].textContent = `${edge.kind}: ${edge.label} · ${edge.unanswered ? "unanswered" : "not marked unanswered"}${edge.at ? ` · Recorded: ${formatTime(edge.at)}` : ""}`;
       const cell = row.children[2];
       if (edge.threadId !== null) {
@@ -623,7 +642,31 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       (edge) => !known.has(edge.from) || !known.has(edge.to),
     ).length;
     const summaryText = `${visible.length} nodes, ${edges.length} relationships${visible.length === 0 ? ". No matching nodes" : ""}`;
-    const detailText = `Archived/hidden upstream: ${next.hidden.nodes} nodes, ${next.hidden.edges} edges. Truncated: ${(next.truncated?.nodes ?? 0) + Math.max(0, next.nodes.length - 50)} nodes, ${(next.truncated?.edges ?? 0) + Math.max(0, next.edges.length - 100)} edges. Filtered/view hidden: ${suppliedNodes.length - visible.length} nodes, ${suppliedEdges.length - edges.length} edges. Missing-reference relationships: ${missing}.`;
+    const detailText = leftOut([
+      [
+        "Left out as accepted or archived",
+        next.hidden.nodes,
+        next.hidden.edges,
+      ],
+      // A page of a large graph says so itself, above the diagram.
+      ...(next.scale
+        ? []
+        : [
+            [
+              "Not drawn because there are too many",
+              (next.truncated?.nodes ?? 0) +
+                Math.max(0, next.nodes.length - 50),
+              (next.truncated?.edges ?? 0) +
+                Math.max(0, next.edges.length - 100),
+            ],
+          ]),
+      [
+        "Hidden by the filters above",
+        suppliedNodes.length - visible.length,
+        suppliedEdges.length - edges.length,
+      ],
+      ["Lead to a name that has no node here", 0, missing],
+    ]);
     // Assign only on change so polling never re-announces the live region.
     if (summary.textContent !== summaryText) summary.textContent = summaryText;
     if (detail.textContent !== detailText) detail.textContent = detailText;

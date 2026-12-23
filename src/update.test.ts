@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -61,8 +60,6 @@ const machO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe]);
 const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const payloadFor = (os: "linux" | "macos", text = `fake ${patch}`) =>
   Buffer.concat([os === "linux" ? elf : machO, Buffer.from(`\n${text}\n`)]);
-const sha256 = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 type Release = {
   tag: string;
@@ -128,7 +125,7 @@ beforeEach(() => {
   release = {
     tag: patch,
     bytes,
-    checksum: sha256(bytes),
+    checksum: sha256Hex(bytes),
     apiBody: JSON.stringify({ tag_name: `v${patch}` }),
   };
 });
@@ -190,7 +187,10 @@ describe("release metadata", () => {
     expect(() =>
       expectedDigest(`${hash}  crewplane-x\n`, "crewplane-y"),
     ).toThrow();
-    assert.equal(sha256Hex(Buffer.from("x")), sha256(Buffer.from("x")));
+    assert.equal(
+      sha256Hex(Buffer.from("x")),
+      "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    );
   });
 
   it("recognizes platform executable headers", () => {
@@ -274,6 +274,9 @@ describe("release metadata", () => {
     const install = (version: string, mode = 0o755) => {
       const path = retainedReleasePath(version, env);
       mkdirSync(join(directory, "releases", version), { recursive: true });
+      // Modes are set explicitly: a group-writable umask must not change them.
+      chmodSync(join(directory, "releases"), 0o755);
+      chmodSync(join(directory, "releases", version), 0o755);
       writeFileSync(path, `#!/bin/sh\necho ${version}\n`, { mode });
       chmodSync(path, mode);
       return path;
@@ -503,7 +506,10 @@ describe("update runs", () => {
     const env = environment(join(directory, "cache"));
     const retained = retainedReleasePath("0.2.0", env);
     mkdirSync(join(retained, ".."), { recursive: true });
-    writeFileSync(retained, `${fakeRelease("0.2.0")}# kept\n`, { mode: 0o755 });
+    chmodSync(join(retained, "..", ".."), 0o755);
+    chmodSync(join(retained, ".."), 0o755);
+    writeFileSync(retained, `${fakeRelease("0.2.0")}# kept\n`);
+    chmodSync(retained, 0o755);
     const outcome = await runUpdate({
       current: "0.2.0",
       environment: env,
@@ -560,6 +566,38 @@ describe("update runs", () => {
     );
   });
 
+  it("clears an earlier automatic failure after an explicit update", async () => {
+    const directory = temporary();
+    const target = join(directory, "crewplane");
+    writeFileSync(target, fakeRelease("0.2.0"), { mode: 0o755 });
+    const env = environment(join(directory, "cache"));
+    const cacheFile = updateCachePath(env);
+    mkdirSync(join(cacheFile, ".."), { recursive: true });
+    writeFileSync(
+      cacheFile,
+      JSON.stringify({ version: 1, latest: "0.2.0", error: "fetch failed" }),
+    );
+    const now = new Date("2026-03-01T00:00:00.000Z");
+    const outcome = await runUpdate({
+      current: "0.2.0",
+      environment: env,
+      releaseMarked: true,
+      runVersion: async () => patch,
+      execPath: target,
+      platform: process.platform,
+      arch: process.arch,
+      now,
+    });
+    expect(outcome.status).toBe("updated");
+    assert.deepEqual(await readUpdateCache(cacheFile), {
+      version: 1,
+      target,
+      lastAttemptAt: now.toISOString(),
+      latest: patch,
+      updatedAt: now.toISOString(),
+    });
+  });
+
   it("refuses a checksum mismatch and keeps the current binary", async () => {
     release.checksum = "b".repeat(64);
     const directory = temporary();
@@ -582,7 +620,7 @@ describe("update runs", () => {
 
   it("refuses an asset that is not a platform executable", async () => {
     release.bytes = Buffer.from("<html>not a binary</html>");
-    release.checksum = sha256(release.bytes);
+    release.checksum = sha256Hex(release.bytes);
     const directory = temporary();
     await assert.rejects(
       runUpdate({
@@ -635,7 +673,7 @@ describe("update runs", () => {
       updateCachePath({ CREWPLANE_CACHE_DIR: cacheDirectory }),
     );
     expect(record.latest).toBe(patch);
-    expect(record.updatedAt).toBeDefined();
+    expect(record.updatedAt).toBe(record.lastAttemptAt);
     assert.equal(record.error, undefined);
 
     writeFileSync(target, fakeRelease("0.2.0"), { mode: 0o755 });

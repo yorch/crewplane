@@ -357,6 +357,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --version)
       [ "$#" -ge 2 ] || die "--version requires a value"
+      case "$2" in -*) die "--version requires a value, not the option $2" ;; esac
       version=$2
       pinned=1
       shift 2
@@ -368,6 +369,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --dir | --prefix)
       [ "$#" -ge 2 ] || die "$1 requires a value"
+      case "$2" in -*) die "$1 requires a value, not the option $2" ;; esac
       dir=$2
       shift 2
       ;;

@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { snapshot } from "../board.ts";
 import { sha256Json } from "../hash.ts";
 import { publishJson } from "../io.ts";
-import { probeProcess } from "../liveness.ts";
-import { ownPidHint } from "../process-lock.ts";
+import { probeOwner } from "../liveness.ts";
+import { escapeJsonText } from "../migrate.ts";
+import { readPrivateJson } from "../private-json.ts";
+import {
+  lockOwner,
+  ownPidHint,
+  publishLock,
+  sweepOrphans,
+} from "../process-lock.ts";
 import { coordinatorOf } from "../project.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import { monitorStatus } from "./read-model.ts";
 
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
@@ -127,14 +127,6 @@ export function summarize(data: Snapshot, settings: Settings, now: Date) {
   };
 }
 
-async function json<T>(path: string): Promise<T | null> {
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as T;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
 const atomic = (path: string, data: unknown) => publishJson(path, data);
 // A torn or empty lock file is never guessed at; the operator must inspect it.
 async function lockJson<T>(path: string): Promise<T | null> {
@@ -144,75 +136,74 @@ async function lockJson<T>(path: string): Promise<T | null> {
   // guessed at.
   const deadline = Date.now() + 3000;
   for (;;) {
-    try {
-      return await json<T>(path);
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      const info = await stat(path).catch(() => null);
-      if (info === null) return null;
-      const young = Date.now() - info.mtimeMs < 2000;
-      if (young && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-        continue;
-      }
-      break;
-    }
+    const read = readPrivateJson(path);
+    if (read.kind === "absent") return null;
+    if (read.kind === "value") return read.value as T;
+    const info = await lstat(path).catch(() => null);
+    if (info === null) return null;
+    if (Date.now() - info.mtimeMs >= 2000 || Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error("Invalid watcher lock; inspect it manually");
+  throw invalidLock(path);
 }
-// A corrupt observation is replaced by the next poll rather than killing it.
-async function readObservation(path: string): Promise<Observation | null> {
-  try {
-    return await json<Observation>(path);
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
+const invalidLock = (path: string) =>
+  new Error(
+    `Invalid watcher lock; inspect it manually: ${path} does not say which process owns it. If no Crewplane process uses this directory, remove the file and retry`,
+  );
+// Agents can write the store: an observation that is corrupt or not a regular
+// file is replaced by the next poll rather than killing or blocking it.
+function readObservation(path: string): Observation | null {
+  const read = readPrivateJson(path);
+  return read.kind === "value" ? (read.value as Observation | null) : null;
 }
+interface LockOwner {
+  pid: number;
+  token: string;
+  identity?: unknown;
+}
+/** An older release's lock cannot tell its owner from a later process. */
+const pidOnlyHint = (owner: LockOwner, path: string) =>
+  typeof owner.identity === "string"
+    ? ""
+    : `; the lock records only that PID, so after a crash or restart it may belong to another program. Check it with \`ps -o lstart,command -p ${owner.pid}\`: only if it is not Crewplane, remove ${path} and retry`;
 export async function acquire(directory: string) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, "watcher.lock");
-  const token = randomUUID();
+  const owner = lockOwner();
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await writeFile(path, JSON.stringify({ pid: process.pid, token }), {
-        flag: "wx",
-        mode: 0o600,
-        flush: true,
-      });
+      await publishLock(path, owner);
       return async () => {
         const lock = await lockJson<{ token: string }>(path);
-        if (lock?.token === token) await unlink(path);
+        if (lock?.token === owner.token) await unlink(path);
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const lock = await lockJson<{ pid: number; token: string }>(path);
+      const lock = await lockJson<LockOwner>(path);
       if (!lock) continue;
       if (!Number.isInteger(lock.pid) || lock.pid < 1 || !lock.token)
-        throw new Error("Invalid watcher lock; inspect it manually");
+        throw invalidLock(path);
       // Serialize stale-owner recovery so two starters cannot remove a new owner's lock.
       const recovery = join(directory, "recovery.lock");
       try {
-        await writeFile(recovery, String(process.pid), {
-          flag: "wx",
-          mode: 0o600,
-        });
+        await publishLock(recovery, owner);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EEXIST")
           throw new Error(
-            "Watcher recovery is in progress or was interrupted; inspect recovery.lock manually",
+            `Watcher recovery is in progress or was interrupted; inspect recovery.lock manually: if no Crewplane process uses this directory, remove ${recovery} and retry`,
           );
         throw e;
       }
       try {
-        const current = await lockJson<{ pid: number; token: string }>(path);
+        const current = await lockJson<LockOwner>(path);
         if (current?.token !== lock.token) continue;
-        if (probeProcess(current.pid) !== "dead")
+        if (probeOwner(current) !== "dead")
           throw new Error(
-            `Watcher already owns this store (PID ${current.pid})${ownPidHint(current.pid, path)}`,
+            `Watcher already owns this store (PID ${current.pid})${ownPidHint(current.pid, path) || pidOnlyHint(current, path)}`,
           );
         // Never reclaim a live owner on a heartbeat timeout.
         await unlink(path);
+        await sweepOrphans(path);
       } finally {
         await unlink(recovery);
       }
@@ -231,7 +222,7 @@ export async function poll(
   running = true,
 ) {
   const path = join(directory, "latest.json");
-  const previous = await readObservation(path);
+  const previous = readObservation(path);
   const summary = summarize(await snapshot(root), settings, now);
   const checkedAt = now.toISOString();
   const changed =
@@ -273,6 +264,10 @@ export async function poll(
   return { observation, changed };
 }
 
+/** Board text reaches the terminal here: no C1 or bidirectional characters. */
+const printJson = (value: unknown, indent?: number) =>
+  console.log(escapeJsonText(JSON.stringify(value, null, indent)));
+
 export async function run(
   root: string,
   directory: string,
@@ -288,14 +283,12 @@ export async function run(
         const result = await poll(root, directory, settings, new Date(), !once);
         last = result.observation;
         if (result.changed)
-          console.log(
-            JSON.stringify({
-              at: last.checkedAt,
-              messages: last.messageCount,
-              activeTasks: last.activeTasks,
-              alerts: last.alerts,
-            }),
-          );
+          printJson({
+            at: last.checkedAt,
+            messages: last.messageCount,
+            activeTasks: last.activeTasks,
+            alerts: last.alerts,
+          });
       } catch (cause) {
         // Retain the last successful snapshot, but never present it as current.
         if (!last)
@@ -369,29 +362,27 @@ export async function monitorMain(
   };
   const directory = join(ctx.store, "monitor");
   if (status) {
-    const current = await readObservation(join(directory, "latest.json"));
-    console.log(
-      JSON.stringify(
-        {
-          health: (await monitorStatus(ctx.store)).state,
-          pid: current?.pid ?? null,
-          checkedAt: current?.checkedAt ?? null,
-          lastChangedAt: current?.lastChangedAt ?? null,
-          messageCount: current?.messageCount ?? 0,
-          unansweredCount: current?.unansweredCount ?? 0,
-          activeTasks: current?.activeTasks ?? [],
-          alerts: current?.alerts ?? [],
-          error: current?.error ?? null,
-        },
-        null,
-        2,
-      ),
+    const current = readObservation(join(directory, "latest.json"));
+    printJson(
+      {
+        health: (await monitorStatus(ctx.store)).state,
+        pid: current?.pid ?? null,
+        checkedAt: current?.checkedAt ?? null,
+        lastChangedAt: current?.lastChangedAt ?? null,
+        messageCount: current?.messageCount ?? 0,
+        unansweredCount: current?.unansweredCount ?? 0,
+        activeTasks: current?.activeTasks ?? [],
+        alerts: current?.alerts ?? [],
+        error: current?.error ?? null,
+      },
+      2,
     );
   } else {
     const controller = new AbortController();
     for (const s of ["SIGINT", "SIGTERM"] as const)
       process.once(s, () => controller.abort());
-    console.log(
+    // Stdout carries only JSON.
+    console.error(
       `${once ? "Checking coordination once" : `Watching coordination every ${settings.intervalSeconds}s`}; PID ${process.pid}; ${directory}`,
     );
     await run(ctx.projectRoot, directory, settings, once, controller.signal);

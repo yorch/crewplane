@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../src/control.ts";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { processIdentity, recordOwnedRun } from "../src/run-ownership.ts";
 
@@ -172,6 +172,10 @@ it("offers the controls on a page opened while the board cannot be read", async 
     await expect
       .poll(() => page.locator("#error").textContent(), slow)
       .toContain("tasks and messages are not shown");
+    // The dashboard answers; only the board cannot be read.
+    expect(await page.locator("#connection").textContent()).toBe(
+      "Board unreadable",
+    );
     // Nothing is known about tasks, so no count claims that there are none.
     expect(await page.locator("#metrics").textContent()).toContain(
       "–Tracked tasks",

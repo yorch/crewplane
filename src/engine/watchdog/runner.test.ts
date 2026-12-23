@@ -56,7 +56,7 @@ it("projects private health without raw notices, tolerates missing config and ch
       settings,
       signal: new AbortController().signal,
       readInput: async () => input,
-      notify: async () => {},
+      notify: async () => null,
       requestRecovery: async () => {
         recoveryCalls++;
       },
@@ -485,9 +485,14 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
         env,
         encoding: "utf8",
       });
+    // Status adds staleness; a record without a check time counts as stale.
+    const unchecked = { stale: true, ageSeconds: null };
     const shared = run({ ...environment, CREWPLANE_STATE_DIR: sharedBase });
     expect(shared.status).toBe(0);
-    expect(JSON.parse(shared.stdout)).toEqual({ source: "git-common" });
+    expect(JSON.parse(shared.stdout)).toEqual({
+      source: "git-common",
+      ...unchecked,
+    });
     const explicit = run({
       ...environment,
       CREWPLANE_STATE_DIR: overrideBase,
@@ -495,6 +500,7 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
     expect(explicit.status).toBe(0);
     expect(JSON.parse(explicit.stdout)).toEqual({
       source: "explicit-override",
+      ...unchecked,
     });
     // The board location override never redirects control state.
     const board = run({
@@ -502,7 +508,10 @@ it("resolves CLI health from the shared Git common directory or explicit absolut
       CREWPLANE_STATE_DIR: sharedBase,
       CREWPLANE_COORD_DIR: join(root, "attacker-store"),
     });
-    expect(JSON.parse(board.stdout)).toEqual({ source: "git-common" });
+    expect(JSON.parse(board.stdout)).toEqual({
+      source: "git-common",
+      ...unchecked,
+    });
     const invalid = run({
       ...environment,
       CREWPLANE_STATE_DIR: "relative-state",
@@ -528,6 +537,7 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
     await deliverNotice(store, {
       key: "PRIVATE_SENTINEL",
       codes: ["eligible-stalled", "PRIVATE_SENTINEL"],
+      nudge: ["new"],
     });
     expect(
       await readFile(join(store, "watchdog/notice.json"), "utf8"),
@@ -543,7 +553,14 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
       JSON.stringify({ running: true, generation: "test-generation" }),
       { mode: 0o600 },
     );
+    // Without a new problem only the notice file is written.
     await deliverNotice(store, { key: "ignored", codes: ["eligible-stalled"] });
+    await expect(readdir(join(store, "commands"))).rejects.toThrow();
+    await deliverNotice(store, {
+      key: "ignored",
+      codes: ["eligible-stalled"],
+      nudge: ["new"],
+    });
     const files = await readdir(join(store, "commands"));
     expect(files).toHaveLength(1);
     const command = JSON.parse(
@@ -555,7 +572,11 @@ it("delivers only safe fault metadata and a bounded nudge, respects intentional 
     await mkdir(join(store, "outside"));
     await symlink(join(store, "outside"), join(store, "commands"));
     await expect(
-      deliverNotice(store, { key: "ignored", codes: ["eligible-stalled"] }),
+      deliverNotice(store, {
+        key: "ignored",
+        codes: ["eligible-stalled"],
+        nudge: ["new"],
+      }),
     ).rejects.toThrow("Unsafe");
     expect(await readdir(join(store, "outside"))).toEqual([]);
   } finally {
@@ -632,6 +653,7 @@ it("projects schedule overflow as configuration blocked while retaining real com
     expect(complete.queue).toEqual([
       {
         id: "B:overflow",
+        task: "CP-06",
         lane: "B",
         state: "config",
         since: 0,
@@ -891,15 +913,303 @@ it("does not queue another nudge while its last one is still pending", async () 
       await writeFile(join(store, name), JSON.stringify(value), {
         mode: 0o600,
       });
-    const notice = { key: "k", codes: ["supervisor-dead"] };
-    await deliverNotice(store, notice);
-    await deliverNotice(store, notice);
+    const notice = { key: "k", codes: ["eligible-stalled"], nudge: ["new"] };
+    const id = await deliverNotice(store, notice);
+    expect(await deliverNotice(store, notice)).toBe(id);
     const commands = join(store, "commands");
     const files = await readdir(commands);
     expect(files).toHaveLength(1);
     await rm(join(commands, String(files[0])));
     await deliverNotice(store, notice);
     expect(await readdir(commands)).toHaveLength(1);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("names each nudged problem with its task and agent, in the same words every time", async () => {
+  const { deliverNotice, nudgeText } = await import("./runner.ts");
+  const { readdir } = await import("node:fs/promises");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-text-"));
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  const row = (lane: string, taskId: string) => ({
+    key: `${lane}:${taskId}`,
+    lane,
+    taskId,
+    status: "eligible",
+    reason: "ELIGIBLE",
+    components: { enqueue: 0 },
+  });
+  const texts = async () => {
+    const commands = join(store, "commands");
+    const values = await Promise.all(
+      (await readdir(commands)).map(async (file) =>
+        JSON.parse(await readFile(join(commands, file), "utf8")),
+      ),
+    );
+    return values.map((value) => String(value.text));
+  };
+  const check = async (queue: unknown[], ready: object = {}) => {
+    await put("state.json", {
+      pid: process.pid,
+      running: true,
+      generation: "g",
+      checkedAt: new Date(900000).toISOString(),
+      held: [],
+      records: {},
+      scheduling: { maxParallel: 4 },
+      queue: { version: 1, queue },
+      attention: {
+        oldestUnhandledAt: null,
+        planningSince: null,
+        backlog: 0,
+        oldestReadyAt: null,
+        ...ready,
+      },
+    });
+    const { notice } = evaluateWatchdog(
+      await readHealth(store, 900000, () => "alive"),
+      null,
+      { ...settings, startupGraceMs: 0 },
+    );
+    if (!notice) throw Error("expected a notice");
+    return await deliverNotice(store, notice);
+  };
+  try {
+    await put("desired.json", { desiredRunning: true });
+    await put("config.json", {
+      lanes: { coordinator: { enabled: true } },
+      reviewers: ["checker"],
+    });
+    const ready = { oldestReadyAt: 0, oldestReadyTask: "CP-3" };
+    const rows = [row("builder", "CP-1"), row("checker", "CP-2")];
+    const first = await check(rows, ready);
+    const [text = ""] = await texts();
+    expect(text).toContain("Task CP-1 for agent builder could start");
+    expect(text).toContain("review of task CP-2 by agent checker is due");
+    expect(text).toContain("Task CP-3 was reported ready and waits for you");
+    expect(text).not.toContain("watchdog status");
+    // The order in which problems are found does not matter.
+    expect(await check([...rows].reverse(), ready)).toBe(first);
+    // Another problem is not hidden behind the note that already waits.
+    await check([row("builder", "CP-9")]);
+    expect((await texts()).filter((t) => t.includes("CP-9"))).toHaveLength(1);
+    expect(await texts()).toHaveLength(2);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+  // Bounded, and nothing but valid ids is ever repeated.
+  const many = Array.from({ length: 64 }, (_, i) => ({
+    code: "eligible-stalled",
+    lane: `lane${"x".repeat(59)}`,
+    task: `T-${i}${"x".repeat(90)}`,
+  }));
+  expect(nudgeText(many).length).toBeLessThan(2000);
+  expect(nudgeText(many)).toContain("59 more stalled item(s)");
+  expect(
+    nudgeText([
+      { code: "review-stalled", lane: "PRIVATE lane\n", task: "PRIVATE;task" },
+    ]),
+  ).not.toContain("PRIVATE");
+});
+
+it("says what `watchdog once` found, or why it did not check", async () => {
+  const { watchdogMain } = await import("./runner.ts");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-once-"));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const once = async () => {
+    log.mockClear();
+    await watchdogMain(["once"], { control: store });
+    return log.mock.calls.map(([line]) => String(line));
+  };
+  try {
+    await writeFile(
+      join(store, "desired.json"),
+      JSON.stringify({ desiredRunning: true }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringMatching(/still in startup grace.*again in 180 s/),
+    ]);
+    expect(await once()).toEqual([
+      expect.stringMatching(
+        /did not check: the last check was \d+ s ago and the next is due in \d+ s/,
+      ),
+    ]);
+    // Past the grace, with nothing published by a supervisor.
+    const earlier = Date.now() - 600_000;
+    await writeFile(
+      join(store, "watchdog/latest.json"),
+      JSON.stringify({
+        state: {
+          version: 1,
+          startedAt: earlier,
+          lastCheckAt: earlier,
+          nextCheckAt: earlier + 180000,
+          lastNoticeAt: null,
+          lastNoticeKey: null,
+          restartAttempts: 0,
+          lastRecoveryAt: null,
+        },
+      }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringContaining("Watchdog check: supervisor-unknown."),
+    ]);
+    await rm(join(store, "watchdog/latest.json"));
+    await writeFile(
+      join(store, "desired.json"),
+      JSON.stringify({ desiredRunning: false }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringContaining("not meant to be running (intentional-stop)"),
+    ]);
+  } finally {
+    log.mockRestore();
+    await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("runs the coordinator once for a fault that stays 6 hours, and never for one only the operator can fix", async () => {
+  const { deliverNotice } = await import("./runner.ts");
+  const { readdir } = await import("node:fs/promises");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-6h-"));
+  const iso = (at: number) => new Date(at).toISOString();
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  let now = 86_400_000;
+  const began = now;
+  const paused = (lane: string) => ({
+    lane,
+    status: "paused",
+    pauseKind: "failure",
+    startedAt: iso(began - 60000),
+    finishedAt: iso(began),
+  });
+  const row = (task: string) => ({
+    key: `builder:${task}`,
+    lane: "builder",
+    taskId: task,
+    status: "eligible",
+    reason: "ELIGIBLE",
+    components: { enqueue: began },
+  });
+  const nudges: number[] = [];
+  const consumed: Array<Record<string, string>> = [];
+  /** One supervisor scan and one watchdog check, every 3 minutes. */
+  const hours = async (
+    count: number,
+    records: Record<string, unknown>,
+    queue: unknown[],
+    outcome = "applied",
+  ) => {
+    for (const end = now + count * 3_600_000; now < end; now += 180000) {
+      const commands = join(store, "commands");
+      for (const file of await readdir(commands).catch(() => [])) {
+        nudges.push(now);
+        consumed.push({ id: file.slice(0, -5), action: "nudge", outcome });
+        await rm(join(commands, file));
+      }
+      await put("state.json", {
+        pid: process.pid,
+        running: true,
+        generation: "g",
+        checkedAt: iso(now),
+        held: [],
+        commands: consumed.map((entry) => `${entry.id}.json`),
+        controlLog: consumed,
+        scheduling: { maxParallel: 2 },
+        records,
+        queue: { version: 1, queue },
+        attention: {
+          oldestUnhandledAt: null,
+          planningSince: null,
+          backlog: 0,
+          oldestReadyAt: null,
+        },
+      });
+      await checkWatchdog({
+        directory: join(store, "watchdog"),
+        settings,
+        readInput: () => readHealth(store, now, () => "alive"),
+        notify: (notice) => deliverNotice(store, notice),
+        requestRecovery: async () => {},
+        signal: new AbortController().signal,
+        clock: { now: () => now, sleep: async () => {} },
+      });
+    }
+  };
+  try {
+    await put("desired.json", { desiredRunning: true });
+    await put("config.json", { lanes: { coordinator: { enabled: true } } });
+    await hours(2, { b: paused("builder") }, []);
+    expect(nudges).toEqual([]);
+    const latest = JSON.parse(
+      await readFile(join(store, "watchdog/latest.json"), "utf8"),
+    );
+    expect(latest.codes).toEqual(["pause-failure"]);
+    expect(
+      JSON.parse(await readFile(join(store, "watchdog/notice.json"), "utf8"))
+        .codes,
+    ).toEqual(["pause-failure"]);
+    // Work that could start but does not: one nudge, then silence.
+    await hours(6, { b: paused("other") }, [row("CP-1")]);
+    expect(nudges).toHaveLength(1);
+    // A second lane failing is the operator's; a second stalled task is not.
+    await hours(1, { b: paused("other"), c: paused("third") }, [row("CP-1")]);
+    expect(nudges).toHaveLength(1);
+    // Turned down by the supervisor, so sent again, until it is applied.
+    await hours(0.5, {}, [row("CP-1"), row("CP-2")], "stale");
+    const turnedDown = nudges.length;
+    expect(turnedDown).toBeGreaterThan(1);
+    await hours(1, {}, [row("CP-1"), row("CP-2")]);
+    expect(nudges.length - turnedDown).toBeLessThanOrEqual(1);
+    // The paused coordinator is not nudged; it is once it can run again.
+    const before = nudges.length;
+    const queue = [row("CP-1"), row("CP-2"), row("CP-3")];
+    await hours(1, { a: paused("coordinator") }, queue);
+    expect(nudges).toHaveLength(before);
+    await hours(1, {}, queue);
+    expect(nudges).toHaveLength(before + 1);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+}, 90000);
+
+it("reads the coordinator's own time budget and whether a nudge can reach it", async () => {
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-budget-"));
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  const coordinator = async (lane: unknown, state: object = {}) => {
+    await put("config.json", {
+      maxRunMinutes: 45,
+      lanes: { coordinator: lane },
+    });
+    await put("state.json", { held: [], records: {}, ...state });
+    return (await readHealth(store, 900000)).coordinator;
+  };
+  try {
+    expect(await coordinator({ enabled: true })).toMatchObject({
+      maxRunMs: 2_700_000,
+      blocked: false,
+    });
+    expect(
+      await coordinator({ enabled: true, maxRunMinutes: 20 }),
+    ).toMatchObject({ maxRunMs: 1_200_000 });
+    expect(await coordinator({ enabled: false })).toMatchObject({
+      blocked: true,
+    });
+    for (const state of [
+      { held: ["coordinator"] },
+      { instanceHeld: true },
+      { records: { c: { lane: "coordinator", status: "paused" } } },
+    ])
+      expect(await coordinator({ enabled: true }, state)).toMatchObject({
+        blocked: true,
+      });
   } finally {
     await rm(store, { recursive: true, force: true });
   }

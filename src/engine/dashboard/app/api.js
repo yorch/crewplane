@@ -234,8 +234,18 @@ export function applySnapshot(next, { stream = false } = {}) {
   $("error").hidden = true;
   return true;
 }
-export function showDisconnected(message, retry = "every 5s") {
-  setConnection("disconnected", "Disconnected");
+/**
+ * No current snapshot. `answered` says the server itself reported it: when only
+ * the board cannot be read, the dashboard is connected and says so.
+ */
+export function showDisconnected(
+  message,
+  retry = "every 5s",
+  { answered = false } = {},
+) {
+  if (answered && store.data?.boardUnavailable)
+    setConnection("partial", "Board unreadable");
+  else setConnection("disconnected", "Disconnected");
   refreshRelativeTimes();
   // A missing or old session never becomes valid by itself.
   const expired = message === readErrorMessage(401);
@@ -282,7 +292,9 @@ export async function refresh({ signal } = {}) {
         } catch {
           // The banner below still says what is wrong.
         }
-      showDisconnected(failureText(error));
+      showDisconnected(failureText(error), undefined, {
+        answered: Boolean(error?.supervision),
+      });
     }
     return;
   } finally {

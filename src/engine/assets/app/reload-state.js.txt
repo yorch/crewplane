@@ -5,6 +5,7 @@
 // before then.
 
 import { readUiState, restoresPosition, writeUiState } from "./persist.js";
+import { browserStorage } from "./prefs-core.js";
 import { routeScrollKey } from "./route.js";
 import { store } from "./store.js";
 
@@ -13,13 +14,6 @@ let late = null;
 let lateOpen = new Set();
 let lateOpenTries = 0;
 
-function storage() {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
 function navigationType() {
   try {
     return performance.getEntriesByType("navigation")[0]?.type;
@@ -41,7 +35,7 @@ export function captureReloadState() {
   return { view: store.route.view, scroll, panes, open };
 }
 function save() {
-  const target = storage();
+  const target = browserStorage("sessionStorage");
   if (target && store.data) writeUiState(target, captureReloadState());
 }
 
@@ -51,7 +45,7 @@ function save() {
  * and remembers what to restore once the first render exists.
  */
 export function startReloadPersistence() {
-  const target = storage();
+  const target = browserStorage("sessionStorage");
   if (target && restoresPosition(navigationType())) {
     const saved = readUiState(target);
     if (saved) {

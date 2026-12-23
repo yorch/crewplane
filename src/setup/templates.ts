@@ -16,14 +16,6 @@ export type Template = (typeof templates)[number];
 export const isTemplate = (value: unknown): value is Template =>
   typeof value === "string" && (templates as readonly string[]).includes(value);
 
-export const templateSummary: Record<Template, string> = {
-  codex: "every lane runs Codex",
-  claude: "every lane runs Claude Code",
-  opencode: "every lane runs OpenCode",
-  mixed:
-    "Claude Code coordinator and implementers, reviewers on OpenCode (or no-tools Pi)",
-};
-
 export type SetupRole = "coordinator" | "implementer" | "reviewer";
 export type RoleHarnesses = Record<SetupRole, Harness>;
 
@@ -387,7 +379,7 @@ export function buildConfig(
     );
   if (answers.roles.reviewer === "pi")
     notes.push(
-      "Pi reviewers run no-tools: each review ends as a paused advisory decision that you answer with `crewplane resolve` (or the dashboard's Approve/Deny)",
+      "Pi reviewers run no-tools: each review ends as a paused advisory decision that you answer with `crewplane resolve` (or the dashboard's Approve/Deny): approve takes the findings over and ends the review, deny runs it once more",
     );
   if (harnessesUsed(answers.roles).includes("opencode"))
     notes.push(

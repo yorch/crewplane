@@ -60,13 +60,6 @@ export function explainReason(entry) {
       };
 }
 
-/** One sentence: what happened, to what. */
-export function entrySummary(entry) {
-  const action = entry?.action ?? "command";
-  const target = entry?.target ? ` on ${entry.target}` : "";
-  return `${action}${target} · ${outcomeInfo(entry?.outcome).label}`;
-}
-
 const validEntry = (item) =>
   typeof item === "object" &&
   item !== null &&
