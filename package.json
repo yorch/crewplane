@@ -1,6 +1,6 @@
 {
   "name": "crewplane",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "private": true,
   "description": "Local orchestration for coding agents across harnesses.",
   "license": "MIT",

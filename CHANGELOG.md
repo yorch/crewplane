@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/yorch/crewplane/compare/v0.11.1...v0.12.0) (2026-12-23)
+
+
+### Features
+
+* keep a readable history of approvals and denials ([#54](https://github.com/yorch/crewplane/issues/54)) ([8690951](https://github.com/yorch/crewplane/commit/8690951f09795484c501058a48c57fb9854d5c7e))
+* show lasting cost totals per agent and model, with a CSV export ([#56](https://github.com/yorch/crewplane/issues/56)) ([0ef2564](https://github.com/yorch/crewplane/commit/0ef256470c00a831478ff2b54797d1949107f0e5))
+
 ## [0.11.1](https://github.com/yorch/crewplane/compare/v0.11.0...v0.11.1) (2026-12-23)
 
 
