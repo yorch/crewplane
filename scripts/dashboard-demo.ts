@@ -689,6 +689,7 @@ const shotList: Array<
   ["tasks", "#/tasks", {}],
   ["tasks-list", "#/tasks?layout=list", {}],
   ["task-detail", "#/tasks?task=HB-210", {}],
+  ["task-detail-dark", "#/tasks?task=HB-210", { dark: true }],
   ["agents", "#/agents", {}],
   ["agent-detail", "#/agents?agent=atlas", {}],
   ["agents-dark", "#/agents", { dark: true }],
@@ -701,6 +702,7 @@ const shotList: Array<
   ["setup", "#/setup", {}],
   ["system", "#/system", {}],
   ["mobile-overview", "#/overview", { size: phone }],
+  ["mobile-overview-dark", "#/overview", { size: phone, dark: true }],
   ["mobile-tasks", "#/tasks", { size: phone }],
   ["mobile-agents-dark", "#/agents", { size: phone, dark: true }],
 ];

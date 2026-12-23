@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <!-- Source of public/og.png. Render it with `bun run og` in site/. -->
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="../../src/engine/dashboard/theme.css" />
+    <style>
+      @font-face { font-family: B612; font-weight: 400; src: url("../public/fonts/b612-400.woff2"); }
+      @font-face { font-family: B612; font-weight: 700; src: url("../public/fonts/b612-700.woff2"); }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1200px; height: 630px; padding: 64px 72px 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: B612, sans-serif; }
+      .brand { display: flex; align-items: center; gap: 16px; font-size: 32px; font-weight: 700; }
+      .brand svg { width: 44px; height: 44px; }
+      .lead { fill: var(--sidebar-accent); }
+      h1 { margin-top: 44px; font-size: 58px; line-height: 1.16; letter-spacing: -0.01em; max-width: 1040px; }
+      table { width: 100%; margin-top: 52px; border-collapse: collapse; border-top: 2px solid var(--text); font-size: 25px; }
+      td { padding: 15px 0; border-bottom: 1px solid var(--border-strong); }
+      td:first-child { width: 260px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 22 22" fill="currentColor"><rect x="1" y="3" width="15" height="4" /><rect class="lead" x="6" y="9" width="15" height="4" /><rect x="1" y="15" width="15" height="4" /></svg>
+      Crewplane
+    </div>
+    <h1>Run several coding agents on one repository, one branch per task.</h1>
+    <table>
+      <tr><td>Works with</td><td>Codex, Claude Code, OpenCode; pi as a reviewer</td></tr>
+      <tr><td>Runs on</td><td>Linux and macOS, one executable</td></tr>
+      <tr><td>Merging</td><td>Always left to you</td></tr>
+    </table>
+  </body>
+</html>

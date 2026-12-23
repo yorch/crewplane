@@ -12,10 +12,25 @@ export default defineConfig({
       title: "Crewplane",
       description:
         "Local orchestration for coding agents across harnesses: tasks, isolated worktrees, review, supervision and a dashboard in one executable.",
-      logo: { src: "./src/assets/mark.svg", alt: "" },
+      logo: {
+        light: "./src/assets/mark.svg",
+        dark: "./src/assets/mark-dark.svg",
+        alt: "",
+      },
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: REPO }],
       customCss: ["./src/styles/starlight.css"],
+      expressiveCode: {
+        themes: ["min-dark", "min-light"],
+        defaultProps: { frame: "none" },
+        styleOverrides: {
+          borderRadius: "3px",
+          borderColor: "transparent",
+          codeBackground: "var(--surface-2)",
+          codeFontSize: "0.8125rem",
+          frames: { frameBoxShadowCssValue: "none" },
+        },
+      },
       sidebar: [
         { label: "Guide", items: ["docs/usage", "docs/dashboard"] },
         {

@@ -1,25 +1,95 @@
-/* Align Starlight with the landing page: same accent, same neutrals. */
-:root {
-  --sl-font:
-    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --sl-font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
+/* Starlight in the dashboard's type and colours. */
+@import "../../../src/engine/dashboard/theme.css";
+@import "./fonts.css";
+
+/* theme.css already resolves light and dark, so one mapping serves both. */
+:root,
+:root[data-theme="light"],
 :root[data-theme="dark"] {
-  --sl-color-accent-low: #1b2650;
-  --sl-color-accent: #4a6df0;
-  --sl-color-accent-high: #b4c4ff;
-  --sl-color-white: #f3f6ff;
-  --sl-color-gray-1: #e2e8f8;
-  --sl-color-gray-2: #b6bfd6;
-  --sl-color-gray-3: #8591ad;
-  --sl-color-gray-4: #4a5470;
-  --sl-color-gray-5: #283049;
-  --sl-color-gray-6: #171d30;
-  --sl-color-black: #0b0f1a;
+  --sl-font: "B612";
+  --sl-font-mono: "B612 Mono";
+  --sl-color-white: var(--text);
+  --sl-color-black: var(--bg);
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--text);
+  --sl-color-gray-3: var(--muted);
+  --sl-color-gray-4: var(--muted);
+  --sl-color-gray-5: var(--border-strong);
+  --sl-color-gray-6: var(--surface-2);
+  --sl-color-gray-7: var(--surface-2);
+  --sl-color-accent-low: var(--accent-weak);
+  --sl-color-accent: var(--accent-solid);
+  --sl-color-accent-high: var(--accent-strong);
+  --sl-color-text: var(--text);
+  --sl-color-text-accent: var(--accent-strong);
+  --sl-color-text-invert: var(--on-accent);
+  --sl-color-bg: var(--bg);
+  --sl-color-bg-nav: var(--bg);
+  --sl-color-bg-sidebar: var(--sidebar);
+  --sl-color-bg-inline-code: var(--surface-2);
+  --sl-color-hairline: var(--border);
+  --sl-color-hairline-light: var(--border);
+  --sl-color-hairline-shade: var(--border-strong);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.1875rem;
+  --sl-text-h4: 1rem;
+  --sl-line-height: 1.65;
 }
-:root[data-theme="light"] {
-  --sl-color-accent-low: #dfe7ff;
-  --sl-color-accent: #2f5bd7;
-  --sl-color-accent-high: #1d3a94;
+:focus-visible {
+  outline: 2px solid var(--focus);
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+.site-title,
+.sidebar-content .large {
+  font-weight: 700;
+}
+.site-title {
+  color: var(--text);
+  font-size: 1.125rem;
+}
+.site-title img {
+  height: 26px;
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--text);
+}
+.sl-markdown-content :not(pre) > code {
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+.sl-markdown-content table {
+  font-size: 0.875rem;
+}
+
+/* Selection is a plain surface with bold ink, as in the dashboard. */
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:is(:hover, :focus) {
+  background: var(--sidebar-active);
+  color: var(--sidebar-strong);
+  font-weight: 700;
+}
+.sidebar-content a {
+  border-radius: 3px;
+  color: var(--sidebar-text);
+}
+site-search button {
+  border-radius: 3px;
+}
+.social-icons a {
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .site-title,
+  site-search button,
+  .sl-container footer a {
+    min-height: 44px;
+  }
 }
