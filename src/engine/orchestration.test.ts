@@ -1067,3 +1067,25 @@ it("treats a malformed accepted commit as absent instead of faulting scheduling"
     "DEPENDENCY_WAITING",
   );
 });
+it("runs the coordinator before urgent tasks when there is a single slot", () => {
+  const urgent = task("P1-01");
+  Object.assign(urgent.live, {
+    scheduling: {
+      version: 1,
+      priority: "urgent-operational",
+      dependsOn: [],
+      reviewOf: null,
+      enqueuedAt: now - 90000,
+      updatedBy: "coordinator",
+    },
+  });
+  const b = board([urgent, task("P1-02", "C", "ready")]);
+  expect(
+    evaluateOrchestration(
+      b,
+      state(),
+      { ...config, maxParallel: 1 },
+      now,
+    ).work.map((w) => w.lane),
+  ).toEqual(["coordinator"]);
+});

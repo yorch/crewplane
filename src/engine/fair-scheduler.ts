@@ -378,9 +378,14 @@ export function evaluateSchedule(input: ScheduleInput): ScheduleResult {
       row.entry.reason = "REVISION_PENDING";
     }
   const ascii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  // With a single slot nothing is reserved for coordination, and equally urgent
+  // work could keep questions and handoffs waiting for as long as it runs.
+  const controlFirst = input.coordinatorReserved ? 0 : 1;
+  const isControl = (c: ScheduleCandidate) => Number(c.kind === "control");
   rows.sort(
     (a, b) =>
       a.effective - b.effective ||
+      controlFirst * (isControl(b.c) - isControl(a.c)) ||
       b.entry.components.unblocks - a.entry.components.unblocks ||
       a.entry.components.enqueue - b.entry.components.enqueue ||
       ascii(a.c.key, b.c.key),
