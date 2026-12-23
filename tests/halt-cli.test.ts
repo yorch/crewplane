@@ -31,6 +31,7 @@ const runners: Array<[string, string[]]> = [
 ];
 const scratch: string[] = [];
 const started: ChildProcess[] = [];
+const supervisors: number[] = [];
 const agents = new Set<number>();
 const signal = (pid: number, name: NodeJS.Signals) => {
   try {
@@ -39,10 +40,20 @@ const signal = (pid: number, name: NodeJS.Signals) => {
     return false;
   }
 };
-afterEach(() => {
+afterEach(async () => {
+  // The supervisor first: it saves its state every second, also into a
+  // directory that is being removed. Its PID is its own while the parent,
+  // which never reaps it, is there.
+  const stopping = supervisors.splice(0);
+  for (const pid of stopping) signal(pid, "SIGKILL");
   for (const child of started.splice(0)) child.kill("SIGKILL");
   for (const pid of agents) signal(-pid, "SIGKILL");
   agents.clear();
+  await until(
+    () => !stopping.some((pid) => isProcessAlive(pid)),
+    10000,
+    "the end of the supervisors",
+  );
   for (const path of scratch.splice(0)) {
     spawnSync("chmod", ["-R", "u+rwX", path]);
     rmSync(path, { recursive: true, force: true });
@@ -140,6 +151,7 @@ exec sleep 300
       const pid = await new Promise<number>((done) =>
         parent.stdout?.once("data", (text) => done(Number(text))),
       );
+      supervisors.push(pid);
       return pid;
     },
     log: () => readFileSync(join(base, "start.log"), "utf8"),

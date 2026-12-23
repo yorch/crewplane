@@ -17,6 +17,8 @@ export interface Run {
   readonly invocation: ReturnType<HarnessAdapter["invoke"]>;
   readonly child: ChildProcess;
   readonly cwd: string;
+  /** The model configured when it started. */
+  readonly configuredModel: string | null;
   /** The checkout's repository, resolved before the agent could change it. */
   readonly location: NodeJS.ProcessEnv | null;
   /** The board the run was started from. */

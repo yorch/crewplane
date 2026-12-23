@@ -16,10 +16,17 @@ import {
   capsNotice,
   chartLabel,
   chartModel,
+  costCoverage,
+  costCsv,
   costFacts,
+  costFileName,
+  costNotes,
+  costText,
   coverageNotes,
   durationRows,
+  harnessName,
   laneMeter,
+  modelName,
   retiredCostNote,
   seriesRows,
   tokenFacts,
@@ -343,17 +350,127 @@ function tokensBlock(lane) {
   return block;
 }
 
-function costBlock(lane) {
+const amountCell = (tally) =>
+  tally.costUsd === null ? unknownValue(costText(tally)) : costText(tally);
+const tallyCells = (tally) => [amountCell(tally), costCoverage(tally)];
+
+function downloadCosts(data, status) {
+  const url = URL.createObjectURL(
+    new Blob([costCsv(data.costs)], { type: "text/csv;charset=utf-8" }),
+  );
+  const anchor = el("a");
+  anchor.href = url;
+  anchor.download = costFileName(data.generatedAt);
+  anchor.hidden = true;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  status.textContent = `Downloaded ${anchor.download}`;
+}
+
+function costPanel(data) {
+  const costs = data.costs;
+  const title = "Reported cost, all agents";
+  const id = "usage-cost-heading";
+  if (!costs)
+    return panel(id, title, [
+      el(
+        "p",
+        data.coverage?.counters?.state === "unavailable"
+          ? "The supervisor state could not be read, so the cost is unknown."
+          : "Not counted yet. Crewplane adds up what each run reports from the next time the supervisor starts.",
+        "note",
+      ),
+    ]);
+  const facts = fields([
+    [
+      "Total",
+      costs.total.costUsd === null ? null : costText(costs.total),
+      costText(costs.total),
+    ],
+    [
+      "Coverage",
+      costs.total.runs ? costCoverage(costs.total) : null,
+      "No run has ended yet",
+    ],
+    ["Counted since", date(costs.since)],
+  ]);
+  if (!costs.total.runs) return panel(id, title, [facts]);
+  const status = el("span", undefined, "note");
+  status.setAttribute("role", "status");
+  const button = el("button", "Download CSV", "text-button");
+  button.type = "button";
+  button.id = "usage-cost-csv";
+  button.addEventListener("click", () => downloadCosts(data, status));
+  const actions = el("div", undefined, "usage-cost-actions");
+  actions.append(button, status);
+  const byAgent = el("div", undefined, "usage-block");
+  byAgent.append(
+    el("h3", "By agent"),
+    dataTable({
+      label: "Reported cost by agent",
+      columns: ["Agent", "Reported cost", "Coverage"],
+      rows: costs.agents.map((agent) => ({
+        key: agent.lane ?? "",
+        cells: [
+          agent.lane
+            ? link(hrefFor("agents", { agent: agent.lane }), agent.lane)
+            : "Other agents",
+          ...tallyCells(agent),
+        ],
+      })),
+    }),
+  );
+  const byModel = el("div", undefined, "usage-block");
+  byModel.append(
+    el("h3", "By model"),
+    dataTable({
+      label: "Reported cost by model",
+      columns: ["Model", "Tool", "Reported cost", "Coverage"],
+      rows: costs.models.map((row, index) => {
+        const name = el("span");
+        name.append(
+          el("span", modelName(row), row.model ? "mono" : "is-unknown"),
+        );
+        if (row.modelSource === "configured")
+          name.append(el("span", " (configured)", "note"));
+        return {
+          key: String(index),
+          cells: [
+            name,
+            harnessName(row.harness) ?? "Several",
+            ...tallyCells(row),
+          ],
+        };
+      }),
+    }),
+    el(
+      "p",
+      "A run that used several models counts as a run of each. “Configured” means the tool did not say which model it used.",
+      "note",
+    ),
+  );
+  return panel(id, title, [
+    facts,
+    noteList(costNotes(costs)),
+    byAgent,
+    byModel,
+    actions,
+  ]);
+}
+
+function costBlock(lane, total) {
   const facts = costFacts(lane.cost);
   const retired = retiredCostNote(lane.cost);
   const block = el("div", undefined, "usage-block");
-  block.append(el("h4", "Cost (Claude, per invocation)"));
+  block.append(el("h4", "Cost of the latest runs"));
   if (retired) block.append(el("p", retired, "note"));
   if (!facts.hasData && facts.cap === null && !retired) {
     block.append(
       el(
         "p",
-        "No cost cap is configured and no cost was reported. Cost appears only for harnesses that report it.",
+        `No cost cap is configured and no cost was reported.${total?.reportedRuns ? " Earlier runs did report one; see the total above." : " Not every tool reports one."}`,
         "note",
       ),
     );
@@ -397,14 +514,14 @@ function costBlock(lane) {
   block.append(
     el(
       "p",
-      "Per-invocation observations reported by the harness, not an invoice.",
+      "The latest run of each task, as its tool reported it; not an invoice.",
       "note",
     ),
   );
   return block;
 }
 
-function laneCard(lane) {
+function laneCard(lane, total) {
   const meter = laneMeter(lane);
   const card = el("article", undefined, "panel lane-usage");
   card.dataset.lane = lane.lane;
@@ -426,7 +543,7 @@ function laneCard(lane) {
     meterBlock(lane, meter),
     durationsBlock(lane),
     tokensBlock(lane),
-    costBlock(lane),
+    costBlock(lane, total),
   );
   return card;
 }
@@ -496,7 +613,12 @@ export function renderUsage() {
   if ($("usage-lane").value !== laneId) $("usage-lane").value = laneId;
   const nodes = [];
   if (status === "error") nodes.push(staleNote(error, loadedAt, retry));
-  nodes.push(summaryPanel(data), chartPanel(data, laneId), coveragePanel(data));
+  nodes.push(
+    summaryPanel(data),
+    costPanel(data),
+    chartPanel(data, laneId),
+    coveragePanel(data),
+  );
   const lanes = data.lanes ?? [];
   if (!lanes.length)
     nodes.push(
@@ -508,7 +630,14 @@ export function renderUsage() {
   else {
     const grid = el("div", undefined, "usage-grid");
     grid.append(
-      ...lanes.filter((lane) => !laneId || lane.lane === laneId).map(laneCard),
+      ...lanes
+        .filter((lane) => !laneId || lane.lane === laneId)
+        .map((lane) =>
+          laneCard(
+            lane,
+            data.costs?.agents.find((agent) => agent.lane === lane.lane),
+          ),
+        ),
     );
     nodes.push(grid);
   }

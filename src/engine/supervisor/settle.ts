@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RecordState } from "../../contracts.ts";
 import { publishJson } from "../../io.ts";
 import { coordinatorOf } from "../../project.ts";
+import { countRun, settleRunCost } from "../cost-totals.ts";
 import {
   describeExit,
   pruneFailureLogs,
@@ -54,7 +55,7 @@ async function endGroup(ctx: Supervisor, record: RecordState) {
   if (!(await groupGone())) throw new GroupStuck();
 }
 
-/** Copies the permission denials and the cost the harness reported, if any. */
+/** Copies the permission denials the harness reported, if any. */
 function recordReport({ record, stream }: Run) {
   if (stream.permissionDenialsKnown === true) {
     record.permissionDenials = stream.permissionDenials ?? 0;
@@ -63,13 +64,29 @@ function recordReport({ record, stream }: Run) {
     delete record.permissionDenials;
     delete record.permissionDenialsKnown;
   }
-  if (stream.costKnown && stream.reportedCostUsd !== undefined) {
-    record.reportedCostUsd = stream.reportedCostUsd;
+}
+
+/**
+ * Adds the run to the lasting cost totals and notes its own cost, once: the
+ * mark on the record and the totals are always in the same save.
+ */
+function recordCost({ state }: Supervisor, run: Run, clean: boolean) {
+  const { adapter, configuredModel, record, runId, stream } = run;
+  // Nothing ran, so there was nothing to report.
+  if (run.launchError || record.costRun === runId) return;
+  const cost = settleRunCost(record, stream, adapter.id, clean);
+  if (cost && !cost.partial) {
+    record.reportedCostUsd = cost.microUsd / 1e6;
     record.costKnown = true;
   } else {
     delete record.reportedCostUsd;
     delete record.costKnown;
   }
+  countRun(state, record, cost, {
+    observed: stream.observedModel,
+    configured: configuredModel,
+  });
+  record.costRun = runId;
 }
 
 /**
@@ -231,6 +248,14 @@ export async function settleRun(
       ? reported
       : null;
   recordReport(run);
+  recordCost(
+    ctx,
+    run,
+    code === 0 &&
+      exitSignal === null &&
+      !run.timedOut &&
+      record.cancelRequested !== true,
+  );
   // However the harness reacted to SIGTERM, a cancelled run is not a
   // completed turn and must wait for the operator.
   const cancelled = record.cancelRequested === true;
@@ -384,6 +409,7 @@ export async function settleFault(ctx: Supervisor, run: Run, error: unknown) {
   console.error(
     `crewplane: result handling failed for ${work.lane}: ${String(error instanceof Error ? error.message : error).slice(0, 500)}`,
   );
+  recordCost(ctx, run, false);
   transition(ctx.state, record, "paused", "failure");
   returnNotes(ctx.state, record);
   delete record.cancelRequested;

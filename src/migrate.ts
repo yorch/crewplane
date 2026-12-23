@@ -24,7 +24,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type { Config } from "./contracts.ts";
+import type { Config, State } from "./contracts.ts";
 import {
   type BindingIdentity,
   checkControlDirectory,
@@ -40,6 +40,7 @@ import {
   isNarrowingAction,
   validState,
 } from "./engine/control-policy.ts";
+import { copyCosts } from "./engine/cost-totals.ts";
 import { validHarness } from "./engine/harness.ts";
 import { validateConfig } from "./engine/supervisor.ts";
 import { acquire } from "./engine/watch.ts";
@@ -1070,6 +1071,7 @@ function interpret(
           Array.isArray(runs) ? runs.map(counter).slice(-60) : [],
         ]),
     );
+    const costs = copyCosts(state as Pick<State, "costs">);
     files.set(
       "state.json",
       canonicalText({
@@ -1087,6 +1089,7 @@ function interpret(
         laneRev,
         controlSeq: counter(state.controlSeq),
         retiredRuns,
+        ...(costs ? { costs } : {}),
         commands: [],
         notices: {},
         records,

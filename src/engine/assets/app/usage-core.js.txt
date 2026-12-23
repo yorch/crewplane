@@ -115,10 +115,95 @@ export function totalsNote(counters) {
 export function retiredCostNote(cost) {
   const count = known(cost?.retiredRecords) ? cost.retiredRecords : 0;
   if (!count) return null;
-  return `${formatCount(count)} older finished ${count === 1 ? "record" : "records"} also reported a cost. ${count === 1 ? "It is" : "They are"} no longer listed, and the ${count === 1 ? "amount is" : "amounts are"} not kept.`;
+  return `${formatCount(count)} older finished ${count === 1 ? "record" : "records"} also reported a cost. ${count === 1 ? "It is" : "They are"} no longer listed here; the reported cost above includes every run since it began to count.`;
 }
 
-/** Claude cost observations against maxCostUsdPerRun. */
+const runs = (count) => `${formatCount(count)} ${count === 1 ? "run" : "runs"}`;
+/** The amount of a tally in words; unknown is never an amount. */
+export function costText(tally) {
+  const amount = formatUsd(tally?.costUsd);
+  if (amount === null)
+    return tally?.reportedRuns > 0 ? "Not known" : "Not reported";
+  return tally.partialRuns > 0 ? `At least ${amount}` : amount;
+}
+/** "5 of 7 runs reported a cost" */
+export const costCoverage = (tally) =>
+  `${formatCount(tally.reportedRuns)} of ${runs(tally.runs)} reported a cost`;
+
+const harnessNames = {
+  codex: "Codex",
+  pi: "Pi",
+  claude: "Claude Code",
+  opencode: "OpenCode",
+};
+export const harnessName = (id) => harnessNames[id] ?? null;
+const unnamed = {
+  several: "Several models, not split",
+  other: "Other models",
+};
+/** A model as the table and the file name it. */
+export const modelName = (row) =>
+  row.model ?? unnamed[row.modelSource] ?? "Unknown model";
+
+/** What the lasting totals mean, and what they leave out. */
+export function costNotes(costs) {
+  const { runs: all, reportedRuns, partialRuns } = costs.total;
+  const silent = all - reportedRuns;
+  return [
+    "Amounts are what each agent's tool reported, usually its own estimate, and not a bill. Crewplane adds no estimate of its own.",
+    ...(silent > 0
+      ? [
+          `${runs(silent)} reported no cost (Codex never does; a run that is cut off often does not). What they cost is unknown and not in the total.`,
+        ]
+      : []),
+    ...(partialRuns > 0
+      ? [
+          `For ${runs(partialRuns)}, the tool reported a figure that may include earlier runs of the same session. Only the part that is certainly new is counted, so the total can be too low but counts nothing twice.`,
+        ]
+      : []),
+  ];
+}
+
+// A spreadsheet runs a cell that begins like a formula, quoted or not.
+const csvCell = (value) => {
+  const text = String(value ?? "");
+  const safe = /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+};
+/** One line per agent and model; the cost column adds up to the total. */
+export function costCsv(costs) {
+  const lines = [
+    [
+      "Agent",
+      "Tool",
+      "Model",
+      "Model source",
+      "Runs",
+      "Runs that reported a cost",
+      "Runs counted only in part",
+      "Reported cost (USD)",
+      "Counted since",
+    ],
+    ...costs.agents.flatMap((agent) =>
+      agent.models.map((row) => [
+        agent.lane ?? "Other agents",
+        harnessName(row.harness) ?? "",
+        modelName(row),
+        row.modelSource,
+        row.runs,
+        row.reportedRuns,
+        row.partialRuns,
+        known(row.costUsd) ? row.costUsd : "",
+        costs.since,
+      ]),
+    ),
+  ];
+  return `${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
+export const costFileName = (generatedAt) =>
+  `crewplane-cost-${/^\d{4}-\d\d-\d\d/.exec(generatedAt ?? "")?.[0] ?? "export"}.csv`;
+
+/** Latest reported costs against maxCostUsdPerRun. */
 export function costFacts(cost) {
   const cap = known(cost?.maxCostUsdPerRun) ? cost.maxCostUsdPerRun : null;
   const rows = (cost?.recent ?? []).map((item) => ({
@@ -305,13 +390,13 @@ export function coverageNotes(coverage, windowSize = 24) {
   const notes = [];
   const counters = coverage?.counters;
   notes.push({
-    title: "Token and cost counters",
+    title: "Token counters",
     text:
       counters?.state === "missing"
         ? "The supervisor has not run in this project yet, so there are no counters."
         : counters?.state === "unavailable"
           ? "The supervisor state could not be read, so no counters are available."
-          : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Older finished records are retired: their token counters stay in the sums, their costs do not. Records retired by a version that did not add them up are missing, so these are not lifetime totals and not billing totals.`,
+          : `Taken from ${formatCount(counters?.retainedRecords) ?? "an unknown number of"} retained supervisor records, and only where the provider reported the value. Older finished records are retired: their token counters stay in the sums. Records retired by a version that did not add them up are missing, so these are not lifetime totals and not billing totals. Reported cost is added up apart, for every run since the date shown with it.`,
   });
   const series = coverage?.series;
   let seriesText;
@@ -337,13 +422,6 @@ export function coverageNotes(coverage, windowSize = 24) {
   notes.push({
     title: "Recent run durations",
     text: "Only the latest run of each retained record is listed, so this is a sample, not every run.",
-  });
-  notes.push({
-    title: "Detailed usage ledger",
-    text:
-      coverage?.ledger?.connected === false
-        ? "Not connected: the runtime does not write the detailed ledger, so it is not read."
-        : "Connection state not reported.",
   });
   return notes;
 }

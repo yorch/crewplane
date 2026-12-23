@@ -60,7 +60,7 @@ const codexModelId = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const claudeModelId = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,119}$/;
 const openCodeModelId =
   /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/)+[A-Za-z0-9][A-Za-z0-9._:-]{0,95}(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
-const safeModel = (value: unknown) =>
+export const safeModel = (value: unknown) =>
   typeof value === "string" &&
   /^[A-Za-z0-9_./:#[\]-]{1,120}$/.test(value) &&
   !/(sk-|token|secret|password|https?:)/i.test(value)
@@ -580,6 +580,12 @@ export function harnessCommand(
   return { binary, args, harness };
 }
 
+/** The model the lane asks for, or null when it leaves the choice to the CLI. */
+export const configuredModel = (lane: LaneHarness | undefined) =>
+  (lane?.piModel
+    ? safeModel(`${lane.piModel.provider}/${lane.piModel.id}`)
+    : safeModel(lane?.model)) ?? null;
+
 export interface HarnessStream {
   sessionId?: string;
   expectedSessionId?: string;
@@ -594,6 +600,9 @@ export interface HarnessStream {
   permissionDenialsKnown?: boolean;
   reportedCostUsd?: number;
   costKnown?: boolean;
+  /** The reported cost per model, when the harness breaks it down. */
+  costByModel?: Record<string, number>;
+  harnessVersion?: string;
   budgetExceeded?: boolean;
   pendingText?: string;
   final?: FinalResult;
@@ -605,6 +614,27 @@ const tokens = (n: unknown) =>
 /** A sum that stays a safe integer: the persisted state accepts nothing else. */
 export const addTokens = (total: number, more: number) =>
   Math.min(Number.MAX_SAFE_INTEGER, total + more);
+/** Claude's cost per model; undefined unless every entry is usable. */
+function modelCosts(usage: unknown) {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return;
+  const entries = Object.entries(usage as Record<string, unknown>);
+  if (!entries.length || entries.length > 16) return;
+  const costs: Record<string, number> = {};
+  for (const [name, value] of entries) {
+    const model = safeModel(name);
+    const cost = (value as { costUSD?: unknown } | null)?.costUSD;
+    if (
+      !model ||
+      typeof cost !== "number" ||
+      !Number.isFinite(cost) ||
+      cost < 0 ||
+      cost > 1e6
+    )
+      return;
+    costs[model] = cost;
+  }
+  return costs;
+}
 const sameCwd = (actual: unknown, expected: string) => {
   if (typeof actual !== "string") return false;
   try {
@@ -636,6 +666,8 @@ export function consumeEvent(
         return;
       }
       stream.sessionId = event.session_id;
+      if (typeof event.claude_code_version === "string")
+        stream.harnessVersion = event.claude_code_version.slice(0, 40);
       const observed = safeModel(event.model);
       if (observed) stream.observedModel = observed;
       return;
@@ -702,7 +734,14 @@ export function consumeEvent(
       cost <= 1e6
     ) {
       stream.costKnown = true;
-      stream.reportedCostUsd = Math.max(stream.reportedCostUsd ?? 0, cost);
+      // A running total too: later results replace earlier ones, except a
+      // crashed session's zeroed one.
+      if (cost >= (stream.reportedCostUsd ?? 0)) {
+        stream.reportedCostUsd = cost;
+        const models = modelCosts(event.modelUsage);
+        if (models) stream.costByModel = models;
+        else delete stream.costByModel;
+      }
     }
     if (event.subtype === "error_max_budget_usd") stream.budgetExceeded = true;
     delete stream.final;
@@ -846,7 +885,11 @@ export function consumeEvent(
       | {
           role?: string;
           content?: Array<{ type: string; text?: string }>;
-          usage?: { input?: number; output?: number };
+          usage?: {
+            input?: number;
+            output?: number;
+            cost?: { total?: unknown } | null;
+          };
           model?: string;
           provider?: string;
           stopReason?: string;
@@ -867,11 +910,25 @@ export function consumeEvent(
       stream.outputTokens,
       tokens(message.usage?.output),
     );
-    if (message.model) {
-      const observed = safeModel(
-        `${message.provider ?? "unknown"}/${message.model}`,
+    const observed = message.model
+      ? safeModel(`${message.provider ?? "unknown"}/${message.model}`)
+      : undefined;
+    if (observed) stream.observedModel = observed;
+    // One request's cost. `turn_end` and `agent_end` repeat the message.
+    const cost = message.usage?.cost?.total;
+    if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+      stream.costKnown = true;
+      stream.reportedCostUsd = Math.min(
+        1e6,
+        (stream.reportedCostUsd ?? 0) + cost,
       );
-      if (observed) stream.observedModel = observed;
+      stream.costByModel ??= {};
+      const models = stream.costByModel;
+      if (
+        observed &&
+        (Object.hasOwn(models, observed) || Object.keys(models).length < 16)
+      )
+        models[observed] = Math.min(1e6, (models[observed] ?? 0) + cost);
     }
     delete stream.final;
     try {

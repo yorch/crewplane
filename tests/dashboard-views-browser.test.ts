@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Browser,
@@ -626,6 +626,124 @@ it("shows runs against caps as text and meters, durations, labelled counters, co
   await shot(page, "usage-desktop");
   await close(opened);
 });
+
+it.each([
+  [1440, "light"],
+  [390, "dark"],
+] as const)(
+  "answers what it cost, per agent and model, with a CSV, at %i px in %s",
+  async (width, colorScheme) => {
+    // 2.60 spent: 1.55 by the coordinator and 1.05 by the builder; the Codex
+    // worker reported nothing. The latest runs alone would show 1.50.
+    const row = (
+      harness: string,
+      model: string | null,
+      source: string,
+      runs: number,
+      reported: number,
+      microUsd: number,
+    ) => ({ harness, model, source, runs, reported, partial: 0, microUsd });
+    const agent = (...models: ReturnType<typeof row>[]) => ({
+      runs: models[0]?.runs,
+      reported: models[0]?.reported,
+      partial: 0,
+      microUsd: models.reduce((n, m) => n + m.microUsd, 0),
+      models,
+    });
+    const before = fixture.readState();
+    fixture.writeState({
+      ...before,
+      costs: {
+        since: "2026-12-01T10:00:00.000Z",
+        lanes: {
+          coordinator: agent(
+            row("claude", "claude-opus-5-5", "observed", 7, 7, 1_300_000),
+            row("claude", "claude-haiku-4-5", "observed", 7, 7, 250_000),
+          ),
+          builder: agent(
+            row("claude", "claude-opus-5-5", "observed", 2, 2, 1_050_000),
+          ),
+          worker: agent(row("codex", null, "unknown", 3, 0, 0)),
+        },
+      },
+    });
+    const opened = await open("#/usage", {
+      width,
+      prepare: (page) => page.emulateMedia({ colorScheme }),
+    });
+    try {
+      const { page } = opened;
+      const panel = page.locator("section[aria-labelledby=usage-cost-heading]");
+      await panel.waitFor();
+      const text = (await panel.innerText()).replace(/\s+/g, " ");
+      expect(text).toContain("Total $2.60");
+      expect(text).toContain("9 of 12 runs reported a cost");
+      expect(text).toContain("3 runs reported no cost");
+      expect(text).not.toContain("$0.00");
+      const cells = (label: string) =>
+        panel
+          .getByRole("table", { name: label })
+          .locator("tbody tr")
+          .evaluateAll((rows) =>
+            rows.map((r) =>
+              [...r.querySelectorAll("td")].map((td) => td.textContent),
+            ),
+          );
+      expect(await cells("Reported cost by agent")).toEqual([
+        ["builder", "$1.05", "2 of 2 runs reported a cost"],
+        ["coordinator", "$1.55", "7 of 7 runs reported a cost"],
+        ["worker", "Not reported", "0 of 3 runs reported a cost"],
+      ]);
+      expect(await cells("Reported cost by model")).toEqual([
+        [
+          "claude-opus-5-5",
+          "Claude Code",
+          "$2.35",
+          "9 of 9 runs reported a cost",
+        ],
+        [
+          "claude-haiku-4-5",
+          "Claude Code",
+          "$0.25",
+          "7 of 7 runs reported a cost",
+        ],
+        [
+          "Unknown model",
+          "Codex",
+          "Not reported",
+          "0 of 3 runs reported a cost",
+        ],
+      ]);
+      // A Codex agent's card does not speak of Claude.
+      expect(
+        await page.locator('.lane-usage[data-lane="worker"]').innerText(),
+      ).not.toContain("Claude");
+      await expectNoOverflow(page, `cost at ${width}`);
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        panel.getByRole("button", { name: "Download CSV" }).click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(
+        /^crewplane-cost-\d{4}-\d\d-\d\d\.csv$/,
+      );
+      const lines = readFileSync(await download.path(), "utf8").split("\r\n");
+      expect(lines.slice(1)).toEqual([
+        "builder,Claude Code,claude-opus-5-5,observed,2,2,0,1.05,2026-12-01T10:00:00.000Z",
+        "coordinator,Claude Code,claude-opus-5-5,observed,7,7,0,1.3,2026-12-01T10:00:00.000Z",
+        "coordinator,Claude Code,claude-haiku-4-5,observed,7,7,0,0.25,2026-12-01T10:00:00.000Z",
+        "worker,Codex,Unknown model,unknown,3,0,0,,2026-12-01T10:00:00.000Z",
+        "",
+      ]);
+      expect(await panel.getByRole("status").innerText()).toContain(
+        "Downloaded",
+      );
+      expect(opened.errors).toEqual([]);
+    } finally {
+      fixture.writeState(before);
+      await close(opened);
+    }
+  },
+);
 
 it("charts a chosen agent through the lane filter and keeps it in the URL", async () => {
   const opened = await open("#/usage");

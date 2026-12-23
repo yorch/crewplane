@@ -1,3 +1,4 @@
+import { startSessionCost } from "../cost-totals.ts";
 import { addTokens } from "../harness.ts";
 import { nativeTrace } from "../operational-traces.ts";
 import type { Supervisor } from "./context.ts";
@@ -30,10 +31,12 @@ export function readOutput(ctx: Supervisor, run: Run): () => void {
       if (stream.sessionId) {
         const changed = record.sessionId !== stream.sessionId;
         record.sessionId = stream.sessionId;
-        if (changed)
+        if (changed) {
+          startSessionCost(record);
           void save(ctx).catch(() => {
             run.traceIOFailed = true;
           });
+        }
         trace.session(stream.sessionId);
       }
       // Rejected events must not add usage/assistant evidence the record lacks.
