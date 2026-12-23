@@ -102,7 +102,7 @@ import {
   takenOverRequests,
 } from "./wait-policy.ts";
 import { acquire } from "./watch.ts";
-import { watchdogNote } from "./watchdog/policy.ts";
+import { isWatchdogNote } from "./watchdog/policy.ts";
 
 export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 
@@ -895,7 +895,7 @@ export async function serve(
   };
   /** Keeps the newest notes that may wait for a lane; a dropped one is logged. */
   const boundNotes = (lane: Lane, all: string[]) => {
-    // Watchdog notes are identical: one waiting says as much as several.
+    // One waiting watchdog note about a problem says as much as several.
     const notes = all.filter(
       (note, i) => fromOperator(note) || all.indexOf(note) === i,
     );
@@ -1458,8 +1458,9 @@ export async function serve(
         } else if (
           c.action === "nudge" &&
           lane &&
-          c.text === watchdogNote &&
-          state.notices[lane]?.includes(watchdogNote)
+          c.text !== undefined &&
+          isWatchdogNote(c.text) &&
+          state.notices[lane]?.includes(c.text)
         ) {
           outcome = "noop";
           code = "NOTICE_QUEUED";
@@ -1579,7 +1580,7 @@ export async function serve(
           : null;
         if (evaluation.invalidSchedulingTaskIds.length)
           console.error(
-            `Invalid scheduling metadata isolated for task(s): ${evaluation.invalidSchedulingTaskIds.slice(0, 20).join(", ")}`,
+            `Task(s) not scheduled because their scheduling metadata or reported status is invalid; the others continue: ${evaluation.invalidSchedulingTaskIds.slice(0, 20).join(", ")}`,
           );
         const pendingTimes = board.unanswered
           .filter((m) => m.to === coordinatorOf(config))
@@ -1592,6 +1593,7 @@ export async function serve(
           !board.tasks.some((t) => t.live && !t.live.accepted) &&
           !state.held.includes(coordinatorOf(config)) &&
           !!config.lanes[coordinatorOf(config)]?.enabled;
+        const ready = oldestReady(board, state);
         state.attention = {
           oldestUnhandledAt: pendingTimes.length
             ? Math.min(...pendingTimes)
@@ -1600,27 +1602,8 @@ export async function serve(
             ? (state.attention?.planningSince ?? Date.now())
             : null,
           backlog: evaluation.planning?.taskIds.length ?? 0,
-          oldestReadyAt: board.tasks
-            .filter(
-              (t) =>
-                t.live && !t.live.accepted && t.live.status?.state === "ready",
-            )
-            .reduce<number | null>((oldest, t) => {
-              const readyAt = Date.parse(t.live?.status?.at ?? "");
-              if (!Number.isFinite(readyAt)) return oldest;
-              const progressAt = Math.max(
-                readyAt,
-                ...Object.values(state.records)
-                  .filter((r) => r.task === t.id)
-                  .flatMap((r) => [r.startedAt, r.finishedAt])
-                  .filter((v): v is string => !!v)
-                  .map(Date.parse)
-                  .filter(Number.isFinite),
-              );
-              return oldest === null
-                ? progressAt
-                : Math.min(oldest, progressAt);
-            }, null),
+          oldestReadyAt: ready?.at ?? null,
+          ...(ready ? { oldestReadyTask: ready.task } : {}),
         };
         for (const work of state.instanceHeld ? [] : evaluation.work) {
           if (signal.aborted) break;
@@ -2429,6 +2412,28 @@ export function idleWait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** The task that has been reported ready the longest without any run on it. */
+function oldestReady(board: Board, state: State) {
+  let oldest: { task: string; at: number } | null = null;
+  for (const t of board.tasks) {
+    if (!t.live || t.live.accepted || t.live.status?.state !== "ready")
+      continue;
+    const readyAt = Date.parse(t.live.status.at ?? "");
+    if (!Number.isFinite(readyAt)) continue;
+    const at = Math.max(
+      readyAt,
+      ...Object.values(state.records)
+        .filter((r) => r.task === t.id)
+        .flatMap((r) => [r.startedAt, r.finishedAt])
+        .filter((v): v is string => !!v)
+        .map(Date.parse)
+        .filter(Number.isFinite),
+    );
+    if (!oldest || at < oldest.at) oldest = { task: t.id, at };
+  }
+  return oldest;
+}
+
 /**
  * A note for a task its lane can no longer run: accepted, or now owned by
  * another implementer. A task that is not assigned yet keeps its notes.
@@ -2445,7 +2450,7 @@ function undeliverable(note: string, lane: Lane, board: Board, config: Config) {
 }
 
 /** The watchdog's own note is no sign that someone answered or steered. */
-const fromOperator = (note: string) => note !== watchdogNote;
+const fromOperator = (note: string) => !isWatchdogNote(note);
 
 /** A completed turn has read what it was given: messages, events and notes. */
 function markSeen(record: RecordState, work: Work, board: Board) {

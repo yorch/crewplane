@@ -29,9 +29,10 @@ export const faultCodes: ReadonlySet<string> = new Set(Object.keys(faultActor));
 const nudgesCoordinator = (code: string) =>
   Object.hasOwn(faultActor, code) &&
   faultActor[code as keyof typeof faultActor] === "coordinator";
-/** The one text of every watchdog nudge; the supervisor recognises it by this. */
-export const watchdogNote =
-  "Watchdog reports an orchestration condition. Read private watchdog status and the task/operation queue. Preserve operator holds, failure pauses, phase gates and runtime budgets.";
+/** How the text of every watchdog nudge starts; the supervisor recognises it by this. */
+export const watchdogNote = "Watchdog reports an orchestration condition.";
+/** The watchdog's own note is no sign that someone answered or steered. */
+export const isWatchdogNote = (note: string) => note.startsWith(watchdogNote);
 /** How many nudged problems are remembered, so none is nudged twice. */
 const maxNudged = 128;
 /** The part of its time budget a coordinator run may use before it is "long". */
@@ -68,6 +69,10 @@ export interface WatchdogInput {
     lastProgressAt: number | null;
     /** The coordinator already asked about this and waits for the reply. */
     awaitingReply?: boolean;
+    /** The task it is about, when it is about one. */
+    task?: string;
+    /** Coordinator work that is not a queued run of its own. */
+    kind?: "planning" | "disposition";
   }>;
   coordinator: {
     turnStartedAt: number | null;
@@ -122,11 +127,20 @@ export interface Observation {
   subject: string | null;
   since: number | null;
 }
+/** What a nudge says about one problem. */
+export interface NudgeSubject {
+  code: string;
+  lane?: string;
+  task?: string;
+  kind?: "planning" | "disposition";
+}
 export interface WatchdogNotice {
   key: string;
   codes: string[];
   /** New problems to nudge the coordinator about; absent when there are none. */
   nudge?: string[];
+  /** What each problem in `nudge` is about, in the same order. */
+  about?: NudgeSubject[];
 }
 export type Recovery = "none" | "escalate" | "request-restart";
 export interface WatchdogResult {
@@ -360,15 +374,16 @@ export function evaluateWatchdog(
   }
   const observations: Observation[] = [];
   const actionableCodes = new Set<string>();
-  const problems = new Set<string>();
+  const problems = new Map<string, NudgeSubject>();
   const add = (
     code: string,
     subject: string | null = null,
     since: number | null = null,
     nudge = true,
+    about: Omit<NudgeSubject, "code"> = {},
   ) => {
     if (nudge && nudgesCoordinator(code))
-      problems.add(problem({ code, subject, since }));
+      problems.set(problem({ code, subject, since }), { code, ...about });
     // Summary health must include every fixed fault code even when bounded
     // detail records have already filled with legitimate queue waits.
     if (
@@ -434,6 +449,11 @@ export function evaluateWatchdog(
           q.id,
           waitingSince,
           q.awaitingReply !== true,
+          {
+            lane: q.lane,
+            ...(q.task ? { task: q.task } : {}),
+            ...(q.kind ? { kind: q.kind } : {}),
+          },
         );
     }
     if (old(input.coordinator.oldestUnhandledAt))
@@ -455,7 +475,7 @@ export function evaluateWatchdog(
   const cooledDown = (at: number | null | undefined) =>
     at === null || at === undefined || input.now - at >= settings.cooldownMs;
   const known = state.nudged ?? [];
-  const unreported = [...problems].filter((entry) => !known.includes(entry));
+  const unreported = [...problems].filter(([id]) => !known.includes(id));
   // Problems still present move to the end, so the bound drops old ones first.
   state.nudged = [
     ...known.filter((entry) => !problems.has(entry)),
@@ -472,7 +492,16 @@ export function evaluateWatchdog(
     unreported.length > 0 && reachable && cooledDown(state.lastNudgeAt);
   const notice: WatchdogNotice | null =
     codes.length > 0 && (nudge || cooledDown(state.lastNoticeAt))
-      ? { key, codes, ...(nudge ? { nudge: unreported } : {}) }
+      ? {
+          key,
+          codes,
+          ...(nudge
+            ? {
+                nudge: unreported.map(([id]) => id),
+                about: unreported.map(([, about]) => about),
+              }
+            : {}),
+        }
       : null;
   let recovery: Recovery = codes.length ? "escalate" : "none";
   const backoff = Math.min(

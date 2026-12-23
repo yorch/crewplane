@@ -10,6 +10,7 @@ import {
   discoverProject,
   reviewersOf,
   validId,
+  validTaskId,
 } from "../../project.ts";
 import { queueFileName } from "../control-queue.ts";
 import { schedulingFingerprint } from "../scheduling.ts";
@@ -18,6 +19,7 @@ import { checkAge } from "./dashboard.ts";
 import {
   faultCodes,
   type Liveness,
+  type NudgeSubject,
   type WatchdogInput,
   type WatchdogNotice,
   type WatchdogResult,
@@ -255,6 +257,7 @@ export async function readHealth(
       {
         id: value.key,
         lane: value.lane as string,
+        ...(validTaskId(value.taskId) ? { task: value.taskId } : {}),
         state: instanceHeld ? ("hold" as const) : wait,
         since,
         lastProgressAt: progress.length ? Math.max(...progress) : null,
@@ -284,6 +287,7 @@ export async function readHealth(
       state: coordinatorHeld ? "hold" : (blocked?.state ?? "eligible"),
       since: planningSince,
       lastProgressAt: planningSince,
+      kind: "planning",
     });
   }
   const oldestReady = instant(attention?.oldestReadyAt);
@@ -299,6 +303,10 @@ export async function readHealth(
       state: coordinatorHeld ? "hold" : (blocked?.state ?? "review"),
       since: oldestReady,
       lastProgressAt: oldestReady,
+      kind: "disposition",
+      ...(validTaskId(attention?.oldestReadyTask)
+        ? { task: attention.oldestReadyTask }
+        : {}),
       ...(coordinatorRecord?.waitingForEvent === true
         ? { awaitingReply: true }
         : {}),
@@ -448,15 +456,54 @@ export const settings: WatchdogSettings = {
   maxBackoffMs: 3600000,
   recoveryEnabled: false,
 };
-/** The id of an earlier watchdog nudge still waiting for the supervisor. */
-async function queuedNudge(directory: string, consumed: unknown) {
+/** How many problems one nudge describes; the board shows any others. */
+const maxDescribed = 5;
+const describe = ({ code, lane, task, kind }: NudgeSubject) => {
+  if (code === "steering-stalled")
+    return "Someone is waiting for you: an open message to you or an operator note has gone unhandled. Read your inbox and answer it";
+  if (kind === "planning")
+    return "Backlog tasks wait for your planning: none is assigned. Assign the next one or say on the board why not";
+  if (kind === "disposition")
+    return `${task ? `Task ${task}` : "A task"} was reported ready and waits for you: request its review or changes, or accept it`;
+  if (code === "review-stalled")
+    return `${task ? `The review of task ${task}` : "A review"}${lane ? ` by agent ${lane}` : ""} is due but does not start or finish`;
+  return `${task ? `Task ${task}` : "Board work"}${lane ? ` for agent ${lane}` : ""} could start, but no run does. Check what it waits for`;
+};
+/**
+ * The note for the coordinator, which cannot read the watchdog's status. The
+ * same problems always give the same text: an equal waiting note is not queued
+ * again. Only validated ids and fixed words go in, so nothing needs escaping.
+ */
+export function nudgeText(about: NudgeSubject[]) {
+  const lines = [
+    ...new Set(
+      about
+        .map(({ code, lane, task, kind }) => ({
+          code,
+          ...(validId(lane) ? { lane } : {}),
+          ...(validTaskId(task) ? { task } : {}),
+          ...(kind ? { kind } : {}),
+        }))
+        .map(describe),
+    ),
+  ].sort();
+  const more = lines.length - maxDescribed;
+  return [
+    watchdogNote,
+    ...lines.slice(0, maxDescribed).map((line) => `${line}.`),
+    ...(more > 0 ? [`${more} more stalled item(s) are on the board.`] : []),
+    "Preserve operator holds, failure pauses, phase gates and runtime budgets.",
+  ].join(" ");
+}
+/** The id of an earlier nudge with this text, still waiting for the supervisor. */
+async function queuedNudge(directory: string, consumed: unknown, note: string) {
   const done = new Set(Array.isArray(consumed) ? consumed : []);
   const files = (await readdir(directory)).filter(
     (name) => queueFileName.test(name) && !done.has(name),
   );
   for (const file of files.slice(0, 1000)) {
     const value = object(await privateJson(join(directory, file), 65536));
-    if (value?.action === "nudge" && value.text === watchdogNote)
+    if (value?.action === "nudge" && value.text === note)
       return file.slice(0, -5);
   }
   return null;
@@ -503,8 +550,13 @@ export async function deliverNotice(
     return null;
   await safeDirectory(control);
   await safeDirectory(join(control, "commands"));
-  // A dead or hung supervisor consumes nothing: one pending nudge is enough.
-  const waiting = await queuedNudge(join(control, "commands"), state.commands);
+  const text = nudgeText(notice.about ?? codes.map((code) => ({ code })));
+  // A hung supervisor consumes nothing: the same nudge need not wait twice.
+  const waiting = await queuedNudge(
+    join(control, "commands"),
+    state.commands,
+    text,
+  );
   if (waiting) return waiting;
   const id = randomUUID();
   await atomicNotice(join(control, "commands", `${id}.json`), {
@@ -514,7 +566,7 @@ export async function deliverNotice(
       (await privateJson(join(control, "config.json"))) as Config,
     ),
     at: new Date().toISOString(),
-    text: watchdogNote,
+    text,
   });
   return id;
 }

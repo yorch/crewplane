@@ -653,6 +653,7 @@ it("projects schedule overflow as configuration blocked while retaining real com
     expect(complete.queue).toEqual([
       {
         id: "B:overflow",
+        task: "CP-06",
         lane: "B",
         state: "config",
         since: 0,
@@ -924,6 +925,93 @@ it("does not queue another nudge while its last one is still pending", async () 
   } finally {
     await rm(store, { recursive: true, force: true });
   }
+});
+
+it("names each nudged problem with its task and agent, in the same words every time", async () => {
+  const { deliverNotice, nudgeText } = await import("./runner.ts");
+  const { readdir } = await import("node:fs/promises");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-text-"));
+  const put = (name: string, value: unknown) =>
+    writeFile(join(store, name), JSON.stringify(value), { mode: 0o600 });
+  const row = (lane: string, taskId: string) => ({
+    key: `${lane}:${taskId}`,
+    lane,
+    taskId,
+    status: "eligible",
+    reason: "ELIGIBLE",
+    components: { enqueue: 0 },
+  });
+  const texts = async () => {
+    const commands = join(store, "commands");
+    const values = await Promise.all(
+      (await readdir(commands)).map(async (file) =>
+        JSON.parse(await readFile(join(commands, file), "utf8")),
+      ),
+    );
+    return values.map((value) => String(value.text));
+  };
+  const check = async (queue: unknown[], ready: object = {}) => {
+    await put("state.json", {
+      pid: process.pid,
+      running: true,
+      generation: "g",
+      checkedAt: new Date(900000).toISOString(),
+      held: [],
+      records: {},
+      scheduling: { maxParallel: 4 },
+      queue: { version: 1, queue },
+      attention: {
+        oldestUnhandledAt: null,
+        planningSince: null,
+        backlog: 0,
+        oldestReadyAt: null,
+        ...ready,
+      },
+    });
+    const { notice } = evaluateWatchdog(
+      await readHealth(store, 900000, () => "alive"),
+      null,
+      { ...settings, startupGraceMs: 0 },
+    );
+    if (!notice) throw Error("expected a notice");
+    return await deliverNotice(store, notice);
+  };
+  try {
+    await put("desired.json", { desiredRunning: true });
+    await put("config.json", {
+      lanes: { coordinator: { enabled: true } },
+      reviewers: ["checker"],
+    });
+    const ready = { oldestReadyAt: 0, oldestReadyTask: "CP-3" };
+    const rows = [row("builder", "CP-1"), row("checker", "CP-2")];
+    const first = await check(rows, ready);
+    const [text = ""] = await texts();
+    expect(text).toContain("Task CP-1 for agent builder could start");
+    expect(text).toContain("review of task CP-2 by agent checker is due");
+    expect(text).toContain("Task CP-3 was reported ready and waits for you");
+    expect(text).not.toContain("watchdog status");
+    // The order in which problems are found does not matter.
+    expect(await check([...rows].reverse(), ready)).toBe(first);
+    // Another problem is not hidden behind the note that already waits.
+    await check([row("builder", "CP-9")]);
+    expect((await texts()).filter((t) => t.includes("CP-9"))).toHaveLength(1);
+    expect(await texts()).toHaveLength(2);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+  // Bounded, and nothing but valid ids is ever repeated.
+  const many = Array.from({ length: 64 }, (_, i) => ({
+    code: "eligible-stalled",
+    lane: `lane${"x".repeat(59)}`,
+    task: `T-${i}${"x".repeat(90)}`,
+  }));
+  expect(nudgeText(many).length).toBeLessThan(2000);
+  expect(nudgeText(many)).toContain("59 more stalled item(s)");
+  expect(
+    nudgeText([
+      { code: "review-stalled", lane: "PRIVATE lane\n", task: "PRIVATE;task" },
+    ]),
+  ).not.toContain("PRIVATE");
 });
 
 it("says what `watchdog once` found, or why it did not check", async () => {

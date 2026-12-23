@@ -136,6 +136,8 @@ export interface State {
     planningSince: number | null;
     backlog: number;
     oldestReadyAt?: number | null;
+    /** The task `oldestReadyAt` is about. */
+    oldestReadyTask?: string;
   };
   noticeQueuedAt?: Partial<Record<Lane, string>>;
   scheduling?: LoadedScheduling;

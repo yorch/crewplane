@@ -512,6 +512,80 @@ it("keeps one waiting watchdog note, which is not counted as waiting steering", 
   }
 }, 25000);
 
+it("tells watchdog notes about different problems apart", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({ action: "pause", lane: "coordinator" });
+    await eventually(async () =>
+      expect((await f.load()).held).toContain("coordinator"),
+    );
+    const notes = ["T1", "T2"].map(
+      (task) => `${watchdogNote} Task ${task} waits.`,
+    );
+    const outcomes: string[] = [];
+    for (const text of [notes[0], notes[1], notes[0]]) {
+      const id = await f.command({
+        action: "nudge",
+        lane: "coordinator",
+        text,
+      });
+      await eventually(async () => {
+        const entry = (await f.load()).controlLog?.find((e) => e.id === id);
+        expect(entry).toBeTruthy();
+        outcomes.push(String(entry?.outcome));
+      });
+    }
+    expect(outcomes).toEqual(["applied", "applied", "noop"]);
+    expect((await f.load()).notices.coordinator).toEqual(notes);
+    expect((await f.load()).noticeQueuedAt?.coordinator).toBeUndefined();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it("names a task whose reported status is invalid, and the one longest reported ready", async () => {
+  const f = await fixture(undefined, { allowedTasks: ["T1"] });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const at = new Date().toISOString();
+  f.run({
+    readBoard: async (root) => {
+      const board = await snapshot(root);
+      const task = (id: string, state: string, reportedAt: string) => ({
+        id,
+        live: {
+          assignment: { id, owner: "B", at, baseCommit: "a".repeat(40) },
+          status: { state, at: reportedAt },
+        },
+      });
+      const tasks = [
+        task("T1", "finished", at),
+        task("T2", "ready", at),
+        task("T3", "ready", new Date(Date.parse(at) - 60000).toISOString()),
+      ];
+      return { ...board, tasks } as unknown as typeof board;
+    },
+  });
+  try {
+    await eventually(() =>
+      expect(errors.mock.calls.flat().join("\n")).toMatch(
+        /not scheduled because .*reported status is invalid.*: T1/,
+      ),
+    );
+    await eventually(async () =>
+      expect((await f.load()).attention).toMatchObject({
+        oldestReadyAt: Date.parse(at) - 60000,
+        oldestReadyTask: "T3",
+      }),
+    );
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
 it.each([
   ["watchdog", watchdogNote, "no-progress"],
   ["operator", "Synthetic", undefined],
