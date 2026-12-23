@@ -5,7 +5,13 @@ import {
   historyMinEntries,
   readControlHistory,
 } from "../control-history.ts";
-import { clean, count, instant } from "./sanitize.ts";
+import {
+  type DecisionRead,
+  decisionLimits,
+  type KeptText,
+  keptText,
+} from "../decision-history.ts";
+import { clean, count, instant, isUuid } from "./sanitize.ts";
 
 export const controlLogDefaultLimit = 50;
 export const controlLogMaxLimit = 200;
@@ -62,13 +68,57 @@ function project(item: unknown) {
     action: clean(raw.action, 32),
     scope,
     target,
-    lane: scope === "lane" ? target : null,
+    // Older releases did not record the agent of a task-scoped command.
+    lane:
+      scope === "lane"
+        ? target
+        : scope === "task"
+          ? clean(raw.lane, 128)
+          : null,
     task: scope === "task" ? target : null,
     run: scope === "run" ? target : null,
     outcome,
     reason: clean(raw.code, 96),
   };
 }
+
+/** The one parameter of the decision route, or null for any other request. */
+export function parseDecisionQuery(params: URLSearchParams): string | null {
+  const [id, ...more] = params.getAll("id");
+  return [...params.keys()].every((key) => key === "id") &&
+    id !== undefined &&
+    !more.length &&
+    isUuid(id)
+    ? id
+    : null;
+}
+const projectText = (kept: KeptText) => {
+  const { text, cut } = keptText(kept.text);
+  return { text, cut: cut || kept.cut };
+};
+/** Allowlisted projection of one decision record, sanitized again. */
+export function decisionView(id: string, read: DecisionRead) {
+  const record = read.status === "recorded" ? read.record : null;
+  return {
+    version: 1,
+    id,
+    status: read.status,
+    decision: record && {
+      at: instant(record.at),
+      issuer: clean(record.issuer, 64),
+      lane: clean(record.lane, 128),
+      task: clean(record.task, 128),
+      run: clean(record.runId, 64),
+      pauseId: clean(record.pauseId, 64),
+      answer: record.resolution,
+      reason: clean(record.code, 96),
+      advisory: record.advisory === true,
+      question: record.question && projectText(record.question),
+      note: projectText(record.note),
+    },
+  };
+}
+
 type Entry = NonNullable<ReturnType<typeof project>>;
 
 export type HistoryReader = (
@@ -219,6 +269,12 @@ export async function controlLogView(
       failures: count(state?.controlHistory?.failures) ?? null,
       /** Entries the history is sized to hold at least. */
       retentionMin: historyMinEntries,
+    },
+    decisions: {
+      /** Decision records kept at most. */
+      limit: decisionLimits.records,
+      /** Failures to keep one since the supervisor started (null: none). */
+      failures: count(state?.decisionHistory?.failures),
     },
   };
 }
