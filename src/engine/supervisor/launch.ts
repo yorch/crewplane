@@ -9,8 +9,9 @@ import {
   processIdentity,
   recordOwnedRun,
 } from "../../run-ownership.ts";
+import { openSessionCost } from "../cost-totals.ts";
 import { credentialValues, ErrorOutput } from "../failure-log.ts";
-import type { HarnessStream } from "../harness.ts";
+import { configuredModel, type HarnessStream } from "../harness.ts";
 import type { Board, Supervisor } from "./context.ts";
 import { keepNotes } from "./notes.ts";
 import { type PreparedRun, piSessions, prepare } from "./prepare.ts";
@@ -27,6 +28,7 @@ function startTurn(
   cwd: string,
 ) {
   record.cwd = cwd;
+  openSessionCost(record);
   delete record.permissionDenials;
   delete record.permissionDenialsKnown;
   delete record.reportedCostUsd;
@@ -205,6 +207,7 @@ async function start(
   supervise(ctx, {
     ...prepared,
     child,
+    configuredModel: configuredModel(lane),
     trace,
     stream,
     errorOutput,

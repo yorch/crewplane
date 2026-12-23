@@ -5,6 +5,7 @@ import type {
   State,
 } from "../contracts.ts";
 import { validId, validTaskId } from "../project.ts";
+import { countRun } from "./cost-totals.ts";
 
 export type ControlAction =
   | "pause"
@@ -428,6 +429,7 @@ export function abandonRun(state: State, record: RecordState, reason: string) {
   delete record.pid;
   delete record.processGroupId;
   delete record.cancelRequested;
+  countRun(state, record, null);
   record.status = "paused";
   record.pauseKind = "failure";
   record.reason = reason;

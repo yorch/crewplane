@@ -39,8 +39,12 @@ export interface RecordState {
   outputTokensKnown?: boolean;
   permissionDenials?: number;
   permissionDenialsKnown?: boolean;
+  /** What the latest run itself cost, when its harness's report shows it. */
   reportedCostUsd?: number;
   costKnown?: boolean;
+  /** The last run added to the cost totals; saved together with them. */
+  costRun?: string;
+  sessionCost?: SessionCost;
   lastSessionReset?: {
     at: string;
     previousSessionId: string;
@@ -101,8 +105,42 @@ export interface RetiredUsage {
   inputRecords: number;
   output: number;
   outputRecords: number;
-  /** Records that had reported a cost. The amounts are not kept. */
+  /** Records that had reported a cost. The amounts are in `costs`, if counted. */
   costRecords: number;
+}
+/** What a native session had cost when its last run ended. */
+export interface SessionCost {
+  sessionId: string;
+  /** Null when the session is older than the totals and its cost unknown. */
+  microUsd: number | null;
+  /** The harness continues from exactly this amount. */
+  exact: boolean;
+  models?: Record<string, number>;
+}
+export interface CostTally {
+  runs: number;
+  /** Runs that reported a cost. */
+  reported: number;
+  /** Of those, runs whose amount is counted only in part, or not at all. */
+  partial: number;
+  /** Whole millionths of a dollar. */
+  microUsd: number;
+}
+export interface CostModel extends CostTally {
+  harness: Harness | null;
+  model: string | null;
+  /** `several`: the run's report could not be split over its models. */
+  source: "observed" | "configured" | "unknown" | "several" | "other";
+}
+export interface LaneCosts extends CostTally {
+  models: CostModel[];
+}
+/** Lasting totals of the cost harnesses reported, for runs ended since `since`. */
+export interface CostTotals {
+  since: string;
+  lanes: Record<Lane, LaneCosts>;
+  /** Agents beyond the bound. */
+  other?: LaneCosts;
 }
 export interface State {
   version: 1 | 2;
@@ -127,6 +165,8 @@ export interface State {
   retiredRuns?: Partial<Record<Lane, number[]>>;
   /** Absent in states of earlier versions, which did not count what they retired. */
   retiredUsage?: Partial<Record<Lane, RetiredUsage>>;
+  /** Absent in states of versions that did not add costs up. */
+  costs?: CostTotals;
   notices: Partial<Record<Lane, string[]>>;
   instanceHeld?: boolean;
   laneRev?: Partial<Record<Lane, number>>;

@@ -13,8 +13,9 @@ import {
   type OwnedRun,
 } from "../../run-ownership.ts";
 import { validState } from "../control-policy.ts";
+import { countRun, startCosts } from "../cost-totals.ts";
 import { pruneFailureLogs } from "../failure-log.ts";
-import { assertSwitch } from "../harness.ts";
+import { assertSwitch, configuredModel } from "../harness.ts";
 import { createTraceStore } from "../operational-traces.ts";
 import { loadedScheduling } from "../scheduling.ts";
 import type { Supervisor } from "./context.ts";
@@ -83,6 +84,11 @@ function adoptRecords({ config, state }: Supervisor) {
     returnNotes(state, record);
     if (record.status !== "running" && !record.pid && !record.processGroupId)
       continue;
+    // Its output is lost, and with it any cost it reported.
+    countRun(state, record, null, {
+      observed: record.observedModel,
+      configured: configuredModel(config.lanes[record.lane]),
+    });
     if (!record.pid) {
       transition(state, record, "paused", "failure");
       record.reason =
@@ -106,6 +112,7 @@ export async function startUp(
   const { commandsDir, directory, options, readBoard, state, store } = ctx;
   const traces = await createTraceStore(join(store, "operational-traces"));
   adoptRecords(ctx);
+  startCosts(state);
   await traces.reconcile([]);
   state.scheduling = loadedScheduling(ctx.config);
   await recordStart(directory, "start", new Date().toISOString());
