@@ -440,3 +440,33 @@ it("does not re-check the pins of a dependency that is already accepted", () => 
     ),
   ).toBe("DEPENDENCY_WAITING");
 });
+it("reports a cycle or an unassigned dependency even behind one that only waits", () => {
+  const on = (...ids: string[]) =>
+    metadata({
+      dependsOn: ids.map((taskId) => ({
+        taskId,
+        require: "accepted" as const,
+        commit: null,
+      })),
+    });
+  const i = fixture(
+    [candidate("a"), candidate("b"), candidate("c"), candidate("d")],
+    [
+      task("unfinished"),
+      task("a", { metadata: on("unfinished", "b") }),
+      task("b", { metadata: on("unfinished", "a") }),
+      task("c", { metadata: on("unfinished", "nowhere") }),
+      task("d", { metadata: on("unfinished", "nowhere", "a") }),
+    ],
+  );
+  const reasons = () => ["a", "b", "c", "d"].map((key) => reason(i, key));
+  const expected = [
+    "DEPENDENCY_CYCLE",
+    "DEPENDENCY_CYCLE",
+    "DEPENDENCY_MISSING",
+    "DEPENDENCY_CYCLE",
+  ];
+  expect(reasons()).toEqual(expected);
+  i.candidates.reverse();
+  expect(reasons()).toEqual(expected);
+});

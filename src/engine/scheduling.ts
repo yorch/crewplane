@@ -49,7 +49,7 @@ const labels: Record<ScheduleReason, string | null> = {
     "The task's status record is invalid; its owner must report the state again with agents status",
   DEPENDENCY_WAITING: "Waiting for explicit task dependencies",
   DEPENDENCY_CYCLE: "Dependency cycle requires coordinator correction",
-  DEPENDENCY_MISSING: "Missing dependency metadata",
+  DEPENDENCY_MISSING: "Waiting for a dependency that is not assigned yet",
   REVISION_PENDING: "Required author correction takes precedence",
   COORDINATOR_RESERVED: "Waiting for capacity reserved for coordination",
   CAPACITY: "Waiting for model capacity",
