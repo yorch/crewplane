@@ -566,6 +566,38 @@ describe("update runs", () => {
     );
   });
 
+  it("clears an earlier automatic failure after an explicit update", async () => {
+    const directory = temporary();
+    const target = join(directory, "crewplane");
+    writeFileSync(target, fakeRelease("0.2.0"), { mode: 0o755 });
+    const env = environment(join(directory, "cache"));
+    const cacheFile = updateCachePath(env);
+    mkdirSync(join(cacheFile, ".."), { recursive: true });
+    writeFileSync(
+      cacheFile,
+      JSON.stringify({ version: 1, latest: "0.2.0", error: "fetch failed" }),
+    );
+    const now = new Date("2026-03-01T00:00:00.000Z");
+    const outcome = await runUpdate({
+      current: "0.2.0",
+      environment: env,
+      releaseMarked: true,
+      runVersion: async () => patch,
+      execPath: target,
+      platform: process.platform,
+      arch: process.arch,
+      now,
+    });
+    expect(outcome.status).toBe("updated");
+    assert.deepEqual(await readUpdateCache(cacheFile), {
+      version: 1,
+      target,
+      lastAttemptAt: now.toISOString(),
+      latest: patch,
+      updatedAt: now.toISOString(),
+    });
+  });
+
   it("refuses a checksum mismatch and keeps the current binary", async () => {
     release.checksum = "b".repeat(64);
     const directory = temporary();
