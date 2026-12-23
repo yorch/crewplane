@@ -458,3 +458,47 @@ it("passes on only well-formed alerts and known fields of a monitor snapshot", a
     await rm(store, { recursive: true, force: true });
   }
 });
+
+it("prints only JSON on stdout, without C1 or bidirectional characters", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-watch-output-"));
+  const env = { ...process.env, CREWPLANE_COORD_DIR: "" };
+  const node = (script: string) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+  const main = (...args: string[]) =>
+    node(
+      `const { monitorMain } = await import(${JSON.stringify(new URL("./watch.ts", import.meta.url).href)}); await monitorMain(${JSON.stringify(args)});`,
+    );
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const messages = join(root, ".crewplane-state/messages");
+    await mkdir(messages, { recursive: true });
+    const id = "00000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(messages, `${id}.json`),
+      JSON.stringify({
+        id,
+        at: "2026-01-01T00:00:00.000Z",
+        from: "a\u009b31m\u202eb",
+        to: "B",
+        kind: "question",
+        task: null,
+        replyTo: null,
+        text: "x",
+      }),
+    );
+    const once = main("--once");
+    expect(once.stderr).toContain("Checking coordination once");
+    const line = JSON.parse(once.stdout);
+    expect(line.alerts[0].text).toContain("a\u009b31m\u202eb");
+    for (const text of [once.stdout, main("--status").stdout]) {
+      expect(text).toContain("\\u009b31m\\u202e");
+      expect(text).not.toMatch(/[\u0080-\u009f\u202a-\u202e]/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);

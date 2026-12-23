@@ -34,8 +34,8 @@ document) and a `--wait` control, whose outcome is the result.
 
 **Human-only output.** `--help`, `--version`, the `agents` usage text,
 `agents prompt` and the `dashboard` startup banner are prose on stdout. Every
-other successful command writes JSON. `monitor` is the exception: it writes a
-prose startup banner and then one compact JSON object per observation.
+other successful command writes JSON. `monitor` writes one compact JSON object
+per observation; its startup banner goes to stderr.
 
 **Reports.** A report is an object pretty-printed with two spaces and exactly
 one trailing newline; two legacy commands still print a bare array

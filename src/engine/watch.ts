@@ -5,6 +5,7 @@ import { snapshot } from "../board.ts";
 import { sha256Json } from "../hash.ts";
 import { publishJson } from "../io.ts";
 import { probeOwner } from "../liveness.ts";
+import { escapeJsonText } from "../migrate.ts";
 import { readPrivateJson } from "../private-json.ts";
 import {
   lockOwner,
@@ -263,6 +264,10 @@ export async function poll(
   return { observation, changed };
 }
 
+/** Board text reaches the terminal here: no C1 or bidirectional characters. */
+const printJson = (value: unknown, indent?: number) =>
+  console.log(escapeJsonText(JSON.stringify(value, null, indent)));
+
 export async function run(
   root: string,
   directory: string,
@@ -278,14 +283,12 @@ export async function run(
         const result = await poll(root, directory, settings, new Date(), !once);
         last = result.observation;
         if (result.changed)
-          console.log(
-            JSON.stringify({
-              at: last.checkedAt,
-              messages: last.messageCount,
-              activeTasks: last.activeTasks,
-              alerts: last.alerts,
-            }),
-          );
+          printJson({
+            at: last.checkedAt,
+            messages: last.messageCount,
+            activeTasks: last.activeTasks,
+            alerts: last.alerts,
+          });
       } catch (cause) {
         // Retain the last successful snapshot, but never present it as current.
         if (!last)
@@ -360,28 +363,26 @@ export async function monitorMain(
   const directory = join(ctx.store, "monitor");
   if (status) {
     const current = readObservation(join(directory, "latest.json"));
-    console.log(
-      JSON.stringify(
-        {
-          health: (await monitorStatus(ctx.store)).state,
-          pid: current?.pid ?? null,
-          checkedAt: current?.checkedAt ?? null,
-          lastChangedAt: current?.lastChangedAt ?? null,
-          messageCount: current?.messageCount ?? 0,
-          unansweredCount: current?.unansweredCount ?? 0,
-          activeTasks: current?.activeTasks ?? [],
-          alerts: current?.alerts ?? [],
-          error: current?.error ?? null,
-        },
-        null,
-        2,
-      ),
+    printJson(
+      {
+        health: (await monitorStatus(ctx.store)).state,
+        pid: current?.pid ?? null,
+        checkedAt: current?.checkedAt ?? null,
+        lastChangedAt: current?.lastChangedAt ?? null,
+        messageCount: current?.messageCount ?? 0,
+        unansweredCount: current?.unansweredCount ?? 0,
+        activeTasks: current?.activeTasks ?? [],
+        alerts: current?.alerts ?? [],
+        error: current?.error ?? null,
+      },
+      2,
     );
   } else {
     const controller = new AbortController();
     for (const s of ["SIGINT", "SIGTERM"] as const)
       process.once(s, () => controller.abort());
-    console.log(
+    // Stdout carries only JSON.
+    console.error(
       `${once ? "Checking coordination once" : `Watching coordination every ${settings.intervalSeconds}s`}; PID ${process.pid}; ${directory}`,
     );
     await run(ctx.projectRoot, directory, settings, once, controller.signal);
