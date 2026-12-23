@@ -15,8 +15,8 @@ import {
 } from "../control-policy.ts";
 import { harnessName, isAdvisoryRun } from "../harness.ts";
 import { isWatchdogNote } from "../watchdog/policy.ts";
-import type { Supervisor } from "./context.ts";
-import { boundNotes } from "./notes.ts";
+import type { Board, Supervisor } from "./context.ts";
+import { boundNotes, undeliverable } from "./notes.ts";
 import { cancelRuns, cancelTargets } from "./processes.ts";
 import { bumpLane, transition, unverified } from "./state.ts";
 
@@ -35,6 +35,8 @@ interface Order {
   laneRecords: RecordState[];
   /** False when an intentional stop stands against it. */
   allowed: boolean;
+  /** Read for an answer to a decision; absent when the board is unreadable. */
+  board: Board | undefined;
 }
 const applied = (code: string): Result => ({ outcome: "applied", code });
 const noop = (code: string): Result => ({ outcome: "noop", code });
@@ -61,6 +63,7 @@ export function perform(
   c: Control,
   at: string,
   allowed: boolean,
+  board?: Board,
 ): Result {
   const { state } = ctx;
   if (
@@ -79,7 +82,7 @@ export function perform(
       laneRecords.length > 0 ||
       state.held.includes(c.lane));
   const lane = known ? c.lane : undefined;
-  return verbs[c.action]({ ctx, c, at, lane, laneRecords, allowed });
+  return verbs[c.action]({ ctx, c, at, lane, laneRecords, allowed, board });
 }
 
 const queueNote = (
@@ -269,7 +272,7 @@ function retryConfirmed({ ctx, c, at, laneRecords }: Order, lane: Lane) {
   return applied("CLEANUP_ACKNOWLEDGED");
 }
 
-function resolve({ ctx, c, at, lane, laneRecords }: Order) {
+function resolve({ ctx, c, at, lane, laneRecords, board }: Order) {
   const { state } = ctx;
   const matches = laneRecords.filter((r) => r.task === (c.task ?? null));
   if (!lane || !matches.length) return invalid("UNKNOWN_TARGET");
@@ -282,10 +285,19 @@ function resolve({ ctx, c, at, lane, laneRecords }: Order) {
       r.pauseId === c.pauseId,
   );
   if (!target) return invalid("DECISION_NEEDS_RESOLVE");
+  const takesOver = c.resolution === "approve" && isAdvisoryRun(target);
+  // No run would ever read this answer. The pause blocks nothing once the task
+  // is gone, so it stays: should the task come back, the question stands again.
+  if (
+    !takesOver &&
+    board &&
+    undeliverable(operatorNote("", c.task), lane, board, ctx.config)
+  )
+    return refused("DECISION_CLOSED");
   release(state, target);
   delete target.pauseId;
   bumpLane(state, lane);
-  if (c.resolution === "approve" && isAdvisoryRun(target)) {
+  if (takesOver) {
     // The reviewer cannot act on an approval: its request is served.
     // Older releases understand waitingForEvent alone.
     const requestId = target.seen

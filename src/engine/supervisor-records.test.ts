@@ -359,3 +359,80 @@ it("confirms one cleanup at a time when two records need it", async () => {
   expect(records["builder:T1:1"]?.cleanupUnverified).toBe(true);
   expect(records["builder:T1:2"]?.cleanupUnverified).toBeUndefined();
 }, 20000);
+
+it.each(["accepted", "moved"])(
+  "refuses an answer to a decision whose task was %s, and keeps the pause",
+  async (how) => {
+    const f = await project({
+      builder: { enabled: true },
+      other: { enabled: false },
+    });
+    const prompts = join(f.root, "prompts");
+    f.config.binary = join(f.root, "fake.mjs");
+    await writeFile(
+      f.config.binary,
+      `#!/usr/bin/env node
+import {appendFileSync,writeFileSync} from 'node:fs';
+let input='';for await(const chunk of process.stdin)input+=chunk;
+appendFileSync(${JSON.stringify(prompts)},input+'\\n=====\\n');
+const args=process.argv.slice(2),out=args[args.indexOf('--output-last-message')+1];
+console.log(JSON.stringify({type:'thread.started',thread_id:'${session(1)}'}));
+writeFileSync(out,JSON.stringify({state:'needs_operator',summary:'May I?'}));
+`,
+      { mode: 0o700 },
+    );
+    // biome-ignore format: one option per pair reads best.
+    execFileSync(process.execPath, [fileURLToPath(new URL("./agents.ts", import.meta.url)), "assign", "--agent", "coordinator", "--task", "T1", "--owner", "builder", "--ref", "HEAD", "--text", "Synthetic"], { cwd: f.root });
+    let gone = false;
+    await f.run({
+      readBoard: async (root) => {
+        const board = await snapshot(root);
+        const live = board.tasks.find((t) => t.id === "T1")?.live;
+        if (live && gone) {
+          if (how === "moved") live.assignment.owner = "other";
+          else
+            live.accepted = {
+              commit: "a".repeat(40),
+              at: new Date().toISOString(),
+              text: "Synthetic",
+            } as unknown as NonNullable<typeof live.accepted>;
+        }
+        return board;
+      },
+    });
+    const paused = async () =>
+      Object.values((await f.load()).records).find(
+        (r) => r.pauseKind === "decision",
+      );
+    const { pauseId } = (await eventually(async () => {
+      const record = await paused();
+      expect(record?.pauseId).toBeDefined();
+      return record;
+    })) as RecordState;
+    const answer = (resolution: string) => ({
+      ...{
+        action: "resolve",
+        lane: "builder",
+        task: "T1",
+        pauseId,
+        resolution,
+      },
+      text: "Synthetic answer",
+    });
+    gone = true;
+    for (const resolution of ["approve", "deny"])
+      expect(await f.outcome(answer(resolution))).toBe(
+        "refused DECISION_CLOSED",
+      );
+    const state = await f.load();
+    expect((await paused())?.pauseId).toBe(pauseId);
+    expect(state.notices.builder ?? []).toEqual([]);
+    // The task came back, so the same question can be answered after all.
+    gone = false;
+    expect(await f.outcome(answer("approve"))).toBe("applied APPROVED");
+    await eventually(async () =>
+      expect(await readFile(prompts, "utf8")).toContain("Synthetic answer"),
+    );
+  },
+  40000,
+);

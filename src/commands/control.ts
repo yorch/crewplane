@@ -4,6 +4,7 @@ import pkg from "../../package.json" with { type: "json" };
 import { bindControl, ensureControlDirectory } from "../control.ts";
 import {
   type Control,
+  closedDecision,
   control,
   isNarrowingAction,
 } from "../engine/control-policy.ts";
@@ -462,6 +463,8 @@ async function queueCommand(invocation: Invocation) {
       readIn(join(directory, "state.json")),
     );
     noteHeld((settled ?? state)?.held);
+    if (settled?.entry.code === "DECISION_CLOSED")
+      console.error(`crewplane: ${closedDecision}`);
     process.exitCode = settled ? outcomeExit(settled.entry.outcome) : 124;
     return output(
       settled

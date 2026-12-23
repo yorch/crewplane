@@ -1,7 +1,12 @@
 import { readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { ControlLogEntry } from "../../contracts.ts";
-import { type Control, control, recordOutcome } from "../control-policy.ts";
+import {
+  type Control,
+  closedDecision,
+  control,
+  recordOutcome,
+} from "../control-policy.ts";
 import type { Supervisor } from "./context.ts";
 import { recordStart, recordStop, stopRecorded } from "./intent.ts";
 import { save } from "./state.ts";
@@ -83,13 +88,21 @@ async function writeIntent({ directory }: Supervisor, c: Control, at: string) {
 export async function serveCommands(ctx: Supervisor) {
   for (const { file, value: c } of await readCommands(ctx)) {
     const at = c.at ?? new Date().toISOString();
+    // Whether anybody still waits for the answer. An unreadable board must not
+    // stop a command: then the note is queued, and dropped later if need be.
+    const board =
+      c.action === "resolve"
+        ? await ctx.readBoard(ctx.config.root).catch(() => undefined)
+        : undefined;
     let result: Result = { outcome: "stale", code: "STALE_GENERATION" };
     if (!isStale(ctx, c)) {
       const allowed = await writeIntent(ctx, c, at);
       // Nothing is awaited between the effect and the save in settleCommand:
       // no other save may persist an effect without its outcome.
-      result = perform(ctx, c, at, allowed);
+      result = perform(ctx, c, at, allowed, board);
     }
+    if (result.code === "DECISION_CLOSED")
+      console.error(`crewplane: ${closedDecision}`);
     const { outcome, code } = result;
     await settleCommand(ctx, file, c, outcome, code, at);
     if (outcome === "applied") ctx.rescan = true;
