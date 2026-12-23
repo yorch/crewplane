@@ -37,6 +37,9 @@ it("formats durations", () => {
   expect(formatDuration(192_000)).toBe("3m 12s");
   expect(formatDuration(3_900_000)).toBe("1h 05m");
   expect(formatDuration(null)).toBeNull();
+  expect(formatDuration(340, { precise: true })).toBe("340ms");
+  expect(formatDuration(1200, { precise: true })).toBe("1.2s");
+  expect(formatDuration(125_000, { precise: true })).toBe("2m 05s");
 });
 
 it("formats dollars without hiding small amounts", () => {

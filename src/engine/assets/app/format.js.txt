@@ -26,9 +26,15 @@ export function formatBytes(value) {
   return `${size >= 100 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
 }
 
-/** Milliseconds as "45s", "3m 12s" or "1h 05m". */
-export function formatDuration(ms) {
+/**
+ * Milliseconds as "45s", "3m 12s" or "1h 05m". With `precise`, anything under
+ * a minute keeps its digits ("340ms", "1.2s"), as a run's timeline needs.
+ */
+export function formatDuration(ms, { precise = false } = {}) {
   if (!isCount(ms)) return null;
+  if (precise && Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
+  // Compared as printed, so 59.96 s is "1m 00s" and never "60.0s".
+  if (precise && ms < 59950) return `${(ms / 1000).toFixed(1)}s`;
   const seconds = Math.round(ms / 1000);
   if (seconds < 1) return ms < 1 ? "0s" : "<1s";
   if (seconds < 60) return `${seconds}s`;

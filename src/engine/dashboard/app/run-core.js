@@ -5,6 +5,8 @@
 // field by field from the same fields the timeline prints, and everything is
 // bounded to the 500 events the page keeps per run.
 
+import { formatDuration } from "./format.js";
+
 export const MAX_EVENTS = 500;
 export const KIND_ORDER = [
   "started",
@@ -117,8 +119,6 @@ export function eventMatches(event, kinds, query) {
   const text = searchText(event);
   return terms.every((term) => text.includes(term));
 }
-export const filterEvents = (events, kinds, query) =>
-  events.filter((event) => eventMatches(event, kinds, query));
 
 export const isError = (event) =>
   event.kind === "error" || event.status === "failed";
@@ -219,16 +219,10 @@ export function compareRuns(a, b, totals = {}) {
   return { total, byKind, rows, firstDifference, window: sizes };
 }
 
-/** "1.2 s", "340 ms", "2 min 5 s": a readable duration, or "not recorded". */
+/** A span of a run or a difference of two ("-1.5s"), or "not recorded". */
 export function formatSpan(ms) {
-  if (ms === null || ms === undefined || !Number.isFinite(ms))
-    return "not recorded";
-  const value = Math.abs(ms);
-  const sign = ms < 0 ? "-" : "";
-  if (value < 1000) return `${sign}${Math.round(value)} ms`;
-  if (value < 60000) return `${sign}${(value / 1000).toFixed(1)} s`;
-  const minutes = Math.floor(value / 60000);
-  return `${sign}${minutes} min ${Math.round((value % 60000) / 1000)} s`;
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "not recorded";
+  return `${ms < 0 ? "-" : ""}${formatDuration(Math.abs(ms), { precise: true })}`;
 }
 /** Runs the person can compare with: the same task or the same agent. */
 export function comparable(selected, runs) {

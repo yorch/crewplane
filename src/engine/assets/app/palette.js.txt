@@ -8,7 +8,7 @@ import { createModal } from "./dialog-kit.js";
 import { el } from "./dom.js";
 import { loadedArtifacts } from "./evidence.js";
 import { entriesFromData, KIND_LABELS } from "./palette-core.js";
-import { buildIndex, MAX_QUERY, MAX_RESULTS, search } from "./search-core.js";
+import { buildIndex, MAX_QUERY, search } from "./search-core.js";
 import { store } from "./store.js";
 
 let modal = null;
@@ -179,4 +179,3 @@ export function initPalette(handlers) {
     .getElementById("palette-open")
     ?.addEventListener("click", openPalette);
 }
-export const PALETTE_LIMIT = MAX_RESULTS;

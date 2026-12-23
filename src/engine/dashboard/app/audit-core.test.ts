@@ -3,7 +3,6 @@ import {
   distinct,
   emptyLog,
   entryLinks,
-  entrySummary,
   explainReason,
   FETCH,
   filterEntries,
@@ -104,9 +103,7 @@ it("shows unknown or hostile codes raw, never as a known explanation", () => {
   expect(explainReason({ reason: "__PROTO__" }).known).toBe(false);
 });
 
-it("summarizes and scopes entries", () => {
-  expect(entrySummary(entry(1))).toBe("pause on builder · Applied");
-  expect(entrySummary({})).toBe("command · Unknown");
+it("scopes entries and links to them", () => {
   expect(scopeLabel("instance")).toBe("Whole supervisor");
   expect(scopeLabel("nope")).toBe("Not recorded");
   expect(entryLinks(entry(1))).toEqual([

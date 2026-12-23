@@ -3045,7 +3045,6 @@ body:has(.modal[open]) {
     overflow: visible;
   }
   .compare-scroll,
-  .table-scroll,
   [role="region"] {
     max-height: none;
     overflow: visible;
