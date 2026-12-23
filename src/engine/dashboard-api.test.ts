@@ -541,8 +541,7 @@ describe("GET /api/control-log", () => {
     }
   });
   it("sanitizes hostile persisted values and never echoes them raw", async () => {
-    const hostile =
-      '<img src=x onerror="alert(1)">\u0000\u001b[31m\n' + "x".repeat(500);
+    const hostile = `<img src=x onerror="alert(1)">\u0000\u001b[31m\n${"x".repeat(500)}`;
     writeControl("state.json", {
       version: 2,
       controlSeq: 2,
@@ -739,8 +738,7 @@ describe("GET /api/control-log history paging", () => {
     rmSync(historyFile(), { force: true });
   });
   it("sanitizes hostile history lines and never echoes them raw", async () => {
-    const hostile =
-      '<img src=x onerror="alert(1)">\u0000\u001b[31m' + "y".repeat(400);
+    const hostile = `<img src=x onerror="alert(1)">\u0000\u001b[31m${"y".repeat(400)}`;
     writeHistory(
       [
         entry(1, {
@@ -1055,8 +1053,8 @@ describe("evidence additions", () => {
     for (const query of [
       "?limit=0",
       "?limit=201",
-      "?cursor=ev_" + "0".repeat(32),
-      "?cursor=qa_" + "0".repeat(32),
+      `?cursor=ev_${"0".repeat(32)}`,
+      `?cursor=qa_${"0".repeat(32)}`,
       "?x=1",
     ])
       expect((await get(`/api/evidence/artifacts${query}`)).status, query).toBe(
@@ -1099,10 +1097,10 @@ describe("evidence additions", () => {
       "?task=../x",
       "?task=a%20b",
       "?limit=1",
-      "?cursor=qa_" + "0".repeat(32),
+      `?cursor=qa_${"0".repeat(32)}`,
       "?bogus=1",
       "?task=CP-1&task=CP-2",
-      "?run=" + "qa_".repeat(40),
+      `?run=${"qa_".repeat(40)}`,
     ]) {
       const response = await get(`/api/evidence/count${query}`);
       expect(response.status, query).toBe(400);
