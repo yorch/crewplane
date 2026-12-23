@@ -25,7 +25,8 @@ export function clearButton(view) {
   button.addEventListener("click", () => clearFilters(view));
   return button;
 }
-function setControl(control, value) {
+/** Sets a filter to `value`, adding it to a select that does not offer it. */
+export function setControl(control, value) {
   if (
     control.tagName === "SELECT" &&
     value &&

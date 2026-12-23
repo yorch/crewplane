@@ -17,22 +17,20 @@ import {
   shouldNotify,
   supervisorPending,
 } from "./notify-core.js";
-import { ALERTS_KEY, readAlerts, writeAlerts } from "./prefs-core.js";
+import {
+  ALERTS_KEY,
+  browserStorage,
+  readAlerts,
+  writeAlerts,
+} from "./prefs-core.js";
 import { hrefFor } from "./route.js";
 import { store } from "./store.js";
 import { setUnseen, unseenCount } from "./title.js";
 
 const state = createAlertState();
-let prefs = readAlerts(safeStorage());
+let prefs = readAlerts(browserStorage());
 const listeners = new Set();
 
-function safeStorage() {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 export function alertPrefs() {
   return {
     ...prefs,
@@ -45,7 +43,7 @@ export function alertsEnabled() {
 }
 export function saveAlertPrefs(next) {
   prefs = sanitizeAlertPrefs(next);
-  writeAlerts(safeStorage(), prefs);
+  writeAlerts(browserStorage(), prefs);
   if (!prefs.badge) setUnseen(0);
   for (const listener of listeners) listener();
 }
@@ -142,7 +140,7 @@ export function initNotify() {
   // the hidden poll and the supervisor recheck follow the stored choice.
   window.addEventListener("storage", (event) => {
     if (event.key !== ALERTS_KEY && event.key !== null) return;
-    prefs = readAlerts(safeStorage());
+    prefs = readAlerts(browserStorage());
     if (!prefs.badge) setUnseen(0);
     if (!alertsEnabled() && recheck !== null) {
       clearTimeout(recheck);
