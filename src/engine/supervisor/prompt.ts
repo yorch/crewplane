@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import type { snapshot } from "../../board.ts";
 import type { Config, Work } from "../../contracts.ts";
 import { supervisorGitEnvironment } from "../../environment.ts";
 import type { HarnessAdapter } from "../../ports.ts";
@@ -10,8 +9,7 @@ import {
   maxInstructionBytes,
   readInstructionFile,
 } from "../harness.ts";
-
-type Board = Awaited<ReturnType<typeof snapshot>>;
+import type { Board } from "./context.ts";
 
 const maxNoteBytes = 16384;
 /**

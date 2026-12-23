@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Node, SourceFile } from "typescript/unstable/ast";
@@ -293,22 +300,30 @@ beforeAll(async () => {
     sources.set(label, source);
     await writeFile(join(directory, name), source);
   }
-  const real = new URL("./supervisor.ts", import.meta.url);
-  sources.set("real", await readFile(real, "utf8"));
-  await writeFile(join(directory, "real.ts"), sources.get("real") as string);
-  names.push("real.ts");
-  const anchor = "          record.cwd = cwd;\n";
-  const realText = sources.get("real") as string;
-  if (!realText.includes(anchor)) throw new Error("mutation anchor moved");
-  sources.set(
-    "real-mutated",
-    realText.replace(anchor, `${anchor}          record.status = "idle";\n`),
-  );
-  await writeFile(
-    join(directory, "real-mutated.ts"),
-    sources.get("real-mutated") as string,
-  );
-  names.push("real-mutated.ts");
+  const add = async (label: string, name: string, source: string) => {
+    sources.set(label, source);
+    await writeFile(join(directory, name), source);
+    names.push(name);
+  };
+  // The entry point and every module it is made of.
+  const engine = new URL(".", import.meta.url);
+  const modules = (await readdir(new URL("supervisor", engine)))
+    .filter((name) => /\.ts$/.test(name) && !/\.test\.ts$/.test(name))
+    .map((name) => `supervisor/${name}`);
+  const anchor = /^ +record\.cwd = cwd;\n/m;
+  let anchors = 0;
+  for (const [i, module] of ["supervisor.ts", ...modules].entries()) {
+    const source = await readFile(new URL(module, engine), "utf8");
+    await add(`real:${module}`, `real-${i}.ts`, source);
+    if (!anchor.test(source)) continue;
+    anchors++;
+    await add(
+      "real-mutated",
+      "real-mutated.ts",
+      source.replace(anchor, (line) => `${line}record.status = "idle";\n`),
+    );
+  }
+  if (anchors !== 1) throw new Error("mutation anchor moved");
   await writeFile(
     join(directory, "tsconfig.json"),
     JSON.stringify({
@@ -321,15 +336,9 @@ beforeAll(async () => {
     openProject: join(directory, "tsconfig.json"),
   });
   const program = snapshot.getProjects()[0]?.program;
-  let index = 0;
-  for (const label of sources.keys()) {
-    const name =
-      label === "real"
-        ? "real.ts"
-        : label === "real-mutated"
-          ? "real-mutated.ts"
-          : `case-${index++}.ts`;
-    const file = program?.getSourceFile(join(directory, name));
+  // Both were filled in the same order.
+  for (const [index, label] of [...sources.keys()].entries()) {
+    const file = program?.getSourceFile(join(directory, String(names[index])));
     if (!file) throw new Error(`Could not parse ${label}`);
     files.set(label, file);
   }
@@ -355,7 +364,12 @@ it.each(Object.keys(bypasses))("catches the bypass form: %s", (label) => {
 });
 
 it("never assigns a record's status or pause kind outside the one revision-bumping helper", () => {
-  expect(scan("real"), "route these through transition()").toEqual([]);
+  const real = [...sources.keys()].filter((label) => label.startsWith("real:"));
+  expect(real.length).toBeGreaterThan(5);
+  for (const label of real)
+    expect(scan(label), `${label}: route these through transition()`).toEqual(
+      [],
+    );
 });
 
 it("is not vacuous: one injected assignment in the real supervisor source is reported", () => {

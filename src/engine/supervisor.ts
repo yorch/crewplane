@@ -19,7 +19,7 @@ import { harnessEnvironment } from "../environment.ts";
 import { durableMkdir, publishJson } from "../io.ts";
 import { probeProcess } from "../liveness.ts";
 import { invalidPrivateState, readPrivateJson } from "../private-json.ts";
-import { coordinatorOf, reviewersOf } from "../project.ts";
+import { coordinatorOf } from "../project.ts";
 import {
   assertNoUnsupervisedRuns,
   findUnsupervisedRuns,
@@ -35,7 +35,6 @@ import {
   control,
   maxNotes,
   noteAppliesTo,
-  noteTask,
   operatorNote,
   recordOutcome,
   recoveryTarget,
@@ -68,9 +67,31 @@ import {
 import { loadedScheduling } from "./scheduling.ts";
 import { workdir } from "./supervisor/checkout.ts";
 import { validateConfig } from "./supervisor/config.ts";
+import type { Board, ServeOptions, Supervisor } from "./supervisor/context.ts";
 import { causeOf, gitLocation } from "./supervisor/git.ts";
+import {
+  boundNotes,
+  fromOperator,
+  keepNotes,
+  returnNotes,
+  undeliverable,
+} from "./supervisor/notes.ts";
+import {
+  cancelRuns,
+  clearCancelTimer,
+  groupTarget,
+  signalGroup,
+} from "./supervisor/processes.ts";
 import { progress } from "./supervisor/progress.ts";
 import { boundedNotes, prompt } from "./supervisor/prompt.ts";
+import {
+  bumpLane,
+  compactHistory,
+  emptyState,
+  save,
+  transition,
+  unverified,
+} from "./supervisor/state.ts";
 import {
   awaitsReply,
   evaluateTurnWait,
@@ -84,8 +105,8 @@ export { validateConfig } from "./supervisor/config.ts";
 export { gitLocation } from "./supervisor/git.ts";
 export { progress } from "./supervisor/progress.ts";
 export { boundedNotes } from "./supervisor/prompt.ts";
+export { compactHistory, emptyState } from "./supervisor/state.ts";
 
-type Board = Awaited<ReturnType<typeof snapshot>>;
 async function read<T>(path: string, fallback: T): Promise<T> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as T;
@@ -120,33 +141,6 @@ export function command(
   );
 }
 
-/** Whether a process of the record may still be alive. */
-const unverified = (r: RecordState) =>
-  r.status === "running" ||
-  !!r.pid ||
-  !!r.processGroupId ||
-  r.cleanupUnverified === true;
-
-/** What to signal for a run: its process group, or the child itself on Windows. */
-const groupTarget = (record: { pid?: number; processGroupId?: number }) => {
-  const pid = record.processGroupId ?? record.pid;
-  if (!pid) return undefined;
-  return process.platform === "win32" ? (record.pid ?? pid) : -pid;
-};
-
-/** The state of a supervisor that has never run. */
-export const emptyState = (): State => ({
-  version: 1,
-  running: false,
-  checkedAt: "",
-  pid: process.pid,
-  draining: false,
-  held: [],
-  commands: [],
-  records: {},
-  notices: {},
-});
-
 /**
  * `directory` is the private control directory (see src/control.ts); the board
  * and operational traces live in `options.store` (default: the project store),
@@ -156,26 +150,12 @@ export async function serve(
   initialConfig: Config,
   directory: string,
   signal: AbortSignal,
-  options: {
-    store?: string;
-    gitCommon?: string;
-    readBoard?: typeof snapshot;
-    /** Called once, after startup checks passed and state reports running. */
-    onStarted?: () => void;
-    writeState?: typeof publishJson;
-    runTimeoutMs?: number;
-    cleanupGraceMs?: number;
-    stdioGraceMs?: number;
-    /** Liveness probe for retained child pids and (negative) process groups. */
-    probe?: typeof probeProcess;
-    /** Control history file limits and filesystem seam (tests inject failures and small bounds). */
-    controlHistory?: Parameters<typeof createHistoryWriter>[1];
-  } = {},
+  options: ServeOptions = {},
 ) {
   const probe = options.probe ?? probeProcess;
   const startedAt = new Date().toISOString();
   const readBoard = options.readBoard ?? snapshot;
-  let config = validateConfig(initialConfig);
+  const config = validateConfig(initialConfig);
   await ensureControlDirectory(directory);
   const store =
     options.store ??
@@ -239,142 +219,28 @@ export async function serve(
   // control-history.ts). Never throws; a failure is counted into the state.
   const history = createHistoryWriter(directory, options.controlHistory);
   await history.start(state.controlLog ?? [], state.controlSeq ?? 0);
-  const children = new Map<string, ChildProcess>();
-  const cancelTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const clearCancelTimer = (key: string) => {
-    const timer = cancelTimers.get(key);
-    if (timer) clearTimeout(timer);
-    cancelTimers.delete(key);
-  };
-  const signalGroup = (record: RecordState, name: NodeJS.Signals) => {
-    const target = groupTarget(record);
-    if (target === undefined) return;
-    try {
-      process.kill(target, name);
-    } catch {
-      /* the run's cleanup verifies the group and retains it when unverified */
-    }
-  };
-  // Escalate to SIGKILL only if the same child/run is still active after the grace period.
-  const armCancelKill = (record: RecordState) => {
-    // A repeated request must not postpone an escalation already under way.
-    if (cancelTimers.has(record.key)) return;
-    const child = children.get(record.key);
-    const runId = record.runId;
-    const armedTarget = groupTarget(record);
-    cancelTimers.set(
-      record.key,
-      setTimeout(() => {
-        cancelTimers.delete(record.key);
-        if (
-          children.get(record.key) === child &&
-          record.runId === runId &&
-          groupTarget(record) === armedTarget
-        )
-          signalGroup(record, "SIGKILL");
-      }, options.cleanupGraceMs ?? 1000),
-    );
-  };
-  let rescan = true;
-  const settling = new Map<string, Promise<void>>();
-  let saving = Promise.resolve();
-  const bumpLane = (name: string) => {
-    state.laneRev ??= {};
-    state.laneRev[name as Lane] = (state.laneRev[name as Lane] ?? 0) + 1;
-  };
-  /** TERM, then KILL, every live run of this supervisor that matches; how many. */
-  const cancelRuns = (matches: (record: RecordState) => boolean) => {
-    const active = Object.values(state.records).filter(
-      (record) =>
-        record.status === "running" &&
-        !record.finishedAt &&
-        children.has(record.key) &&
-        matches(record),
-    );
-    for (const record of active) {
-      if (!record.cancelRequested) {
-        record.cancelRequested = true;
-        bumpLane(record.lane);
-      }
-      signalGroup(record, "SIGTERM");
-      armCancelKill(record);
-    }
-    return active.length;
-  };
-  /**
-   * The only place a record's status or pause kind changes. The lane revision
-   * is the pin every widening control carries (`expectRev`): it moves exactly
-   * when a record's status or pause kind actually changes, so re-asserting the
-   * state a record already has (a scheduling pass that re-pauses a lane still
-   * blocked by retained ownership) never invalidates an operator's pin. The
-   * control handlers pass `bump: false` and bump once per batch themselves.
-   * `pauseKind` `undefined` keeps the current kind, `null` clears it; an absent
-   * kind and a cleared kind are the same state.
-   */
-  const transition = (
-    record: RecordState,
-    status: RecordState["status"],
-    pauseKind?: RecordState["pauseKind"] | null,
-    bump = true,
-  ) => {
-    const before = { status: record.status, pauseKind: record.pauseKind };
-    record.status = status;
-    if (pauseKind === null) delete record.pauseKind;
-    else if (pauseKind !== undefined) record.pauseKind = pauseKind;
-    const changed =
-      before.status !== record.status ||
-      (before.pauseKind ?? null) !== (record.pauseKind ?? null);
-    if (bump && changed) bumpLane(record.lane);
-    return changed;
-  };
-  const keepNotes = (lane: Lane, notes: string[]) => {
-    if (notes.length) state.notices[lane] = notes;
-    else delete state.notices[lane];
-    // The age feeds the watchdog's stall check, which must not see its own note.
-    if (state.noticeQueuedAt && !notes.some(fromOperator))
-      delete state.noticeQueuedAt[lane];
-  };
-  /** Keeps the newest notes that may wait for a lane; a dropped one is logged. */
-  const boundNotes = (lane: Lane, all: string[]) => {
-    // One waiting watchdog note about a problem says as much as several.
-    const notes = all.filter(
-      (note, i) => fromOperator(note) || all.indexOf(note) === i,
-    );
-    const excess = notes.length - maxNotes;
-    if (excess > 0)
-      console.error(
-        `Dropped the ${excess} oldest waiting operator note(s) for ${lane}: at most ${maxNotes} can wait`,
-      );
-    keepNotes(lane, notes.slice(-maxNotes));
-  };
-  /**
-   * Puts back what a run that did not complete was given, as its messages stay
-   * unseen: the next run must still read an answer or a denial.
-   */
-  const returnNotes = (record: RecordState) => {
-    const notes = record.deliveredNotes;
-    if (!notes) return;
-    delete record.deliveredNotes;
-    const since = record.startedAt ?? new Date().toISOString();
-    state.noticeQueuedAt ??= {};
-    const queued = state.noticeQueuedAt[record.lane];
-    state.noticeQueuedAt[record.lane] =
-      queued && queued < since ? queued : since;
-    boundNotes(record.lane, [...notes, ...(state.notices[record.lane] ?? [])]);
-  };
-  const save = () => {
-    state.checkedAt = new Date().toISOString();
-    const historyStats = history.stats();
-    if (historyStats) state.controlHistory = historyStats;
-    else delete state.controlHistory;
-    const copy = structuredClone(state);
-    saving = saving
-      .catch(() => {})
-      .then(() => (options.writeState ?? atomic)(statePath, copy));
-    return saving;
-  };
   const commandsDir = join(directory, "commands");
-  let previousGeneration: string | undefined;
+  const ctx: Supervisor = {
+    directory,
+    store,
+    statePath,
+    commandsDir,
+    signal,
+    startedAt,
+    options,
+    probe,
+    readBoard,
+    history,
+    state,
+    config,
+    previousGeneration: undefined,
+    rescan: true,
+    saving: Promise.resolve(),
+    children: new Map(),
+    settling: new Map(),
+    cancelTimers: new Map(),
+  };
+  const { children, settling } = ctx;
   /** Commands not consumed yet, oldest first. */
   const readCommands = async () => {
     const queuedFiles = (await readdir(commandsDir)).filter((f) =>
@@ -412,7 +278,7 @@ export async function serve(
         : c.v === 1 && ["nudge", "stop", "rollout"].includes(c.action);
     const previousGenCommand =
       !!c.generation &&
-      c.generation === previousGeneration &&
+      c.generation === ctx.previousGeneration &&
       !!c.at &&
       c.at >= startedAt;
     return !(currentGeneration || previousGenCommand);
@@ -436,7 +302,7 @@ export async function serve(
     at: string,
   ) => {
     recordOutcome(state, file, c, outcome, code, at);
-    await save();
+    await save(ctx);
     // The outcome is persisted; copy it to the history file (best effort,
     // never throws) and only then consume the command.
     await history.sync(state.controlLog ?? []);
@@ -460,7 +326,7 @@ export async function serve(
         if (isStale(c)) continue;
         const at = c.at ?? new Date().toISOString();
         if (c.action === "cancel") {
-          const count = cancelRuns(cancelTargets(c));
+          const count = cancelRuns(ctx, cancelTargets(c));
           await settleCommand(
             file,
             c,
@@ -469,7 +335,7 @@ export async function serve(
             at,
           ).catch(() => {});
         } else if (c.action === "stop") {
-          if (c.cancelActive) cancelRuns(() => true);
+          if (c.cancelActive) cancelRuns(ctx, () => true);
           await recordStop(at)
             .then(() =>
               settleCommand(
@@ -483,7 +349,7 @@ export async function serve(
             .catch(() => {});
         }
       }
-      await save().catch(() => {}); // Heartbeat, and the draining flag.
+      await save(ctx).catch(() => {}); // Heartbeat, and the draining flag.
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
   };
@@ -495,15 +361,15 @@ export async function serve(
     ))
       latest.set(r.lane, r);
     for (const [lane, prior] of latest) {
-      const configured = config.lanes[lane];
+      const configured = ctx.config.lanes[lane];
       if (configured) assertSwitch(configured, prior, state.running);
     }
     for (const record of Object.values(state.records)) {
-      returnNotes(record);
+      returnNotes(state, record);
       if (record.status !== "running" && !record.pid && !record.processGroupId)
         continue;
       if (!record.pid) {
-        transition(record, "paused", "failure");
+        transition(state, record, "paused", "failure");
         record.reason =
           "Prior run has no child identity; inspect and retry explicitly";
         continue;
@@ -511,26 +377,26 @@ export async function serve(
       // Proven gone before the state was adopted (assertNoUnsupervisedRuns).
       delete record.pid;
       delete record.processGroupId;
-      transition(record, "paused", "failure");
+      transition(state, record, "paused", "failure");
       record.reason =
         "Prior run interrupted; inspect worktree and retry explicitly";
     }
     await traces.reconcile([]);
-    state.scheduling = loadedScheduling(config);
+    state.scheduling = loadedScheduling(ctx.config);
     await atomic(join(directory, "desired.json"), {
       version: 1,
       desiredRunning: true,
       reason: "start",
       at: new Date().toISOString(),
     });
-    previousGeneration = state.generation;
+    ctx.previousGeneration = state.generation;
     state.generation = randomUUID();
     state.running = true;
     state.pid = process.pid;
     // Recorded so a mismatched CLI can name the release that reads the queue.
     state.supervisorVersion = pkg.version;
     state.draining = false;
-    await save(); // Publish the active generation before slow startup projections.
+    await save(ctx); // Publish the active generation before slow startup projections.
     for (const run of endedRuns) await forgetOwnedRun(directory, run.runId);
     await durableMkdir(commandsDir, { root: directory });
     await pruneFailureLogs(directory);
@@ -549,9 +415,9 @@ export async function serve(
       additionalProperties: false,
     });
     // Ignore old, already-serviced history on first startup. Pending tasks/reviews bootstrap separately.
-    const initial = await readBoard(config.root);
+    const initial = await readBoard(ctx.config.root);
 
-    await save();
+    await save(ctx);
     options.onStarted?.();
     let stopRecorded = false;
     let boardProblem = "";
@@ -598,19 +464,15 @@ export async function serve(
           : [];
         const laneKnown =
           !!lane &&
-          (Object.hasOwn(config.lanes, lane) ||
+          (Object.hasOwn(ctx.config.lanes, lane) ||
             laneRecords.length > 0 ||
             state.held.includes(lane));
         const revision = (name: string) => state.laneRev?.[name as Lane] ?? 0;
-        const bump = (name: string) => {
-          state.laneRev ??= {};
-          state.laneRev[name as Lane] = revision(name) + 1;
-        };
         const queueNote = (text: string, task?: string, to = lane) => {
           if (!to) return;
           state.noticeQueuedAt ??= {};
           state.noticeQueuedAt[to] ??= at;
-          boundNotes(to, [
+          boundNotes(state, to, [
             ...(state.notices[to] ?? []),
             operatorNote(text, task),
           ]);
@@ -638,7 +500,7 @@ export async function serve(
               code = "ALREADY_HELD";
             } else {
               state.held.push(lane);
-              bump(lane);
+              bumpLane(state, lane);
               outcome = "applied";
               code = "HELD";
             }
@@ -651,9 +513,9 @@ export async function serve(
                 record.pauseKind === "operator" ||
                 record.reason === "Operator hold"
               ) {
-                const changed = transition(record, "idle", null, false);
+                const changed = transition(state, record, "idle", null, false);
                 record.noProgress = 0;
-                if (changed) bump(record.lane);
+                if (changed) bumpLane(state, record.lane);
               }
             outcome = "applied";
             code = "RELEASED";
@@ -666,17 +528,18 @@ export async function serve(
                 record.pauseKind === "operator" ||
                 record.reason === "Operator hold"
               ) {
-                if (transition(record, "idle", null, false)) moved = true;
+                if (transition(state, record, "idle", null, false))
+                  moved = true;
                 record.noProgress = 0;
               }
-            if (moved) bump(lane);
+            if (moved) bumpLane(state, lane);
             outcome = wasHeld || laneRecords.length ? "applied" : "noop";
             code = "RELEASED";
           } else code = "UNKNOWN_TARGET";
         } else if (c.action === "stop") {
           await recordStop(at);
           state.draining = true;
-          if (c.cancelActive === true) cancelRuns(() => true);
+          if (c.cancelActive === true) cancelRuns(ctx, () => true);
           outcome = "applied";
           code = c.cancelActive === true ? "STOP_CANCEL" : "DRAINING";
         } else if (c.action === "rollout") {
@@ -699,7 +562,7 @@ export async function serve(
             code = "ROLLOUT";
           }
         } else if (c.action === "cancel") {
-          const count = cancelRuns(cancelTargets(c));
+          const count = cancelRuns(ctx, cancelTargets(c));
           outcome = count ? "applied" : "refused";
           code = count ? "CANCEL_REQUESTED" : "RUN_NOT_ACTIVE";
         } else if (c.action === "retry") {
@@ -717,7 +580,7 @@ export async function serve(
                 (r) => !!r.sessionId,
               ],
             );
-            const configured = config.lanes[lane];
+            const configured = ctx.config.lanes[lane];
             if (typeof targetRecord === "string") code = targetRecord;
             else if (
               targetRecord.status === "running" ||
@@ -764,11 +627,11 @@ export async function serve(
                 note: (c.text ?? "").slice(0, 32768),
               };
               delete targetRecord.sessionId;
-              transition(targetRecord, "idle", null, false);
+              transition(state, targetRecord, "idle", null, false);
               targetRecord.noProgress = 0;
               delete targetRecord.pauseId;
               targetRecord.reason = "Operator requested a fresh native session";
-              bump(lane);
+              bumpLane(state, lane);
               queueNote(c.text ?? "Fresh native session", c.task);
               outcome = "applied";
               code = "NEW_SESSION";
@@ -803,12 +666,12 @@ export async function serve(
                   record.status === "paused" &&
                   ["failure", "no-progress"].includes(record.pauseKind ?? "")
                 ) {
-                  transition(record, "idle", null, false);
+                  transition(state, record, "idle", null, false);
                   record.noProgress = 0;
                   delete record.pauseId;
                 }
               }
-              bump(lane);
+              bumpLane(state, lane);
               queueNote(c.text ?? "Cleanup acknowledged", c.task);
               outcome = "applied";
               code = "CLEANUP_ACKNOWLEDGED";
@@ -836,11 +699,11 @@ export async function serve(
               code = "NOTHING_TO_RECOVER";
             } else {
               for (const record of recoverable) {
-                transition(record, "idle", null, false);
+                transition(state, record, "idle", null, false);
                 record.noProgress = 0;
                 delete record.pauseId;
               }
-              bump(lane);
+              bumpLane(state, lane);
               queueNote(c.text ?? "Operator requested retry", c.task);
               outcome = "applied";
               code = "RETRY";
@@ -863,10 +726,10 @@ export async function serve(
           else if (c.expectRev !== undefined && c.expectRev !== revision(lane))
             code = "STALE_REVISION";
           else {
-            transition(targetRecord, "idle", null, false);
+            transition(state, targetRecord, "idle", null, false);
             targetRecord.noProgress = 0;
             delete targetRecord.pauseId;
-            bump(lane);
+            bumpLane(state, lane);
             outcome = "applied";
             if (c.resolution === "approve" && isAdvisoryRun(targetRecord)) {
               // The reviewer cannot act on an approval: its request is served.
@@ -885,7 +748,7 @@ export async function serve(
               queueNote(
                 `The operator took over the findings of ${lane}'s no-tools review${c.task ? ` of ${c.task}` : ""}${requestId ? ` (request ${requestId})` : ""}. ${lane} will not answer that request: if it is still open, do not wait for a reply and decide the next step from the operator's note. The note: ${c.text ?? ""}`,
                 c.task,
-                coordinatorOf(config),
+                coordinatorOf(ctx.config),
               );
               code = "FINDINGS_TAKEN_OVER";
             } else {
@@ -922,7 +785,7 @@ export async function serve(
           }
         }
         await settleCommand(file, c, outcome, code, at);
-        if (outcome === "applied") rescan = true;
+        if (outcome === "applied") ctx.rescan = true;
       }
       if (!state.draining) {
         let candidate: unknown = null;
@@ -933,25 +796,27 @@ export async function serve(
         } catch {
           /* invalid or incomplete replacement keeps last known good */
         }
-        const decision = evaluateSchedulingReload(config, candidate, (value) =>
-          validateConfig(value as Config),
+        const decision = evaluateSchedulingReload(
+          ctx.config,
+          candidate,
+          (value) => validateConfig(value as Config),
         );
-        config = decision.config;
-        state.scheduling = loadedScheduling(config);
+        ctx.config = decision.config;
+        state.scheduling = loadedScheduling(ctx.config);
         state.configReload = {
           outcome: decision.outcome,
           errorCode: decision.errorCode,
           evaluatedAt: new Date().toISOString(),
         };
-        if (decision.outcome === "applied") rescan = true;
+        if (decision.outcome === "applied") ctx.rescan = true;
       }
-      if (!state.draining && (rescan || performance.now() >= nextScan)) {
-        rescan = false;
+      if (!state.draining && (ctx.rescan || performance.now() >= nextScan)) {
+        ctx.rescan = false;
         // Half a tick of slack: a timer firing early must not cost a whole one.
-        nextScan = performance.now() + config.intervalSeconds * 1000 - 500;
+        nextScan = performance.now() + ctx.config.intervalSeconds * 1000 - 500;
         let board: Board;
         try {
-          board = await readBoard(config.root);
+          board = await readBoard(ctx.config.root);
           boardProblem = "";
         } catch (error) {
           // Never let a stale queue read as current: withhold it and record why.
@@ -968,8 +833,8 @@ export async function serve(
               `Board unavailable; retrying without launching lanes: ${detail}`,
             );
           boardProblem = detail;
-          rescan = true;
-          await save();
+          ctx.rescan = true;
+          await save(ctx);
           await tick();
           continue;
         }
@@ -983,17 +848,17 @@ export async function serve(
         );
         for (const [lane, notes] of Object.entries(state.notices)) {
           const kept = (notes ?? []).filter(
-            (note) => !undeliverable(note, lane, board, config),
+            (note) => !undeliverable(note, lane, board, ctx.config),
           );
           if (!notes || kept.length === notes.length) continue;
           console.error(
             `Dropped ${notes.length - kept.length} operator note(s) for ${lane}: the task was accepted or reassigned before a run could deliver them`,
           );
-          keepNotes(lane, kept);
+          keepNotes(state, lane, kept);
         }
         let evaluation: ReturnType<typeof evaluateOrchestration>;
         try {
-          evaluation = evaluateOrchestration(board, state, config);
+          evaluation = evaluateOrchestration(board, state, ctx.config);
         } catch (error) {
           // Never let a stale queue read as current: withhold it and record why.
           delete state.queue;
@@ -1006,7 +871,7 @@ export async function serve(
           console.error(
             `Scheduling evaluation failed (${failure.code}); retrying without launching lanes`,
           );
-          await save();
+          await save(ctx);
           await tick();
           continue;
         }
@@ -1024,16 +889,16 @@ export async function serve(
             `Task(s) not scheduled because their scheduling metadata or reported status is invalid; the others continue: ${evaluation.invalidSchedulingTaskIds.slice(0, 20).join(", ")}`,
           );
         const pendingTimes = board.unanswered
-          .filter((m) => m.to === coordinatorOf(config))
+          .filter((m) => m.to === coordinatorOf(ctx.config))
           .map((m) => Date.parse(m.at))
           .filter(Number.isFinite);
-        const queuedAt = state.noticeQueuedAt?.[coordinatorOf(config)];
+        const queuedAt = state.noticeQueuedAt?.[coordinatorOf(ctx.config)];
         if (queuedAt) pendingTimes.push(Date.parse(queuedAt));
         const planningIdle =
           !!evaluation.planning &&
           !board.tasks.some((t) => t.live && !t.live.accepted) &&
-          !state.held.includes(coordinatorOf(config)) &&
-          !!config.lanes[coordinatorOf(config)]?.enabled;
+          !state.held.includes(coordinatorOf(ctx.config)) &&
+          !!ctx.config.lanes[coordinatorOf(ctx.config)]?.enabled;
         const ready = oldestReady(board, state);
         state.attention = {
           oldestUnhandledAt: pendingTimes.length
@@ -1048,7 +913,7 @@ export async function serve(
         };
         for (const work of state.instanceHeld ? [] : evaluation.work) {
           if (signal.aborted) break;
-          if (children.size >= config.maxParallel) break;
+          if (children.size >= ctx.config.maxParallel) break;
           if (
             [...children.keys()].some(
               (k) => state.records[k]?.lane === work.lane,
@@ -1064,14 +929,14 @@ export async function serve(
                   occupiedTaskScope(board, r.task, work.task))),
           );
           if (prior?.pid || prior?.processGroupId || prior?.cleanupUnverified) {
-            transition(prior, "paused", "failure");
+            transition(state, prior, "paused", "failure");
             prior.reason =
               "Prior process ownership unverified; inspect before retry";
             continue;
           }
           let cwd: string;
           try {
-            cwd = await workdir(work, board, config);
+            cwd = await workdir(work, board, ctx.config);
           } catch (error) {
             const cause = causeOf(error);
             console.error(`Task checkout for ${work.lane} failed: ${cause}`);
@@ -1092,9 +957,9 @@ export async function serve(
               outputTokens: state.records[work.key]?.outputTokens ?? 0,
               finishedAt: new Date().toISOString(),
             };
-            transition(failed, "paused", "failure");
+            transition(state, failed, "paused", "failure");
             state.records[work.key] = failed;
-            await save();
+            await save(ctx);
             continue;
           }
           const old = state.records[work.key];
@@ -1126,23 +991,23 @@ export async function serve(
             outputTokensKnown: false,
           };
           if (old?.cwd && old.cwd !== cwd) {
-            transition(record, "paused", "failure");
+            transition(state, record, "paused", "failure");
             record.reason =
               "Native session checkout changed; inspect before retry";
-            await save();
+            await save(ctx);
             continue;
           }
-          const laneHarness = harnessName(config.lanes[work.lane]);
-          const sessionEpoch = config.lanes[work.lane]?.sessionEpoch;
+          const laneHarness = harnessName(ctx.config.lanes[work.lane]);
+          const sessionEpoch = ctx.config.lanes[work.lane]?.sessionEpoch;
           if (
             old?.sessionId &&
             ((old.harness ?? "codex") !== laneHarness ||
               old.sessionEpoch !== sessionEpoch)
           ) {
-            transition(record, "paused", "failure");
+            transition(state, record, "paused", "failure");
             record.reason =
               "Native session harness/epoch changed; inspect before retry";
-            await save();
+            await save(ctx);
             continue;
           }
           record.harness = laneHarness;
@@ -1154,7 +1019,7 @@ export async function serve(
           const output = join(logs, `${runId}.result.json`);
           const allNotes = state.notices[work.lane] ?? [];
           const applicable = allNotes.filter((note) =>
-            noteAppliesTo(note, work, coordinatorOf(config)),
+            noteAppliesTo(note, work, coordinatorOf(ctx.config)),
           );
           const bounded = boundedNotes(applicable);
           const notes = applicable.slice(0, bounded.count);
@@ -1162,7 +1027,7 @@ export async function serve(
           let promptText: string;
           try {
             invocation = command(
-              config,
+              ctx.config,
               record,
               schema,
               output,
@@ -1170,13 +1035,13 @@ export async function serve(
             );
             promptText = await prompt(
               work,
-              config,
+              ctx.config,
               bounded.encoded,
               adapter,
               board,
             );
           } catch (error) {
-            transition(record, "paused", "failure");
+            transition(state, record, "paused", "failure");
             record.reason =
               `Native prompt preparation failed: ${error instanceof Error ? error.message : "inspect configuration"}`.slice(
                 0,
@@ -1185,7 +1050,7 @@ export async function serve(
             record.finishedAt = new Date().toISOString();
             delete record.finalState;
             state.records[work.key] = record;
-            await save();
+            await save(ctx);
             continue;
           }
           const location = gitLocation(cwd);
@@ -1193,7 +1058,7 @@ export async function serve(
             board,
             cwd,
             work,
-            coordinatorOf(config),
+            coordinatorOf(ctx.config),
             location,
           );
           // Git above runs synchronously: let a pending stop signal in, then
@@ -1205,7 +1070,7 @@ export async function serve(
           delete record.permissionDenialsKnown;
           delete record.reportedCostUsd;
           delete record.costKnown;
-          transition(record, "running");
+          transition(state, record, "running");
           delete record.cancelRequested;
           delete record.pauseId;
           record.reason = work.reason;
@@ -1230,12 +1095,12 @@ export async function serve(
               harness: record.harness ?? "codex",
             });
           } catch {
-            transition(record, "paused", "failure");
+            transition(state, record, "paused", "failure");
             delete record.runId;
             record.reason =
               "Operational trace storage unavailable; inspect private disk";
             record.finishedAt = new Date().toISOString();
-            await save();
+            await save(ctx);
             continue;
           }
           if (record.sessionId) trace.session(record.sessionId);
@@ -1248,11 +1113,11 @@ export async function serve(
           };
           let child: ChildProcess;
           const childEnvironment = harnessEnvironment(laneHarness, {
-            passEnv: config.lanes[work.lane]?.passEnv,
+            passEnv: ctx.config.lanes[work.lane]?.passEnv,
             provider:
               laneHarness === "pi"
-                ? config.lanes[work.lane]?.piModel?.provider
-                : config.lanes[work.lane]?.model?.split("/")[0],
+                ? ctx.config.lanes[work.lane]?.piModel?.provider
+                : ctx.config.lanes[work.lane]?.model?.split("/")[0],
           });
           const errorOutput = new ErrorOutput(
             credentialValues(childEnvironment),
@@ -1272,7 +1137,7 @@ export async function serve(
               await durableMkdir(join(directory, "pi-sessions"), {
                 root: directory,
               });
-            await save(); // Write-ahead ownership before a detached process exists.
+            await save(ctx); // Write-ahead ownership before a detached process exists.
             recordOwnedRun(directory, owned);
             // Native session files inherit a private mask; restore before yielding.
             const previousMask = process.umask(0o077);
@@ -1293,7 +1158,7 @@ export async function serve(
               process.umask(previousMask);
             }
           } catch (error) {
-            transition(record, "paused", "failure");
+            transition(state, record, "paused", "failure");
             record.reason =
               "Native launch preparation failed; inspect storage and retry";
             record.finishedAt = new Date().toISOString();
@@ -1319,6 +1184,7 @@ export async function serve(
           if (child.pid !== undefined && notes.length) {
             record.deliveredNotes = notes;
             keepNotes(
+              state,
               work.lane,
               allNotes.filter((note) => !notes.includes(note)),
             );
@@ -1352,7 +1218,7 @@ export async function serve(
                 const changed = record.sessionId !== stream.sessionId;
                 record.sessionId = stream.sessionId;
                 if (changed)
-                  void save().catch(() => {
+                  void save(ctx).catch(() => {
                     traceIOFailed = true;
                   });
                 trace.session(stream.sessionId);
@@ -1432,8 +1298,8 @@ export async function serve(
               );
             },
             options.runTimeoutMs ??
-              (config.lanes[work.lane]?.maxRunMinutes ?? config.maxRunMinutes) *
-                60000,
+              (ctx.config.lanes[work.lane]?.maxRunMinutes ??
+                ctx.config.maxRunMinutes) * 60000,
           );
           let launchError: string | null = null;
           /** Best-effort: a log that cannot be written must not cost the outcome. */
@@ -1544,14 +1410,14 @@ export async function serve(
             let current: Board | undefined;
             for (let attempt = 0; !current && attempt < 5; attempt++) {
               if (attempt) await new Promise((r) => setTimeout(r, 500));
-              current = await readBoard(config.root).catch(() => undefined);
+              current = await readBoard(ctx.config.root).catch(() => undefined);
             }
             const completedBoard = current ?? board;
             const after = await progress(
               completedBoard,
               cwd,
               work,
-              coordinatorOf(config),
+              coordinatorOf(ctx.config),
               location,
             );
             const explicitWait =
@@ -1562,7 +1428,7 @@ export async function serve(
               );
             const wait = evaluateTurnWait({
               previousNoProgress:
-                work.lane === coordinatorOf(config) &&
+                work.lane === coordinatorOf(ctx.config) &&
                 (notes.some(fromOperator) ||
                   work.events.some((e) => !record.seen.includes(e)))
                   ? 0
@@ -1605,7 +1471,7 @@ export async function serve(
               record.waitingForEvent = false;
               record.progress = after;
               record.pauseId ??= randomUUID();
-              transition(record, "paused", "decision");
+              transition(state, record, "paused", "decision");
               record.reason = `Advisory output recorded; operator review required. Approve: you take the findings over and this review is not run again. Deny: it runs once more with your note. Findings: ${final.summary.slice(0, 500)}`;
               await trace.finish("finished", final.state);
               console.log(
@@ -1616,7 +1482,7 @@ export async function serve(
                   status: record.status,
                 }),
               );
-              await save();
+              await save(ctx);
               await rotateLogs(logs);
               return;
             }
@@ -1690,9 +1556,9 @@ export async function serve(
                   : null;
             if (kind === "decision" && !record.pauseId)
               record.pauseId = randomUUID();
-            returnNotes(record);
+            returnNotes(state, record);
             record.summary = valid ? final.summary : "";
-            transition(record, pause ? "paused" : "idle", kind);
+            transition(state, record, pause ? "paused" : "idle", kind);
             record.reason = pause
               ? `${pause}${kept === "kept" ? `; see ${record.failureLog} in the control directory` : kept === "lost" ? "; its error output could not be kept" : ""}`
               : valid
@@ -1718,7 +1584,7 @@ export async function serve(
                 status: record.status,
               }),
             );
-            await save();
+            await save(ctx);
             await rotateLogs(logs);
           };
           let finished = false;
@@ -1734,8 +1600,8 @@ export async function serve(
                 console.error(
                   `crewplane: result handling failed for ${work.lane}: ${String(error instanceof Error ? error.message : error).slice(0, 500)}`,
                 );
-                transition(record, "paused", "failure");
-                returnNotes(record);
+                transition(state, record, "paused", "failure");
+                returnNotes(state, record);
                 delete record.cancelRequested;
                 record.reason =
                   error === groupStuck
@@ -1748,7 +1614,7 @@ export async function serve(
                 await trace
                   .finish("paused", null, { failure: true })
                   .catch(() => {});
-                await save();
+                await save(ctx);
               })
               .then(async () => {
                 // The outcome is persisted; a retained group keeps its record.
@@ -1759,9 +1625,9 @@ export async function serve(
               })
               .finally(() => {
                 children.delete(work.key);
-                rescan = true;
+                ctx.rescan = true;
                 settling.delete(work.key);
-                clearCancelTimer(work.key);
+                clearCancelTimer(ctx, work.key);
               });
             settling.set(work.key, completion);
             void completion.catch(() => {});
@@ -1786,7 +1652,7 @@ export async function serve(
           });
           child.stdin?.on("error", () => {});
           try {
-            await save();
+            await save(ctx);
           } catch (error) {
             killGroup("SIGKILL");
             throw error;
@@ -1800,10 +1666,10 @@ export async function serve(
               pid: record.pid,
             }),
           );
-          await save();
+          await save(ctx);
         }
       }
-      await save();
+      await save(ctx);
       if (state.draining && !children.size) break;
       await tick();
     }
@@ -1821,7 +1687,7 @@ export async function serve(
     let persisted = false;
     for (let attempt = 0; attempt < 3 && !persisted; attempt++) {
       try {
-        await save();
+        await save(ctx);
         persisted = true;
       } catch {
         /* bounded recovery */
@@ -1875,24 +1741,6 @@ function oldestReady(board: Board, state: State) {
   return oldest;
 }
 
-/**
- * A note for a task its lane can no longer run: accepted, or now owned by
- * another implementer. A task that is not assigned yet keeps its notes.
- */
-function undeliverable(note: string, lane: Lane, board: Board, config: Config) {
-  const id = noteTask(note);
-  if (id === null || lane === coordinatorOf(config)) return false;
-  const live = board.tasks.find((task) => task.id === id)?.live;
-  if (!live) return false;
-  return (
-    !!live.accepted ||
-    (!reviewersOf(config).includes(lane) && live.assignment.owner !== lane)
-  );
-}
-
-/** The watchdog's own note is no sign that someone answered or steered. */
-const fromOperator = (note: string) => !isWatchdogNote(note);
-
 /** A completed turn has read what it was given: messages, events and notes. */
 function markSeen(record: RecordState, work: Work, board: Board) {
   const delivered = board.messages.filter((m) =>
@@ -1932,44 +1780,6 @@ function messageCursor(messages: Array<{ id: string; at: string }>) {
       .filter((m) => m.at === through)
       .map((m) => m.id),
   };
-}
-
-/** Retire terminal task identities while preserving hourly budget evidence. */
-export function compactHistory(
-  state: State,
-  liveTasks: ReadonlySet<string>,
-  now = Date.now(),
-) {
-  const recent = (at: number) => at <= now && now - at < 3600000;
-  const retired = state.retiredRuns ?? {};
-  for (const [lane, runs] of Object.entries(retired)) {
-    const kept = runs?.filter(recent) ?? [];
-    if (kept.length) retired[lane] = kept;
-    else delete retired[lane];
-  }
-  const resolved = Object.values(state.records)
-    .filter(
-      (record) =>
-        record.task &&
-        !liveTasks.has(record.task) &&
-        record.status !== "running" &&
-        !record.pid &&
-        !record.processGroupId &&
-        !record.cleanupUnverified,
-    )
-    .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-  for (const record of resolved.slice(100)) {
-    retired[record.lane] = [
-      ...(retired[record.lane] ?? []),
-      ...record.runs.filter(recent),
-    ];
-    delete state.records[record.key];
-  }
-  // At most 60 runs can authorize a lane in one hour. Keep the latest 60
-  // timestamps, including duplicates: they preserve every supported budget refusal.
-  for (const [lane, runs] of Object.entries(retired))
-    if (runs) retired[lane] = runs.sort((a, b) => a - b).slice(-60);
-  state.retiredRuns = retired;
 }
 
 function occupiedTaskScope(

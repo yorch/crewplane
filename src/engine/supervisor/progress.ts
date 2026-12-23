@@ -3,13 +3,11 @@ import { constants } from "node:fs";
 import { lstat, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { snapshot } from "../../board.ts";
 import type { Work } from "../../contracts.ts";
 import { sha256Json } from "../../hash.ts";
 import { defaultCoordinatorRole } from "../../project.ts";
+import type { Board } from "./context.ts";
 import { git, gitLocation } from "./git.ts";
-
-type Board = Awaited<ReturnType<typeof snapshot>>;
 
 const maxHashedBytes = 16 * 1024 * 1024;
 const maxIndexBytes = 256 * 1024 * 1024;

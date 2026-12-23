@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { snapshot } from "../../board.ts";
 import type { Config, Work } from "../../contracts.ts";
 import { sha256Json } from "../../hash.ts";
 import { durableMkdir } from "../../io.ts";
 import { coordinatorOf, reviewersOf } from "../../project.ts";
+import type { Board } from "./context.ts";
 import { git } from "./git.ts";
-
-type Board = Awaited<ReturnType<typeof snapshot>>;
 
 /** The directory a run works in, created and checked against its claim. */
 export async function workdir(work: Work, board: Board, config: Config) {
