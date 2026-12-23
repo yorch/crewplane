@@ -274,6 +274,9 @@ describe("release metadata", () => {
     const install = (version: string, mode = 0o755) => {
       const path = retainedReleasePath(version, env);
       mkdirSync(join(directory, "releases", version), { recursive: true });
+      // Modes are set explicitly: a group-writable umask must not change them.
+      chmodSync(join(directory, "releases"), 0o755);
+      chmodSync(join(directory, "releases", version), 0o755);
       writeFileSync(path, `#!/bin/sh\necho ${version}\n`, { mode });
       chmodSync(path, mode);
       return path;
@@ -503,7 +506,10 @@ describe("update runs", () => {
     const env = environment(join(directory, "cache"));
     const retained = retainedReleasePath("0.2.0", env);
     mkdirSync(join(retained, ".."), { recursive: true });
-    writeFileSync(retained, `${fakeRelease("0.2.0")}# kept\n`, { mode: 0o755 });
+    chmodSync(join(retained, "..", ".."), 0o755);
+    chmodSync(join(retained, ".."), 0o755);
+    writeFileSync(retained, `${fakeRelease("0.2.0")}# kept\n`);
+    chmodSync(retained, 0o755);
     const outcome = await runUpdate({
       current: "0.2.0",
       environment: env,
