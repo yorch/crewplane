@@ -2648,3 +2648,26 @@ it("lets the coordinator claim its next task in the primary checkout once the pr
     );
   });
 });
+
+it("warns when a review request does not name the current submission", async () => {
+  await fixture(({ root, b }) => {
+    const head = git(root, "rev-parse", "HEAD");
+    // Before any submission, and even before the task is assigned.
+    const [early] = reviewRequest(root, "HEAD").warnings;
+    expect(early).toContain("P1-01 has no submission");
+    expect(early).toContain(head);
+    assign(root);
+    ok(b, ...claim);
+    const source = submit(b, "example.txt", "one\n").commit;
+    expect(reviewRequest(root, source)).not.toHaveProperty("warnings");
+    const [wrong] = reviewRequest(root, head).warnings;
+    expect(wrong).toContain(`submitted at ${source}, not at ${head}`);
+    expect(wrong).toContain(`--commit ${source}`);
+    git(root, "merge", "-q", "--ff-only", source);
+    ok(root, ...accept);
+    expect(reviewRequest(root, source)).not.toHaveProperty("warnings");
+    expect(reviewRequest(root, head).warnings).toEqual([wrong]);
+    for (const stored of ok(root, "board").messages)
+      expect(stored).not.toHaveProperty("warnings");
+  });
+});

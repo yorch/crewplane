@@ -422,6 +422,22 @@ async function dependencyWarnings(ctx, id) {
     ? [`Published dependencies are not satisfied: ${waiting.join(", ")}`]
     : [];
 }
+/** Advisory: a review runs only while it names the task's frozen submission. */
+async function reviewWarnings(ctx, id, commit) {
+  const accepted = await read(taskPath(ctx, id, "accepted.json"), null);
+  const status = await read(taskPath(ctx, id, "status.json"), null);
+  const submitted = accepted
+    ? accepted.sourceCommit
+    : status?.state === "ready"
+      ? status.commit
+      : null;
+  if (submitted === commit) return [];
+  return [
+    submitted
+      ? `The reviewer will not start: ${id} was submitted at ${submitted}, not at ${commit}. Send the request again with --commit ${submitted}`
+      : `The reviewer will not start yet: ${id} has no submission. This review runs only once ${id} is submitted at ${commit}`,
+  ];
+}
 function mergeBase(left, right, cwd) {
   try {
     return git(["merge-base", left, right], cwd);
@@ -903,7 +919,11 @@ async function execute(command, o, ctx) {
         targetStatus?.state === "ready" && reviewCommit === targetStatus.commit,
         "Author correction must pin current frozen submission",
       );
-    return send(ctx, {
+    const warnings =
+      reviewCommit && !authorRequest
+        ? await reviewWarnings(ctx, messageTask, reviewCommit)
+        : [];
+    const sent = await send(ctx, {
       ...(targetAssignment || boundAssignment
         ? {
             assignmentId: targetAssignment
@@ -919,6 +939,7 @@ async function execute(command, o, ctx) {
       replyTo: o["reply-to"] ?? null,
       text: await text(o, ctx.root),
     });
+    return withWarnings(sent, warnings);
   }
   const id = task(o.task);
   if (command === "schedule") {
