@@ -570,7 +570,12 @@ it("explains stale and refused outcomes in plain language", async () => {
     .locator("#control-error")
     .getByText("Type runner to confirm")
     .waitFor();
-  await page.locator("#control-typed").fill("runner");
+  // A phone keyboard must neither capitalise nor correct the word, and one
+  // that did is still understood.
+  const typed = page.locator("#control-typed");
+  expect(await typed.getAttribute("autocapitalize")).toBe("none");
+  expect(await typed.getAttribute("autocorrect")).toBe("off");
+  await typed.fill(" Runner ");
   await dialog.getByRole("button", { name: "Cancel run" }).click();
   await page
     .locator("#control-feedback")

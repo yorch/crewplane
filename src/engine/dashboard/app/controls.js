@@ -504,6 +504,9 @@ function openDialog(p, key, decision) {
     typed.id = "control-typed";
     typed.type = "text";
     typed.autocomplete = "off";
+    // Phone keyboards capitalise and correct what is typed here.
+    typed.autocapitalize = "none";
+    typed.setAttribute("autocorrect", "off");
     typed.spellcheck = false;
     typed.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.isComposing) return;

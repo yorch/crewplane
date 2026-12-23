@@ -157,7 +157,11 @@ export function formProblem(p, form) {
     return `The note is too long: ${noteCount(note).text}. Shorten it; nothing was sent.`;
   if (p.ack && form.ack !== true)
     return "Confirm the statement above to continue.";
-  if (p.confirmWord && (form.typed ?? "").trim() !== p.confirmWord)
+  // The word shows intent, so how a keyboard cased it does not matter.
+  if (
+    p.confirmWord &&
+    (form.typed ?? "").trim().toLowerCase() !== p.confirmWord.toLowerCase()
+  )
     return `Type ${p.confirmWord} to confirm.`;
   return null;
 }
