@@ -114,8 +114,7 @@ async function optionalJson(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    // The fixed wording of the dashboard's reader, which never sends a path.
-    throw new Error("Invalid private state; inspect before recovery");
+    throw error;
   }
 }
 
@@ -144,7 +143,12 @@ export async function inspectConfiguration(input: {
     });
   try {
     checkControlDirectory(controlDir);
-    config = (await readJson(join(controlDir, "config.json"))) as Config | null;
+    config = (await readJson(join(controlDir, "config.json")).catch(() => {
+      // One wording for every reader and cause; the path is private.
+      throw new Error(
+        "The installed configuration file cannot be read as JSON. Install it again with crewplane configure --file PATH",
+      );
+    })) as Config | null;
   } catch (error) {
     configState = "invalid";
     configProblems.push({
