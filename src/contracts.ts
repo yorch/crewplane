@@ -86,6 +86,17 @@ export interface ControlLogEntry {
   at: string;
   issuer: string | null;
 }
+/** What the records retired from a lane had reported, so that totals never go down. */
+export interface RetiredUsage {
+  records: number;
+  input: number;
+  /** How many of the records reported it; the others are unknown, not zero. */
+  inputRecords: number;
+  output: number;
+  outputRecords: number;
+  /** Records that had reported a cost. The amounts are not kept. */
+  costRecords: number;
+}
 export interface State {
   version: 1 | 2;
   running: boolean;
@@ -107,6 +118,8 @@ export interface State {
   commands: string[];
   records: Record<string, RecordState>;
   retiredRuns?: Partial<Record<Lane, number[]>>;
+  /** Absent in states of earlier versions, which did not count what they retired. */
+  retiredUsage?: Partial<Record<Lane, RetiredUsage>>;
   notices: Partial<Record<Lane, string[]>>;
   instanceHeld?: boolean;
   laneRev?: Partial<Record<Lane, number>>;

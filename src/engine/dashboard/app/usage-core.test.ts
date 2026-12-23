@@ -9,8 +9,10 @@ import {
   hourLabel,
   laneMeter,
   niceMax,
+  retiredCostNote,
   seriesRows,
   tokenFacts,
+  totalsNote,
 } from "./usage-core.js";
 
 const starts = Array.from({ length: 24 }, (_, i) =>
@@ -329,4 +331,41 @@ it("labels hours with their minutes where the zone is off the hour", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+it("says beside the sums what they cover, retired records included", () => {
+  expect(
+    tokenFacts({
+      input: 5000,
+      output: 10,
+      recordsReportingInput: 120,
+      recordsReportingOutput: 1,
+      retainedRecords: 100,
+      retiredRecords: 1100,
+    }).input,
+  ).toEqual({ value: "5,000", coverage: "120 of 1,200 records reported it" });
+  const note = totalsNote({
+    state: "available",
+    retainedRecords: 104,
+    retiredRecords: 25,
+  });
+  expect(note).toContain(
+    "They cover 104 records the supervisor still holds and 25 older finished ones it has retired.",
+  );
+  expect(note).toContain("not lifetime totals");
+  expect(
+    totalsNote({ state: "available", retainedRecords: 1, retiredRecords: 0 }),
+  ).toContain("They cover 1 record the supervisor still holds. ");
+  expect(totalsNote({ state: "missing" })).not.toContain("cover");
+});
+
+it("says when costs are no longer listed", () => {
+  expect(retiredCostNote({ retiredRecords: 0 })).toBeNull();
+  expect(retiredCostNote(undefined)).toBeNull();
+  expect(retiredCostNote({ retiredRecords: 1 })).toBe(
+    "1 older finished record also reported a cost. It is no longer listed, and the amount is not kept.",
+  );
+  expect(retiredCostNote({ retiredRecords: 20 })).toBe(
+    "20 older finished records also reported a cost. They are no longer listed, and the amounts are not kept.",
+  );
 });

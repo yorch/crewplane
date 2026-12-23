@@ -592,6 +592,8 @@ it("shows runs against caps as text and meters, durations, labelled counters, co
     "Every cap here comes from the installed configuration.",
   );
   expect(summary).toContain("not a total across agents");
+  // What the sums leave out stands beside them, not only in the disclosure.
+  expect(summary).toContain("not lifetime totals");
   expect(summary).toContain(
     "The running supervisor loaded different caps (4 runs per hour",
   );
