@@ -244,6 +244,21 @@ describe("install.sh", () => {
     assert(!existsSync(directory));
   });
 
+  it("refuses a flag where --dir or --version expects a value", async () => {
+    for (const args of [
+      ["--dir", "--dry-run"],
+      ["--prefix", "--dry-run"],
+      ["--version", "--dry-run"],
+    ]) {
+      const directory = join(temporary(), "bin");
+      const result = await install(directory, args);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.match(result.stderr, /requires a value, not the option --dry-run/);
+      assert(!existsSync(directory));
+      assert(!existsSync("--dry-run"));
+    }
+  });
+
   it("accepts --version=, --dir= and --prefix= forms without hanging", async () => {
     const equalsTarget = join(temporary(), "target-equals");
     const versioned = await install(equalsTarget, [`--version=${patch}`]);
