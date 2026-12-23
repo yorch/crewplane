@@ -1907,6 +1907,20 @@ details.info p {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.usage-block h3 {
+  font-size: 13px;
+  font-weight: 650;
+}
+.panel > .usage-block {
+  margin-top: 14px;
+}
+.usage-cost-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 12px;
+}
 .usage-block h4 {
   color: var(--muted);
   font-size: 12px;
