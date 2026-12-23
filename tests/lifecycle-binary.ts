@@ -23,6 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { probeProcess } from "../src/liveness.ts";
+import { until as poll } from "./support/wait.ts";
 
 if (process.platform !== "darwin" && process.platform !== "linux")
   throw Error("Lifecycle acceptance requires macOS/Linux");
@@ -57,13 +58,8 @@ const alive = (pid: number) => {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 };
-const until = async (check: () => boolean, label: string, limit = 20000) => {
-  const end = Date.now() + limit;
-  while (!check()) {
-    if (Date.now() > end) throw Error(`Native lifecycle timeout: ${label}`);
-    await Bun.sleep(30);
-  }
-};
+const until = (check: () => boolean, label: string, limit = 20000) =>
+  poll(check, limit, `Native lifecycle: ${label}`, 30);
 const exit = async (child: ChildProcess, limit = 15000) => {
   await until(
     () => child.exitCode !== null || child.signalCode !== null,

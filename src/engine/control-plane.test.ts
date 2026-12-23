@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import type { Config } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
 import { serve } from "./supervisor.ts";
@@ -54,13 +55,8 @@ async function fixture() {
   });
   return { root, directory, git, load, config };
 }
-const until = async (check: () => Promise<boolean>) => {
-  const deadline = Date.now() + 7000;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("Control fixture timed out");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
+const until = (check: () => Promise<boolean>) =>
+  poll(check, 7000, "Control fixture");
 
 it("never launches work while an instance hold is set", async () => {
   const f = await fixture();

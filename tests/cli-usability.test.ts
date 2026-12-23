@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { controlDirectory } from "../src/control.ts";
+import { until } from "./support/wait.ts";
 
 const scratch: string[] = [];
 const children: ReturnType<typeof spawn>[] = [];
@@ -90,13 +91,8 @@ function project(runner: string[]) {
     },
   };
 }
-const waitFor = async (check: () => boolean) => {
-  const deadline = Date.now() + 15000;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await new Promise((done) => setTimeout(done, 50));
-  }
-};
+const waitFor = (check: () => boolean) =>
+  until(check, 15000, "CLI condition", 50);
 
 describe.each(runners)("%s CLI usability", (_name, runner) => {
   it("keeps halting and diagnosis working when crewplane.json is unusable", () => {

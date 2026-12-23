@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory, ensureControlDirectory } from "../control.ts";
 import { discoverProject } from "../project.ts";
 import type { Control } from "./control-policy.ts";
@@ -1116,15 +1117,8 @@ describe("through a real supervisor", () => {
           entries: Array<{ id: string; outcome: string; reason: string }>;
         }
       ).entries;
-    const until = async <T>(check: () => Promise<T | undefined>) => {
-      const deadline = Date.now() + 9000;
-      for (;;) {
-        const value = await check();
-        if (value !== undefined) return value;
-        if (Date.now() > deadline) throw new Error("supervisor did not answer");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-    };
+    const until = <T>(check: () => Promise<T | undefined>) =>
+      poll(check, 9000, "supervisor did not answer", 50);
     try {
       const generation = await until(async () => {
         const current = JSON.parse(
@@ -1546,17 +1540,8 @@ describe("through a real supervisor, after the fact", () => {
     confirmedStoppedAt: new Date().toISOString(),
     lanes: { coordinator: { enabled: false }, builder: lane() },
   });
-  const until = async <T>(
-    check: () => T | undefined | Promise<T | undefined>,
-  ) => {
-    const deadline = Date.now() + 9000;
-    for (;;) {
-      const value = await check();
-      if (value !== undefined) return value;
-      if (Date.now() > deadline) throw new Error("supervisor did not answer");
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-  };
+  const until = <T>(check: () => T | undefined | Promise<T | undefined>) =>
+    poll(check, 9000, "supervisor did not answer", 40);
   const persisted = () =>
     JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
       generation?: string;

@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory } from "../control.ts";
 import { type Liveness, probeProcess } from "../liveness.ts";
 import { migrateControl } from "../migrate.ts";
@@ -97,13 +98,8 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_t
   return { root, directory, config, load, command };
 }
 let sequence = 0;
-async function until(check: () => Promise<boolean>) {
-  const end = Date.now() + 8000;
-  while (!(await check())) {
-    if (Date.now() > end) throw Error("Audit fixture timed out");
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
+const until = (check: () => Promise<boolean>) =>
+  poll(check, 8000, "Audit fixture", 20);
 async function withEnv(run: () => Promise<void>) {
   const old = process.env.CREWPLANE_COORD_DIR;
   delete process.env.CREWPLANE_COORD_DIR;

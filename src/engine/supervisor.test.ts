@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { until as poll } from "../../tests/support/wait.ts";
 import { controlDirectory } from "../control.ts";
 import type { snapshot } from "./dashboard.ts";
 import {
@@ -408,14 +409,8 @@ console.log(JSON.stringify({type:'step_finish',sessionID:session,part:{type:'ste
           return actual;
         },
       });
-      const until = async (check: () => Promise<boolean>) => {
-        const deadline = Date.now() + 7000;
-        while (!(await check())) {
-          if (Date.now() > deadline)
-            throw new Error("Controlled supervisor transition timed out");
-          await new Promise((r) => setTimeout(r, 25));
-        }
-      };
+      const until = (check: () => Promise<boolean>) =>
+        poll(check, 7000, "Controlled supervisor transition");
       const load = async () =>
         JSON.parse(
           await readFile(join(directory, "state.json"), "utf8"),
@@ -961,13 +956,8 @@ it("applies or refuses an audited new-session reset atomically", async () => {
       JSON.parse(
         await readFile(join(directory, "state.json"), "utf8"),
       ) as State;
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 7000;
-      while (!(await check())) {
-        if (Date.now() > deadline) throw new Error("Reset fixture timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      poll(check, 7000, "Reset fixture");
 
     await writeState();
     const applied = await writeConfig();
@@ -1137,14 +1127,8 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
         return undefined;
       }
     };
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 7000;
-      while (!(await check())) {
-        if (Date.now() > deadline)
-          throw new Error("Advisory fixture timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      poll(check, 7000, "Advisory fixture");
     await until(async () =>
       Object.values((await load())?.records ?? {}).some(
         (r) => r.lane === "reviewer" && r.status === "paused",

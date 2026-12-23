@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { until as pollUntil } from "../../tests/support/wait.ts";
 import { processIdentity } from "../liveness.ts";
 import { monitorStatus, type snapshot } from "./dashboard.ts";
 import { acquire, poll, run, summarize } from "./watch.ts";
@@ -224,14 +225,8 @@ it("records changes once, recovers read errors and stops cleanly without board w
       false,
       controller.signal,
     );
-    const until = async (check: () => Promise<boolean>) => {
-      const deadline = Date.now() + 5000;
-      while (!(await check())) {
-        if (Date.now() > deadline)
-          throw new Error("Watcher transition timed out");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
+    const until = (check: () => Promise<boolean>) =>
+      pollUntil(check, 5000, "Watcher transition");
     try {
       await until(async () => (await monitorStatus(store)).state === "running");
       await writeFile(

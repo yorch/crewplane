@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -61,8 +60,6 @@ const machO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe]);
 const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const payloadFor = (os: "linux" | "macos", text = `fake ${patch}`) =>
   Buffer.concat([os === "linux" ? elf : machO, Buffer.from(`\n${text}\n`)]);
-const sha256 = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 type Release = {
   tag: string;
@@ -128,7 +125,7 @@ beforeEach(() => {
   release = {
     tag: patch,
     bytes,
-    checksum: sha256(bytes),
+    checksum: sha256Hex(bytes),
     apiBody: JSON.stringify({ tag_name: `v${patch}` }),
   };
 });
@@ -190,7 +187,10 @@ describe("release metadata", () => {
     expect(() =>
       expectedDigest(`${hash}  crewplane-x\n`, "crewplane-y"),
     ).toThrow();
-    assert.equal(sha256Hex(Buffer.from("x")), sha256(Buffer.from("x")));
+    assert.equal(
+      sha256Hex(Buffer.from("x")),
+      "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    );
   });
 
   it("recognizes platform executable headers", () => {
@@ -620,7 +620,7 @@ describe("update runs", () => {
 
   it("refuses an asset that is not a platform executable", async () => {
     release.bytes = Buffer.from("<html>not a binary</html>");
-    release.checksum = sha256(release.bytes);
+    release.checksum = sha256Hex(release.bytes);
     const directory = temporary();
     await assert.rejects(
       runUpdate({
