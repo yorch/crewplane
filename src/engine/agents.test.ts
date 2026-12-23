@@ -871,6 +871,15 @@ it("validates coordinator-only normalized scope metadata without executing input
       ["."],
       ["a/./b"],
       ["C:drive"],
+      ["a?"],
+      ["a\tb"],
+      ["a\nb"],
+      ["a\u2028b"],
+      ["a\u007fb"],
+      [" a"],
+      ["a "],
+      ["a /b"],
+      ["a/ /b"],
       ["x".repeat(257)],
       Array.from({ length: 65 }, (_, i) => `path${i}`),
     ]) {
@@ -892,6 +901,24 @@ it("validates coordinator-only normalized scope metadata without executing input
       "safe/sub",
     ]);
     expect(scope(root, "P1-01", ["other"]).version).toBe(1);
+    const literal = [
+      "app/[slug]/page.tsx",
+      "app/(shop)/[[...rest]]",
+      "templates/{name}",
+      "docs/my notes/a b.md",
+    ];
+    expect(scope(root, "P1-01", literal).paths).toEqual(literal);
+    // Compared literally: brackets match only themselves.
+    assign(root);
+    scope(root, "P1-02", ["app/s", "docs/my"]);
+    for (const path of ["app/[slug]", "docs/my notes"])
+      expect(
+        cli(
+          root,
+          ...["scope", "--agent", "coordinator", "--task", "P1-02"],
+          ...["--paths-json", JSON.stringify([path])],
+        ).error,
+      ).toContain("scopes overlap with P1-01");
     expect(git(root, "status", "--porcelain")).toBe("");
   });
 });

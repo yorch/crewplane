@@ -505,13 +505,15 @@ function scopePaths(value) {
           typeof path === "string" &&
             path.length > 0 &&
             path.length <= 256 &&
-            !/[\\:*?[\]{}\s]/.test(path) &&
+            // Names match literally, so brackets, braces and inner spaces are
+            // safe; * and ? are refused because they are never meant so.
+            !/[\\:*?]|[^\S ]/.test(path) &&
             [...path].every(
               (character) =>
                 character.charCodeAt(0) > 31 && character.charCodeAt(0) !== 127,
             ) &&
             !isAbsolute(path),
-          "Scope paths must be relative paths without backslashes, globs or whitespace",
+          "Scope paths must be relative paths without backslashes, colons, the wildcards * and ?, or tabs and line breaks",
         );
         const normalized = path.replace(/\/$/, "");
         ensure(
@@ -519,6 +521,10 @@ function scopePaths(value) {
             .split("/")
             .every((part) => part && part !== "." && part !== ".."),
           "Scope paths must not contain traversal or empty segments",
+        );
+        ensure(
+          normalized.split("/").every((part) => part === part.trim()),
+          "Scope paths must not have a space at the start or end of a name",
         );
         return normalized;
       }),
