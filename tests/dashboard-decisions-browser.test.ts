@@ -422,12 +422,14 @@ it("shows in the Control log what was asked and answered, by keyboard and on a p
     expect(
       await page
         .locator('#audit-list td[data-label="Command"] .cross-link')
-        .evaluateAll((links) =>
-          links.every(
-            (a) =>
-              a.getBoundingClientRect().right <=
-              (a.closest("td")?.getBoundingClientRect().right ?? 0),
-          ),
+        .evaluateAll(
+          (links) =>
+            links.length > 0 &&
+            links.every(
+              (a) =>
+                a.getBoundingClientRect().right <=
+                (a.closest("td")?.getBoundingClientRect().right ?? 0),
+            ),
         ),
     ).toBe(true);
     const heading = (name: string) => pane.getByRole("heading", { name });
