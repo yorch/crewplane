@@ -913,3 +913,62 @@ it("does not queue another nudge while its last one is still pending", async () 
     await rm(store, { recursive: true, force: true });
   }
 });
+
+it("says what `watchdog once` found, or why it did not check", async () => {
+  const { watchdogMain } = await import("./runner.ts");
+  const store = await mkdtemp(join(tmpdir(), "relay-watchdog-once-"));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const once = async () => {
+    log.mockClear();
+    await watchdogMain(["once"], { control: store });
+    return log.mock.calls.map(([line]) => String(line));
+  };
+  try {
+    await writeFile(
+      join(store, "desired.json"),
+      JSON.stringify({ desiredRunning: true }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringMatching(/still in startup grace.*again in 180 s/),
+    ]);
+    expect(await once()).toEqual([
+      expect.stringMatching(
+        /did not check: the last check was \d+ s ago and the next is due in \d+ s/,
+      ),
+    ]);
+    // Past the grace, with nothing published by a supervisor.
+    const earlier = Date.now() - 600_000;
+    await writeFile(
+      join(store, "watchdog/latest.json"),
+      JSON.stringify({
+        state: {
+          version: 1,
+          startedAt: earlier,
+          lastCheckAt: earlier,
+          nextCheckAt: earlier + 180000,
+          lastNoticeAt: null,
+          lastNoticeKey: null,
+          restartAttempts: 0,
+          lastRecoveryAt: null,
+        },
+      }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringContaining("Watchdog check: supervisor-unknown."),
+    ]);
+    await rm(join(store, "watchdog/latest.json"));
+    await writeFile(
+      join(store, "desired.json"),
+      JSON.stringify({ desiredRunning: false }),
+      { mode: 0o600 },
+    );
+    expect(await once()).toEqual([
+      expect.stringContaining("not meant to be running (intentional-stop)"),
+    ]);
+  } finally {
+    log.mockRestore();
+    await rm(store, { recursive: true, force: true });
+  }
+});

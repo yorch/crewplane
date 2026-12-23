@@ -19,6 +19,7 @@ import {
   faultCodes,
   type Liveness,
   type WatchdogInput,
+  type WatchdogResult,
   type WatchdogSettings,
 } from "./policy.ts";
 import { checkWatchdog, startWatchdog } from "./service.ts";
@@ -515,8 +516,47 @@ export async function watchdogMain(
       throw Error("Notice-only runner cannot restart supervisor");
     },
   };
-  if (action === "once") await checkWatchdog(options);
-  else await startWatchdog(options);
+  if (action === "once") {
+    const result = await checkWatchdog(options);
+    if (controller.signal.aborted) return;
+    console.log(
+      result
+        ? checkSummary(result)
+        : skippedSummary(
+            object(await privateJson(join(directory, "latest.json"))),
+            Date.now(),
+          ),
+    );
+  } else {
+    console.log(
+      `Watchdog starting: checks every ${settings.intervalMs / 1000} s and reports no fault for the first ${settings.startupGraceMs / 1000} s. Read results with \`crewplane watchdog status\`; stop with Ctrl-C.`,
+    );
+    await startWatchdog(options);
+  }
+}
+/** What one `watchdog once` found, in one line. */
+function checkSummary({ codes, observations, state }: WatchdogResult) {
+  if (codes.length)
+    return `Watchdog check: ${codes.join(", ")}. Details: crewplane watchdog status.`;
+  const idle = observations.find((entry) =>
+    ["intentional-stop", "draining", "desired-unknown"].includes(entry.code),
+  );
+  if (idle)
+    return `Watchdog check: faults are not checked while the supervisor is not meant to be running (${idle.code}).`;
+  const graceLeft =
+    state.startedAt + settings.startupGraceMs - (state.lastCheckAt ?? 0);
+  return graceLeft > 0
+    ? `Watchdog check: still in startup grace, so no fault is reported yet. Run it again in ${Math.ceil(graceLeft / 1000)} s.`
+    : "Watchdog check: nothing to report.";
+}
+/** Why `watchdog once` did not check: the last one is too recent. */
+function skippedSummary(latest: Record<string, unknown> | null, now: number) {
+  const { ageSeconds } = checkAge(latest?.checkedAt, now);
+  const next =
+    typeof latest?.nextCheck === "number"
+      ? Math.max(0, Math.ceil((latest.nextCheck - now) / 1000))
+      : null;
+  return `Watchdog did not check: the last check was ${ageSeconds ?? "?"} s ago and the next is due in ${next ?? "?"} s. Read it with \`crewplane watchdog status\`.`;
 }
 if (import.meta.main)
   watchdogMain().catch((error: unknown) => {
