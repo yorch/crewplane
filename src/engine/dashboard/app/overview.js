@@ -62,7 +62,7 @@ function attentionItems() {
       "danger",
       "Board",
       "The project board cannot be read",
-      "Agents may still be running. Restore access to it, or halt them from here or with crewplane cancel.",
+      "Agents may still be running. The message at the top says what is wrong and what to do; you can halt agents from here or with crewplane cancel.",
       system,
     );
   const left = unsupervisedText(headless);

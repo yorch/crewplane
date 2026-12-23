@@ -518,7 +518,15 @@ it("names an unreadable record and submits nothing when the board cannot be read
       const result = cli(root, "board");
       expect(result.code).toBe(1);
       expect(result.error).toContain(`board record messages/${name}`);
-      expect(result.error).not.toContain(store);
+      // The operator is told where it is; a supervised agent is not.
+      expect(result.error).toContain(`inspect it: ${bad}. Restore it`);
+      const agent = spawnSync(process.execPath, [script, "board"], {
+        cwd: root,
+        env: { ...env, CREWPLANE_HEADLESS_LANE: "B" },
+        encoding: "utf8",
+      });
+      expect(agent.stderr).toMatch(/inspect it\n$/);
+      expect(agent.stderr).not.toContain(store);
     }
     expect(cli(b, ...ready).code).toBe(1);
     unlinkSync(bad);

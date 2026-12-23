@@ -982,8 +982,9 @@ describe.each(runners)("setup mistakes are named (%s)", (_name, runner) => {
     expect(broken.problems).toEqual([
       {
         code: "BOARD_INVALID",
-        message:
-          "Unreadable board record tasks/T1/assignment.json (invalid JSON); inspect it",
+        message: expect.stringContaining(
+          `Unreadable board record tasks/T1/assignment.json (invalid JSON); inspect it: ${p.store}/tasks/T1/assignment.json. Restore it from a backup`,
+        ),
       },
     ]);
   });

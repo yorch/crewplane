@@ -5,7 +5,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,8 +61,7 @@ describe("a board record that is JSON but not the record it should be", () => {
     tamper("repository.json", null);
     await expect(run(root, "board")).rejects.toMatchObject({
       code: "RECORD_UNREADABLE",
-      message:
-        "Unreadable record repository.json (not a JSON object); inspect it",
+      message: `Unreadable record repository.json (not a JSON object); inspect it: ${store}/repository.json. Restore it from a backup if you have one. Otherwise make sure that it belongs to this project and rename it by adding .unreadable to its name: the next command in the primary checkout writes it again`,
     });
   });
 
@@ -121,4 +122,115 @@ it("refuses to claim or release past an invalid supervisor run record", async ()
   } finally {
     rmSync(control, { recursive: true, force: true });
   }
+});
+
+/** Each printed step, carried out as printed on a damaged record. */
+describe("the way on that a damaged record names", () => {
+  const scoped = (text: string) =>
+    main(["scope", ...as("coordinator"), "--paths-json", text], root);
+  const as = (agent: string) => ["--agent", agent, "--task", "T1"];
+  const damage = async (file: string) => {
+    const path = join(store, file);
+    writeFileSync(path, "{");
+    const error = await run(root, "board").then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(error).toContain(`inspect it: ${path}. Restore it from a backup`);
+    expect(error).toContain("rename it by adding .unreadable to its name");
+    renameSync(path, `${path}.unreadable`);
+    return error;
+  };
+  const task = async () =>
+    ((await run(root, "board")) as { tasks: Array<Record<string, unknown>> })
+      .tasks[0];
+
+  it("loses only the message, and asks for its answer again", async () => {
+    const ask =
+      "send --agent builder --to coordinator --kind question --task T1";
+    const { id } = (await run(root, ask, "Which?")) as { id: string };
+    const answer = (await run(
+      root,
+      `send --agent coordinator --to builder --kind answer --task T1 --reply-to ${id}`,
+      "This",
+    )) as { id: string };
+    expect(await damage(`messages/${answer.id}.json`)).toContain(
+      "only this message is lost",
+    );
+    expect(await run(root, "board")).toMatchObject({
+      messages: [{ id }],
+      unanswered: [{ id }],
+      tasks: [{ task: "T1" }],
+    });
+  });
+
+  it("puts back an assignment, a claim and a report", async () => {
+    await claim();
+    await status("working");
+    expect(await damage("tasks/T1/assignment.json")).toContain(
+      "crewplane agents assign",
+    );
+    expect(await task()).toBeUndefined();
+    await run(
+      root,
+      "assign --agent coordinator --task T1 --owner builder --ref HEAD",
+      "Again",
+    );
+    expect(await damage("tasks/T1/claim.json")).toContain("same worktree");
+    await claim();
+    expect(await damage("tasks/T1/status.json")).toContain("agents status");
+    await status("working");
+    expect(await task()).toMatchObject({
+      claim: { worktree: worker },
+      status: { state: "working" },
+    });
+  });
+
+  it("puts back the scope and the schedule", async () => {
+    await scoped('["src"]');
+    expect(await damage("tasks/T1/scope.json")).toContain("agents scope");
+    await scoped('["src"]');
+    const schedule =
+      "schedule --agent coordinator --task T1 --priority low --dependencies-json []";
+    await run(root, schedule);
+    expect(await damage("tasks/T1/metadata.json")).toContain(
+      "no longer wait for its dependencies",
+    );
+    await run(root, schedule);
+    expect(await task()).toMatchObject({
+      scope: { paths: ["src"] },
+      scheduling: { priority: "low" },
+    });
+  });
+
+  it("puts back an acceptance, even after more work was integrated", async () => {
+    await claim();
+    writeFileSync(join(worker, "new.txt"), "new\n");
+    git(worker, "add", ".");
+    git(worker, "commit", "-qm", "feat: new");
+    await run(
+      worker,
+      "status --agent builder --task T1 --state ready --commit HEAD",
+      "Done",
+    );
+    writeFileSync(join(root, ".git/info/exclude"), ".crewplane-state/\n");
+    git(root, "merge", "-q", "--ff-only", "worker");
+    const accept = "accept --agent coordinator --task T1 --commit HEAD";
+    await run(root, accept, "Accepted");
+    git(root, "commit", "-q", "--allow-empty", "-m", "test: later");
+    expect(await damage("tasks/T1/accepted.json")).toContain(
+      "Do not just remove it",
+    );
+    await run(root, accept, "Accepted again");
+    expect(await task()).toMatchObject({ accepted: { task: "T1" } });
+  });
+
+  it("is only to restore access when the record could not be opened", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const path = join(store, `messages/${id}.json`);
+    symlinkSync(path, path);
+    await expect(run(root, "board")).rejects.toThrow(
+      `Unreadable board record messages/${id}.json (ELOOP); inspect it: ${path}. Restore access to it; do not remove it`,
+    );
+  });
 });

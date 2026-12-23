@@ -97,7 +97,7 @@ export async function doctorCommand(invocation: Invocation) {
       : [
           {
             code: "STORE_UNREADABLE" as const,
-            message: `${boardProblem}: agents cannot use it either. Restore access to it; pause, cancel, stop and status work without it`,
+            message: `${boardProblem}: agents cannot use it either. ${boardProblem.includes("inspect it") ? "Repair that record" : "Restore access to it"}; pause, cancel, stop and status work without it`,
           },
         ]),
     ...(recordProblem === null
