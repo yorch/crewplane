@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import { commandHelp } from "../help.ts";
+import { invalidPrivateState, readPrivateJson } from "../private-json.ts";
 import { recoverControl } from "../recover.ts";
 import { type Invocation, output } from "./shared.ts";
 
@@ -21,7 +23,14 @@ export async function recoverCommand(invocation: Invocation) {
         `Invalid command options: use --confirm true or --ignore-pid PID\n${commandHelp("recover")}`,
       );
   }
-  return output(
-    await recoverControl({ control: controlDir, confirmed, ignorePids }),
-  );
+  const report = await recoverControl({
+    control: controlDir,
+    confirmed,
+    ignorePids,
+  });
+  if (readPrivateJson(join(controlDir, "config.json")).kind === "invalid")
+    console.error(
+      `crewplane: ${invalidPrivateState(join(controlDir, "config.json"))}`,
+    );
+  return output(report);
 }

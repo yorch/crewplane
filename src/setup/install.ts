@@ -1,14 +1,16 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../contracts.ts";
 import { bindControl, ensureControlDirectory } from "../control.ts";
 import { instructionFileProblem } from "../engine/harness.ts";
 import { validateConfig } from "../engine/supervisor.ts";
-import { acquire } from "../engine/watch.ts";
+import { acquireSupervisor } from "../engine/supervisor-lease.ts";
 import { publishJson } from "../io.ts";
+import { isProcessAlive, validPid } from "../liveness.ts";
 import { isLive, supervisorLiveness } from "../migrate.ts";
-import { invalidPrivateState } from "../private-json.ts";
+import { invalidPrivateState, setAside } from "../private-json.ts";
 import type { ProjectPolicy } from "../project.ts";
+import { liveAgents } from "../run-ownership.ts";
 
 export interface InstallTarget {
   /** Primary project root; always overrides any `root` in the input. */
@@ -53,6 +55,7 @@ export const decodeConfig = (
  * The single install path shared by `configure --file` and `setup --install`:
  * validate, check lane instruction files, then publish under the private
  * control-directory lock, refusing while a supervisor state says it is running.
+ * An installed file that cannot be read is set aside, never overwritten.
  */
 export async function installConfig(
   value: Record<string, unknown>,
@@ -68,10 +71,13 @@ export async function installConfig(
   }
   await ensureControlDirectory(target.directory);
   await bindControl(target.store, target.directory, target.identity);
-  const release = await acquire(target.directory);
+  const release = await acquireSupervisor(target.directory);
   try {
+    const path = join(target.directory, "config.json");
+    const damaged = await unreadable(path);
     const state = await readState(join(target.directory, "state.json"));
-    if (state?.running)
+    const killed = damaged && leftByKill(target.directory, state);
+    if (state?.running && !killed)
       throw new Error(
         "Stop and inspect the existing supervisor before replacing configuration",
       );
@@ -80,12 +86,18 @@ export async function installConfig(
     // Our own lock lease is not evidence of a supervisor.
     if (options.requireStopped) {
       const live = supervisorLiveness(target.directory, { skipLease: true });
+      if (killed) live.heartbeat = null;
       if (isLive(live))
         throw new Error(
           `Stop and inspect the existing supervisor before replacing configuration (${[live.credible, live.heartbeat, live.children].filter(Boolean).join("; ")})`,
         );
     }
-    await publishJson(join(target.directory, "config.json"), config);
+    const aside = damaged ? await setAside(path) : null;
+    await publishJson(path, config).catch(async (error) => {
+      // Never leave less than there was.
+      if (aside) await rename(aside, path).catch(() => {});
+      throw error;
+    });
   } finally {
     await release();
   }
@@ -101,14 +113,42 @@ export async function stoppedProblem(
   directory: string,
 ): Promise<string | null> {
   const state = await readState(join(directory, "state.json"));
-  if (state?.running) return "the control state says a supervisor is running";
+  const killed =
+    (await unreadable(join(directory, "config.json"))) &&
+    leftByKill(directory, state);
+  if (state?.running && !killed)
+    return "the control state says a supervisor is running";
   const live = supervisorLiveness(directory);
+  if (killed) live.heartbeat = null;
   if (isLive(live))
     return `a supervisor appears to be live (${[live.credible, live.heartbeat, live.children].filter(Boolean).join("; ")})`;
   return null;
 }
 
-async function readState(path: string): Promise<{ running?: boolean } | null> {
+interface RecordedState {
+  running?: boolean;
+  pid?: number;
+}
+/** Whether a file is there that is not readable JSON. */
+async function unreadable(path: string): Promise<boolean> {
+  try {
+    JSON.parse(await readFile(path, "utf8"));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+/**
+ * Whether `running` was only left behind by a killed supervisor: its process
+ * is proven gone and no agent of it is, or may be, alive. `start` clears the
+ * flag, but not with a configuration it cannot read, so only then this counts.
+ */
+function leftByKill(directory: string, state: RecordedState | null): boolean {
+  if (!validPid(state?.pid) || isProcessAlive(state.pid)) return false;
+  const { runs, doubts } = liveAgents(directory);
+  return !runs.length && !doubts.length;
+}
+async function readState(path: string): Promise<RecordedState | null> {
   try {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {

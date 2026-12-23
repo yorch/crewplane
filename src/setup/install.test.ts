@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -87,4 +89,86 @@ it("stoppedProblem reports the running flag and live evidence, and nothing other
   await expect(stoppedProblem(t.directory)).rejects.toThrow(
     /Invalid private state/,
   );
+});
+
+const deadPid = 2 ** 22 + 12345;
+const setAsideFiles = (directory: string) =>
+  readdirSync(directory).filter((name) => name.includes(".unreadable-"));
+
+it("sets an unreadable configuration aside, and overwrites a readable one", async () => {
+  const t = target();
+  await installConfig(t.value, t.target, { requireStopped: true });
+  await installConfig(t.value, t.target, { requireStopped: true });
+  expect(setAsideFiles(t.directory)).toEqual([]);
+  writeFileSync(join(t.directory, "config.json"), '{"version":1,"lan');
+  await installConfig(t.value, t.target, { requireStopped: true });
+  const [aside = "", ...others] = setAsideFiles(t.directory);
+  expect(others).toEqual([]);
+  expect(aside).toMatch(/^config\.json\.unreadable-/);
+  expect(readFileSync(join(t.directory, aside), "utf8")).toBe(
+    '{"version":1,"lan',
+  );
+  expect(
+    JSON.parse(readFileSync(join(t.directory, "config.json"), "utf8")),
+  ).toMatchObject({ allowedTasks: ["T-1"] });
+});
+
+it("goes on after a killed supervisor only when the configuration is unreadable and no agent is left", async () => {
+  const t = target();
+  await installConfig(t.value, t.target);
+  const path = join(t.directory, "config.json");
+  const valid = readFileSync(path, "utf8");
+  const killed = (pid: number, records: object = {}) =>
+    writeFileSync(
+      join(t.directory, "state.json"),
+      JSON.stringify({
+        version: 2,
+        running: true,
+        checkedAt: new Date().toISOString(),
+        pid,
+        draining: false,
+        held: [],
+        commands: [],
+        notices: {},
+        records,
+      }),
+    );
+  const install = () =>
+    installConfig(t.value, t.target, { requireStopped: true });
+  killed(deadPid);
+  await expect(install()).rejects.toThrow(/Stop and inspect/);
+  expect(await stoppedProblem(t.directory)).toMatch(/is running/);
+  writeFileSync(path, "{");
+  // A process that may be the supervisor, or an agent of it, still counts.
+  killed(process.pid);
+  await expect(install()).rejects.toThrow(/Stop and inspect/);
+  const agent = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  try {
+    killed(deadPid, {
+      r: {
+        key: "r",
+        lane: "captain",
+        task: null,
+        cwd: "",
+        status: "running",
+        reason: "",
+        seen: [],
+        runs: [],
+        noProgress: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        pid: agent.pid,
+        processGroupId: agent.pid,
+      },
+    });
+    await expect(install()).rejects.toThrow(/Stop and inspect/);
+    expect(await stoppedProblem(t.directory)).toMatch(/is running/);
+  } finally {
+    agent.kill("SIGKILL");
+  }
+  expect(readFileSync(path, "utf8")).toBe("{");
+  killed(deadPid);
+  expect(await stoppedProblem(t.directory)).toBeNull();
+  await install();
+  expect(readFileSync(path, "utf8")).toBe(valid);
 });

@@ -1,13 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { checkControlDirectory } from "./control.ts";
 import { abandonRun } from "./engine/control-policy.ts";
 import { emptyState } from "./engine/supervisor.ts";
-import { acquire } from "./engine/watch.ts";
+import { acquireSupervisor } from "./engine/supervisor-lease.ts";
 import { publishJson, syncDirectory } from "./io.ts";
-import { invalidPrivateState, readPrivateJson } from "./private-json.ts";
+import {
+  invalidPrivateState,
+  readPrivateJson,
+  setAside,
+} from "./private-json.ts";
 import {
   assertNoUnsupervisedRuns,
   findUnsupervisedRuns,
@@ -30,9 +31,9 @@ export async function recoverControl(options: {
   const { control, confirmed, ignorePids } = options;
   if (!checkControlDirectory(control))
     throw new Error("No supervisor has run for this project; nothing to do");
-  let release: Awaited<ReturnType<typeof acquire>>;
+  let release: Awaited<ReturnType<typeof acquireSupervisor>>;
   try {
-    release = await acquire(control);
+    release = await acquireSupervisor(control);
   } catch (error) {
     throw new Error(
       `Stop the supervisor before recovery: ${error instanceof Error ? error.message : "its lease is held"}`,
@@ -90,14 +91,8 @@ export async function recoverControl(options: {
       throw new Error(
         `${damaged.map((name) => invalidPrivateState(join(control, name))).join(". ")}. No agent of an earlier supervisor is running. If you can repair or restore ${damaged.length === 1 ? "the file" : "the files"} from a backup, do that instead. \`crewplane recover --confirm true\` sets ${damaged.length === 1 ? "it" : "them"} aside (nothing is deleted)${damaged.includes("state.json") ? " and starts a new state: holds, failure and decision pauses, run counts and agent sessions are lost, so every agent is held until `crewplane resume --all true`" : ""}`,
       );
-    const suffix = `unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-    const setAside: string[] = [];
-    for (const name of damaged) {
-      let to = join(control, `${name}.${suffix}`);
-      if (existsSync(to)) to = `${to}-${randomUUID()}`;
-      await rename(join(control, name), to);
-      setAside.push(to);
-    }
+    const moved: string[] = [];
+    for (const name of damaged) moved.push(await setAside(join(control, name)));
     if (damaged.includes("state.json"))
       await publishJson(join(control, "state.json"), {
         ...emptyState(),
@@ -110,7 +105,7 @@ export async function recoverControl(options: {
       version: 1,
       status: "recovered",
       ignoredPids: disowned,
-      setAside,
+      setAside: moved,
       ...(damaged.includes("state.json")
         ? {
             held: "all",

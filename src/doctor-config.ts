@@ -26,7 +26,7 @@ import {
 import { validateConfig } from "./engine/supervisor.ts";
 import { storageFault } from "./io.ts";
 import { legacyPresent } from "./migrate.ts";
-import { invalidPrivateState } from "./private-json.ts";
+import { invalidPrivateState, replaceConfig } from "./private-json.ts";
 import {
   coordinatorOf,
   printablePath,
@@ -148,7 +148,7 @@ export async function inspectConfiguration(input: {
     config = (await readJson(join(controlDir, "config.json")).catch(() => {
       // One wording for every reader and cause; the path is private.
       throw new Error(
-        "The installed configuration file cannot be read as JSON. Install it again with crewplane configure --file PATH",
+        `The installed configuration file cannot be read as JSON. ${replaceConfig}`,
       );
     })) as Config | null;
   } catch (error) {

@@ -451,6 +451,10 @@ export async function runSetup(
   );
   const prior = deps.prior ? await deps.prior() : noPrior;
   const notes: string[] = rejected.map(describeRejection);
+  if (prior.configUnreadable)
+    notes.push(
+      "the installed configuration cannot be read; installing sets that file aside in the control directory as config.json.unreadable-<time>. Its limits, allowed tasks and agents are not carried over: check the new ones",
+    );
 
   let answers: SetupAnswers;
   let template: Template | "custom";

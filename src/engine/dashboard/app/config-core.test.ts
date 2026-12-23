@@ -137,7 +137,11 @@ it("only ever suggests the fixed commands", () => {
   ]);
   expect(
     nextSteps({ state: "invalid" }).map((c: { command: string }) => c.command),
-  ).toEqual(["crewplane doctor", "crewplane configure --file PATH"]);
+  ).toEqual([
+    "crewplane doctor",
+    "crewplane setup",
+    "crewplane configure --file PATH",
+  ]);
   expect(
     nextSteps({
       state: "valid",
@@ -362,6 +366,7 @@ it("puts stopping first when a running supervisor would refuse the step", () => 
   expect(steps("invalid", "running")).toEqual([
     "crewplane doctor",
     "crewplane stop",
+    "crewplane setup",
     "crewplane configure --file PATH",
     "crewplane start",
   ]);
