@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { noOverflow } from "./support/page.ts";
 import { gotoRoute } from "./support/route.ts";
 import { buildViewsFixture, type ViewsFixture } from "./views-fixture.ts";
 
@@ -54,10 +55,6 @@ async function open(
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
 };
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 const hash = (page: Page) => page.evaluate(() => window.location.hash);
 
 it("command palette: opens from keyboard and button, searches loaded data, navigates, returns focus", async () => {

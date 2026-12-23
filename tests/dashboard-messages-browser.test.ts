@@ -14,6 +14,7 @@ import {
   removeTree,
   writeMessageFiles,
 } from "./support/message-fixture.ts";
+import { noOverflow } from "./support/page.ts";
 
 // The Messages view on a board far larger than the snapshot window: a real
 // browser against the real server, with synthetic messages written straight
@@ -240,10 +241,6 @@ async function open(hash: string, width = 1440) {
   return { page, errors, requests };
 }
 const rows = (page: Page) => page.locator("#messages .message-row").count();
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 /** Reveals the loaded rows (100 at a time) until the "load older" button shows. */
 async function revealLoadOlder(page: Page) {
   for (let guard = 0; guard < 60; guard++) {

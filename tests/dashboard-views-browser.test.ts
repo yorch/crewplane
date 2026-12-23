@@ -8,6 +8,7 @@ import {
 } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
+import { noOverflow } from "./support/page.ts";
 import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   buildViewsFixture,
@@ -131,10 +132,6 @@ async function open(
 }
 const close = (opened: Opened) => opened.context.close();
 const go = gotoRoute;
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 async function expectNoOverflow(page: Page, label: string) {
   const wide = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,

@@ -11,6 +11,7 @@ import {
   failOnConsoleErrors,
   withoutInjectedFailures,
 } from "./support/console-errors.ts";
+import { noOverflow } from "./support/page.ts";
 import { gotoRoute, settleView, trackLoads } from "./support/route.ts";
 import {
   auditPage,
@@ -297,10 +298,6 @@ async function open(
 const title = (page: Page, text: string) =>
   page.locator("#view-title").filter({ hasText: text }).waitFor();
 const hash = (page: Page) => page.evaluate(() => window.location.hash);
-const noOverflow = (page: Page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
 const visibleCards = (page: Page) =>
   page
     .locator("#tasks .card")
