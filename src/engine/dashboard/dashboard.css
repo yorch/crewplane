@@ -928,8 +928,8 @@ details.info p {
   font-size: 12px;
 }
 .card-note {
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 .card-foot {
   display: flex;

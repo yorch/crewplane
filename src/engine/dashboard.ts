@@ -76,6 +76,7 @@ import {
 } from "./dashboard/message-window.ts";
 import { readRuntime } from "./dashboard/runtime-files.ts";
 import { dashboardSnapshot } from "./dashboard/snapshot-view.ts";
+import { taskSteps } from "./dashboard/task-steps.ts";
 import { type TraceCoverage, usageView } from "./dashboard/usage-view.ts";
 import { assetRoutes } from "./dashboard-assets.ts";
 import { endUnsupervisedRuns } from "./end-runs.ts";
@@ -102,11 +103,10 @@ export async function dashboardView(
 ) {
   // The store comes from the board read itself: no second discovery.
   const { view, context } = await dashboardInput(root, options);
-  return dashboardSnapshot(
-    view,
-    context,
-    await listMessageFiles(context.store),
-  );
+  return {
+    ...dashboardSnapshot(view, context, await listMessageFiles(context.store)),
+    taskSteps: await taskSteps(root, view, context),
+  };
 }
 
 /**

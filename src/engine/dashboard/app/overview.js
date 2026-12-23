@@ -26,12 +26,16 @@ import { stateLabels, stateTones, watchdogMessage } from "./labels.js";
 import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   openCount,
+  reviewNote,
+  settledRequest,
   unlistedOpen,
   unreadableOpen,
   unreadableOpenText,
+  waitingCount,
 } from "./messages-core.js";
 import { hrefFor } from "./route.js";
 import { $, store } from "./store.js";
+import { unassignedRow } from "./task-next-core.js";
 import { date } from "./time.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -276,15 +280,18 @@ function attentionItems() {
       unreadableOpenText(store.data),
       hrefFor("messages", { filter: "open" }),
     ).count = hidden;
-  for (const message of store.data.unanswered)
+  for (const message of store.data.unanswered) {
+    // Nobody is going to answer it, and nobody needs to.
+    if (settledRequest(store.data, message.id)) continue;
     add(
       4,
       "warning",
       message.kind === "request" ? "Request" : "Question",
       `${message.from} → ${message.to}: ${firstLine(message.text, 120)}`,
-      message.task ?? "General",
+      reviewNote(store.data, message.id) ?? message.task ?? "General",
       hrefFor("messages", { filter: "open", thread: message.id }),
     );
+  }
   const unlisted = unlistedOpen(store.data);
   if (unlisted)
     add(
@@ -306,6 +313,16 @@ function attentionItems() {
         hrefFor("tasks", { task: task.id }),
       );
   }
+  const unassigned = unassignedRow(store.data);
+  if (unassigned)
+    add(
+      6,
+      "info",
+      "Not assigned",
+      unassigned.title,
+      unassigned.note,
+      hrefFor("tasks", { task: unassigned.task }),
+    ).count = unassigned.count;
   const config = configResource.state.data;
   if (config?.problems?.length)
     add(
@@ -413,7 +430,7 @@ function renderMetrics() {
         hrefFor("tasks", { state: "completed" }),
       ],
       [
-        known(openCount(store.data)),
+        known(waitingCount(store.data)),
         "Open questions / requests",
         hrefFor("messages", { filter: "open" }),
       ],
@@ -529,7 +546,7 @@ function renderShortcuts() {
   const links = [
     [
       "Open questions",
-      known(openCount(store.data)),
+      known(waitingCount(store.data)),
       hrefFor("messages", { filter: "open" }),
     ],
     [
