@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 
 /**
@@ -80,4 +81,89 @@ export const validPid = (pid: unknown): pid is number =>
 /** Conservative: unknown counts as alive; only a definite ESRCH, or an invalid pid, is not. */
 export function isProcessAlive(pid: number | undefined): boolean {
   return validPid(pid) && probeProcess(pid) !== "dead";
+}
+
+/** Where a PID means something: this boot and, on Linux, this PID namespace. */
+function pidScope(): string {
+  if (process.platform !== "linux") return process.platform;
+  const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  return `linux/${boot}/${readlinkSync("/proc/self/ns/pid")}`;
+}
+/**
+ * What tells one process from a later one with the same PID, or null when it
+ * cannot be read. Fields are separated by `|`: scope, then start time.
+ */
+export function processIdentity(pid: number): string | null {
+  try {
+    if (process.platform === "linux") {
+      // Another PID namespace's /proc describes other processes.
+      if (readlinkSync("/proc/self") !== String(process.pid)) return null;
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+      return ticks ? `${pidScope()}|${ticks}` : null;
+    }
+    // By its fixed path: proof must not depend on, or be faked through, PATH.
+    const started = execFileSync(
+      "/bin/ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        env: { LC_ALL: "C", TZ: "UTC" },
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+      },
+    ).trim();
+    return started ? `${pidScope()}|${started}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether two identities read for one PID name the same process. Another start
+ * time in the same scope, or any after a reboot, proves that they do not. Null
+ * when neither can be proven: another PID namespace says nothing about ours.
+ */
+export function sameProcess(before: string, now: string): boolean | null {
+  if (before === now) return true;
+  const scope = (value: string) => value.split("|")[0] ?? "";
+  const boot = (value: string) => scope(value).split("/").slice(0, 2).join("/");
+  return scope(before) === scope(now) || boot(before) !== boot(now)
+    ? false
+    : null;
+}
+
+let own: string | null = null;
+/** This process's identity, for the locks it writes; it never changes. */
+export function ownIdentity(): string | null {
+  own ??= processIdentity(process.pid);
+  return own;
+}
+
+/**
+ * Liveness of the process that wrote a lock. A PID that now belongs to a
+ * process proven to be another one leaves the owner dead. A lock without an
+ * identity (an older release's) is judged by its PID alone.
+ */
+export function probeOwner(owner: {
+  pid: number;
+  identity?: unknown;
+}): Liveness {
+  const state = probeProcess(owner.pid);
+  if (state === "dead" || typeof owner.identity !== "string") return state;
+  const now =
+    owner.pid === process.pid ? ownIdentity() : processIdentity(owner.pid);
+  return now !== null && sameProcess(owner.identity, now) === false
+    ? "dead"
+    : state;
+}
+
+/** As `isProcessAlive`, for the owner a lock names. */
+export function isOwnerAlive(
+  owner: { pid?: number; identity?: unknown } | null,
+): boolean {
+  return (
+    validPid(owner?.pid) &&
+    probeOwner({ pid: owner.pid, identity: owner.identity }) !== "dead"
+  );
 }

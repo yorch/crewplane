@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { expect, it } from "vitest";
+import { processIdentity } from "./liveness.ts";
 import { withProcessLock } from "./process-lock.ts";
 
 it("recovers only a dead lock owner and serializes a live owner's critical section", async () => {
@@ -136,6 +137,51 @@ it("gives up on a FIFO at the lock path instead of blocking on it", async () => 
       (handle) => handle.close(),
       () => undefined,
     );
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it("recovers a lock whose PID now belongs to another process", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
+  const path = join(root, "lock");
+  try {
+    const identity = processIdentity(process.pid) as string;
+    await writeFile(
+      path,
+      JSON.stringify({
+        pid: process.pid,
+        token: randomUUID(),
+        identity: `${identity.split("|")[0]}|1`,
+      }),
+      { mode: 0o600 },
+    );
+    await withProcessLock(path, async () =>
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+        pid: process.pid,
+        identity,
+      }),
+    );
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it("names the recovery file that a crash left behind", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
+  const path = join(root, "lock");
+  try {
+    await writeFile(
+      path,
+      JSON.stringify({ pid: 2147483647, token: randomUUID() }),
+      { mode: 0o600 },
+    );
+    await writeFile(`${path}.recovery`, "", { mode: 0o600 });
+    await expect(withProcessLock(path, async () => "ran")).rejects.toThrow(
+      `remove ${path}.recovery and retry`,
+    );
+    expect((await readdir(root)).sort()).toEqual(["lock", "lock.recovery"]);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 }, 20_000);

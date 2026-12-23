@@ -12,11 +12,39 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { durableMkdir } from "./io.ts";
-import { isProcessAlive } from "./liveness.ts";
+import { isOwnerAlive, ownIdentity } from "./liveness.ts";
 
 interface Owner {
   pid: number;
   token: string;
+  /** Tells this process from a later one with its PID; absent in old locks. */
+  identity?: string;
+}
+/** What a lock file holds about the process that writes it. */
+export function lockOwner(): Owner {
+  const identity = ownIdentity();
+  return {
+    pid: process.pid,
+    token: randomUUID(),
+    ...(identity === null ? {} : { identity }),
+  };
+}
+/**
+ * Publish a complete lock file atomically, so that neither a reader nor a full
+ * disk ever leaves an empty one behind. Fails with EEXIST when it is taken.
+ */
+export async function publishLock(path: string, owner: Owner) {
+  const temp = `${path}.${owner.token}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(owner), {
+      flag: "wx",
+      mode: 0o600,
+      flush: true,
+    });
+    await link(temp, path);
+  } finally {
+    await unlink(temp).catch(() => undefined);
+  }
 }
 /**
  * Why a lock naming our own PID is refused rather than recovered: another
@@ -60,7 +88,7 @@ async function owner(path: string): Promise<Owner | null> {
   }
 }
 /** Remove temp publications orphaned by a crash; young ones may be in flight. */
-async function sweepOrphans(path: string, now = Date.now()) {
+export async function sweepOrphans(path: string, now = Date.now()) {
   const prefix = `${basename(path)}.`;
   for (const name of await readdir(dirname(path)).catch(() => [] as string[])) {
     if (!name.startsWith(prefix) || !name.endsWith(".tmp")) continue;
@@ -87,7 +115,7 @@ export async function withProcessLock<T>(
     }
   }
   await durableMkdir(dirname(path));
-  const lease: Owner = { pid: process.pid, token: randomUUID() },
+  const lease = lockOwner(),
     deadline = Date.now() + 10000;
   try {
     await acquireLock(path, lease, deadline);
@@ -100,22 +128,27 @@ export async function withProcessLock<T>(
     }
   }
 }
+/** What to do about a recovery file that a crash left behind, if there is one. */
+async function interrupted(recovery: string): Promise<string> {
+  if (!(await lstat(recovery).catch(() => null))) return "";
+  return `; an earlier recovery of this lock was interrupted. If no other Crewplane command is running, remove ${recovery} and retry`;
+}
 async function acquireLock(path: string, lease: Owner, deadline: number) {
+  const recovery = `${path}.recovery`;
+  // Reading an identity can start a process (`ps`), so a waiter compares each
+  // owner's once and then only asks whether its PID is still there.
+  let judged = { token: "", gone: false };
+  const gone = (owner: Owner) => {
+    if (judged.token !== owner.token)
+      judged = { token: owner.token, gone: !isOwnerAlive(owner) };
+    return judged.gone || !isOwnerAlive({ pid: owner.pid });
+  };
   while (true) {
-    // Publish a complete owner file atomically so no empty lock is ever visible.
-    const temp = `${path}.${lease.token}.tmp`;
     try {
-      await writeFile(temp, JSON.stringify(lease), {
-        flag: "wx",
-        mode: 0o600,
-        flush: true,
-      });
-      await link(temp, path);
+      await publishLock(path, lease);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    } finally {
-      await unlink(temp).catch(() => undefined);
     }
     let previous: Owner | null = null;
     try {
@@ -123,13 +156,13 @@ async function acquireLock(path: string, lease: Owner, deadline: number) {
     } catch {
       /* A just-created owner file may not be flushed yet. Never remove unverified data. */
     }
-    if (previous && !isProcessAlive(previous.pid)) {
-      const recovery = `${path}.recovery`;
-      let recoveryHandle: Awaited<ReturnType<typeof open>> | undefined;
+    if (previous && gone(previous)) {
+      let recovering = false;
       try {
-        recoveryHandle = await open(recovery, "wx", 0o600);
+        await publishLock(recovery, lease);
+        recovering = true;
         const latest = await owner(path);
-        if (latest?.token === previous.token && !isProcessAlive(latest.pid)) {
+        if (latest?.token === previous.token && !isOwnerAlive(latest)) {
           await unlink(path);
           await sweepOrphans(path);
         }
@@ -140,15 +173,12 @@ async function acquireLock(path: string, lease: Owner, deadline: number) {
         )
           throw error;
       } finally {
-        if (recoveryHandle) {
-          await recoveryHandle.close();
-          await unlink(recovery);
-        }
+        if (recovering) await unlink(recovery);
       }
     }
     if (Date.now() >= deadline)
       throw Error(
-        `Process lock unavailable; inspect ownership before retry${previous ? ownPidHint(previous.pid, path) : ""}`,
+        `Process lock unavailable; inspect ownership before retry: ${path}${previous ? ownPidHint(previous.pid, path) : ""}${await interrupted(recovery)}`,
       );
     await delay(10);
   }

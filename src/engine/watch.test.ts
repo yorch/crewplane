@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { processIdentity } from "../liveness.ts";
 import { monitorStatus, type snapshot } from "./dashboard.ts";
 import { acquire, poll, run, summarize } from "./watch.ts";
 
@@ -319,6 +320,74 @@ it("reports torn locks and interrupted recovery with a clear manual-inspection e
     );
     await writeFile(join(directory, "recovery.lock"), "1");
     await expect(acquire(directory)).rejects.toThrow("inspect recovery.lock");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("takes over a lock whose PID now belongs to another process, only on proof", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-reused-"));
+  const path = join(directory, "watcher.lock");
+  const other = spawn("sleep", ["60"], { stdio: "ignore" });
+  const pid = other.pid as number;
+  const lock = (identity?: string, owner = pid) =>
+    writeFile(path, JSON.stringify({ pid: owner, token: "old", identity }));
+  try {
+    const now = processIdentity(pid) as string;
+    const [scope = "", started] = now.split("|");
+    const reused = [`${scope}|1`];
+    if (process.platform === "linux") {
+      const [os, boot] = scope.split("/");
+      reused.push(`${os}/earlier/pid:[1]|${started}`);
+      // The same boot but another PID namespace: another container may own it.
+      await lock(`${os}/${boot}/pid:[1]|${started}`);
+      await expect(acquire(directory)).rejects.toThrow("already owns");
+    }
+    await lock(now);
+    await expect(acquire(directory)).rejects.toThrow("already owns");
+    // An older release's lock has only the PID: refused, with a way to check.
+    await lock();
+    await expect(acquire(directory)).rejects.toThrow(
+      new RegExp(`already owns.*ps -o lstart,command -p ${pid}.*watcher`),
+    );
+    for (const identity of reused) {
+      await lock(identity);
+      const release = await acquire(directory);
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+        pid: process.pid,
+        identity: processIdentity(process.pid),
+      });
+      await release();
+    }
+    // The same rule for a restart that happened to give us the owner's PID.
+    await lock(`${scope}|1`, process.pid);
+    await (await acquire(directory))();
+    expect(await readdir(directory)).toEqual([]);
+  } finally {
+    other.kill("SIGKILL");
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("leaves no lock behind when it cannot be written", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "relay-watch-full-"));
+  try {
+    // A zero file-size limit fails the write as a full disk does.
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'trap "" XFSZ; ulimit -f 0; exec "$0" --input-type=module -e "$1" "$2"',
+        process.execPath,
+        `const { acquire } = await import(${JSON.stringify(new URL("./watch.ts", import.meta.url).href)});
+         await acquire(process.argv[1]).catch(() => process.exit(7));`,
+        directory,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(7);
+    expect(await readdir(directory)).toEqual([]);
+    await (await acquire(directory))();
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
