@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { controlDirectory } from "../src/control.ts";
-import { main } from "../src/engine/agents.mjs";
+import { main } from "../src/engine/agents.ts";
 import { dashboardView } from "../src/engine/dashboard.ts";
 import { evaluateOrchestration } from "../src/engine/orchestration.ts";
 import { parseTask, snapshot } from "../src/engine/read-model.ts";

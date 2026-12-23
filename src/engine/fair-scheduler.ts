@@ -116,7 +116,7 @@ const count = (x: unknown): x is number =>
 const object = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
 /** Per-task scheduling metadata check, shared so a bad task can be isolated instead of failing the whole input. */
-export function validMetadata(m: unknown): boolean {
+export function validMetadata(m: unknown): m is Metadata | null {
   if (m === null) return true;
   if (
     !object(m) ||

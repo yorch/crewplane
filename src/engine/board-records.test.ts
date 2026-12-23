@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { controlDirectory } from "../control.ts";
-import { main } from "./agents.mjs";
+import { main } from "./agents.ts";
 
 let dir: string;
 let root: string;

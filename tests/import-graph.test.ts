@@ -79,7 +79,7 @@ const CORE_ROOTS = [
   "engine/orchestration.ts",
   "engine/watch.ts",
   "engine/read-model.ts",
-  "engine/agents.mjs",
+  "engine/agents.ts",
   "migrate.ts",
   "board.ts",
   // The CLI's other command modules: every local import of cli.ts except the
@@ -298,10 +298,10 @@ const bypasses: [string, (root: string) => void, RegExp][] = [
     (r) =>
       prepend(
         r,
-        "engine/agents.mjs",
+        "engine/agents.ts",
         'const loaded = require("../engine/dashboard/message-store");\nvoid loaded;',
       ),
-    /forbidden module reached: engine\/agents\.mjs -> engine\/dashboard\/message-store\.ts/,
+    /forbidden module reached: engine\/agents\.ts -> engine\/dashboard\/message-store\.ts/,
   ],
   [
     "a computed require",

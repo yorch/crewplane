@@ -24,7 +24,7 @@ import {
   validId,
   validTaskId,
 } from "../project.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import { embeddedAssets } from "./assets.ts";
 import { type Control, control } from "./control-policy.ts";
 import { queueControl } from "./control-queue.ts";

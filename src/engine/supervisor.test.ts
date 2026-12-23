@@ -378,7 +378,7 @@ console.log(JSON.stringify({type:'step_finish',sessionID:session,part:{type:'ste
       execFileSync(
         process.execPath,
         [
-          fileURLToPath(new URL("./agents.mjs", import.meta.url)),
+          fileURLToPath(new URL("./agents.ts", import.meta.url)),
           "send",
           "--agent",
           "coordinator",
@@ -1039,7 +1039,7 @@ it("runs a no-tools reviewer as a bounded advisory turn that cannot relaunch", a
     git("add", ".");
     git("commit", "-qm", "test: advisory fixture");
     const base = git("rev-parse", "HEAD").toString().trim();
-    const cli = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+    const cli = fileURLToPath(new URL("./agents.ts", import.meta.url));
     const agents = (...args: string[]) =>
       execFileSync(process.execPath, [cli, ...args], {
         cwd: root,

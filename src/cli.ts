@@ -27,7 +27,7 @@ import {
   inspectSupervisorFiles,
   roleNotice,
 } from "./doctor-config.ts";
-import { main as agents } from "./engine/agents.mjs";
+import { main as agents } from "./engine/agents.ts";
 import { control } from "./engine/control-policy.ts";
 import { isNarrowingAction, queueControl } from "./engine/control-queue.ts";
 import { createDashboard, newSessionToken } from "./engine/dashboard.ts";

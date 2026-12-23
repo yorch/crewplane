@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { controlDirectory } from "../control.ts";
 
-const script = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+const script = fileURLToPath(new URL("./agents.ts", import.meta.url));
 const env = { ...process.env, CREWPLANE_COORD_DIR: "" };
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, {

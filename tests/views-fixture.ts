@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { controlDirectory, ensureControlDirectory } from "../src/control.ts";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { createEvidenceStore } from "../src/engine/evidence/store.ts";
 import { createTraceStore } from "../src/engine/operational-traces.ts";

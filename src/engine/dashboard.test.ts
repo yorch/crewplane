@@ -56,7 +56,7 @@ it("keeps task scope notes while distinguishing acceptance, review and blocked w
 
 it("serves fresh tasks/messages without exposing files or allowing mutations/cross-origin reads", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-dashboard-"));
-  const cli = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+  const cli = fileURLToPath(new URL("./agents.ts", import.meta.url));
   const env = { ...process.env, CREWPLANE_COORD_DIR: "" };
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, env, stdio: "pipe" });

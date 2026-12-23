@@ -14,7 +14,7 @@ import {
   sweepOrphans,
 } from "../process-lock.ts";
 import { coordinatorOf } from "../project.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import { monitorStatus } from "./read-model.ts";
 
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;

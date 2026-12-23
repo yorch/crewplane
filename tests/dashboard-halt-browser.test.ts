@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "@playwright/test";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { controlDirectory, ensureControlDirectory } from "../src/control.ts";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard, newSessionToken } from "../src/engine/dashboard.ts";
 import { processIdentity, recordOwnedRun } from "../src/run-ownership.ts";
 

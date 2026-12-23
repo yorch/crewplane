@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { main } from "../src/engine/agents.mjs";
+import { main } from "../src/engine/agents.ts";
 import {
   gitEnvironment,
   harnessEnvironment,

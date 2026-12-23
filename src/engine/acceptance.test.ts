@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { main } from "./agents.mjs";
+import { main } from "./agents.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, {

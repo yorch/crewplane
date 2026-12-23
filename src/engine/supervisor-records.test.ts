@@ -141,7 +141,7 @@ writeFileSync(out,JSON.stringify({state:n%2?'needs_operator':'waiting',summary:'
     JSON.parse(
       execFileSync(
         process.execPath,
-        [fileURLToPath(new URL("./agents.mjs", import.meta.url)), ...args],
+        [fileURLToPath(new URL("./agents.ts", import.meta.url)), ...args],
         { cwd: f.root, encoding: "utf8" },
       ),
     ) as { id: string };

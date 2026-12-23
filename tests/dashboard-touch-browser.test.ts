@@ -8,7 +8,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { main as coordination } from "../src/engine/agents.mjs";
+import { main as coordination } from "../src/engine/agents.ts";
 import { createDashboard } from "../src/engine/dashboard.ts";
 import { failOnConsoleErrors } from "./support/console-errors.ts";
 import { gotoRoute, settleView, trackLoads } from "./support/route.ts";

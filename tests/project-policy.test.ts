@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { controlDirectory } from "../src/control.ts";
-import { main } from "../src/engine/agents.mjs";
+import { main } from "../src/engine/agents.ts";
 import {
   ProjectVersionError,
   printablePath,

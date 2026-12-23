@@ -19,7 +19,7 @@ import {
   cardOwner,
   cardStatus,
 } from "../task-card.ts";
-import { main as coordination } from "./agents.mjs";
+import { main as coordination } from "./agents.ts";
 import {
   normalizeConfig,
   normalizeState,

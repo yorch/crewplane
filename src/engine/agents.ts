@@ -10,6 +10,7 @@ import { withProcessLock } from "../process-lock.ts";
 import {
   coordinatorOf,
   discoverProject,
+  type ProjectPolicy,
   projectPolicy,
   reviewersOf,
   validId,
@@ -17,7 +18,13 @@ import {
 } from "../project.ts";
 import { projectAgentPrompt } from "../prompts.ts";
 import { cardOwner } from "../task-card.ts";
-import { dependencySatisfied, validMetadata } from "./fair-scheduler.ts";
+import {
+  dependencySatisfied,
+  type Metadata,
+  type Priority,
+  type ScheduleTask,
+  validMetadata,
+} from "./fair-scheduler.ts";
 
 /** Far above any record the CLI writes (text is at most 32768 characters) and
  * above the 1 MiB from which the dashboard only counts a message. */
@@ -25,11 +32,103 @@ const maxRecordBytes = 16 * 1024 * 1024;
 const maxControlBytes = 64 * 1024 * 1024;
 const maxGitOutput = 64 * 1024 * 1024;
 const briefTextLimit = 1000;
-const kinds = ["question", "answer", "update", "handoff", "request"];
-function ensure(condition, message) {
+const kinds = ["question", "answer", "update", "handoff", "request"] as const;
+const taskStates = ["working", "blocked", "ready"] as const;
+type TaskState = (typeof taskStates)[number];
+
+type Context = ReturnType<typeof discoverProject> & {
+  cwd: string;
+  policy: ProjectPolicy;
+};
+/*
+ * Records as stored. Agents can write the board, so a field is unknown until
+ * the code that uses it as more than an operand of a comparison has checked it.
+ */
+interface StoredAssignment {
+  id?: unknown;
+  owner?: unknown;
+  baseCommit?: unknown;
+  at?: unknown;
+}
+interface StoredClaim {
+  agent?: unknown;
+  worktree?: unknown;
+}
+interface StoredStatus {
+  state?: unknown;
+  commit?: unknown;
+  checkpointed?: unknown;
+  revisionRequestId?: unknown;
+  revisionCommit?: unknown;
+}
+interface StoredAcceptance {
+  commit?: unknown;
+  sourceCommit?: unknown;
+}
+interface StoredMessage {
+  id?: unknown;
+  at?: unknown;
+  from?: unknown;
+  to?: unknown;
+  kind?: unknown;
+  task?: unknown;
+  assignmentId?: unknown;
+  reviewCommit?: unknown;
+  replyTo?: unknown;
+  text?: unknown;
+}
+/** What every message on the board is checked for. */
+type BoardMessage = StoredMessage & { id: string; at: string };
+/** A message to write; `send` adds the version, id and time. */
+interface MessageDraft {
+  /** Not only text: an answer that closes a request copies the request's own. */
+  from: unknown;
+  to: string;
+  kind: (typeof kinds)[number];
+  task: unknown;
+  replyTo: string | null;
+  text: string;
+  assignmentId?: unknown;
+  reviewCommit?: string;
+  state?: TaskState;
+  checkpointed?: true;
+  commit?: string | null;
+}
+/** A task as the board shows it: every record raw, whatever it holds. */
+interface BoardTask {
+  task: string;
+  assignment: unknown;
+  claim: unknown;
+  status: unknown;
+  accepted: unknown;
+  scheduling: unknown;
+  scope: unknown;
+}
+interface TaskEntry {
+  id: string;
+  assignment: StoredAssignment;
+  claim: StoredClaim | null;
+  status: StoredStatus | null;
+  accepted: StoredAcceptance | null;
+}
+
+function ensure(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-function git(args, cwd) {
+const oneOf = <T extends string>(
+  values: readonly T[],
+  value: unknown,
+): value is T => values.some((known) => known === value);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** The named fields of a value that may be anything. */
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  isObject(value) ? value : {};
+const errorCode = (error: unknown): unknown =>
+  error instanceof Error && "code" in error ? error.code : undefined;
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+function git(args: string[], cwd: string): string {
   return execFileSync("git", args, {
     cwd,
     env: gitEnvironment(),
@@ -39,7 +138,7 @@ function git(args, cwd) {
   }).trim();
 }
 /** The commit a ref names, or an error that says what to pass instead. */
-function commitOf(ref, cwd) {
+function commitOf(ref: string, cwd: string) {
   try {
     return git(
       ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
@@ -52,7 +151,12 @@ function commitOf(ref, cwd) {
   }
 }
 /** A task card as committed, or an error that says how to get one there. */
-function committedCard(ctx, commit, id, label) {
+function committedCard(
+  ctx: Context,
+  commit: string,
+  id: string,
+  label: string,
+) {
   const path = `${ctx.policy.tasksPath}/${id}.md`;
   try {
     return git(["show", `${commit}:${path}`], ctx.root);
@@ -64,12 +168,13 @@ function committedCard(ctx, commit, id, label) {
     );
   }
 }
-function isAncestor(ancestor, commit, cwd) {
+function isAncestor(ancestor: string, commit: string, cwd: string) {
   try {
     git(["merge-base", "--is-ancestor", ancestor, commit], cwd);
     return true;
   } catch (error) {
-    if (error.status === 1) return false;
+    if (error instanceof Error && "status" in error && error.status === 1)
+      return false;
     throw error;
   }
 }
@@ -77,7 +182,7 @@ function isAncestor(ancestor, commit, cwd) {
  * Agents can write the board, so a record may be anything: never block on a
  * FIFO and never read without a bound. Symlinks are followed.
  */
-async function readBounded(path, maxBytes) {
+async function readBounded(path: string, maxBytes: number) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -89,42 +194,46 @@ async function readBounded(path, maxBytes) {
   }
 }
 /** Name the record store-relative; never echo its content or an absolute path. */
-function recordError(path, error) {
+function recordError(path: string, error: unknown) {
   const board = path.match(/\/((?:tasks\/[^/]+|messages)\/[^/]+)$/)?.[1];
   const name = board ? `board record ${board}` : `record ${basename(path)}`;
-  if (error.code === "ENOENT")
+  if (errorCode(error) === "ENOENT")
     return Object.assign(new Error(`Missing ${name}`), { code: "ENOENT" });
   const reason =
     error instanceof SyntaxError
       ? "invalid JSON"
-      : (error.code ?? error.message);
+      : (errorCode(error) ?? errorMessage(error));
   return Object.assign(
     new Error(`Unreadable ${name} (${reason}); inspect it`),
     { code: "RECORD_UNREADABLE" },
   );
 }
-async function read(path, fallback, maxBytes = maxRecordBytes) {
+/** The JSON of a record, or `fallback` when there is no file. */
+async function read(
+  path: string,
+  fallback?: null,
+  maxBytes = maxRecordBytes,
+): Promise<unknown> {
   try {
     return JSON.parse(await readBounded(path, maxBytes));
   } catch (error) {
-    if (error.code === "ENOENT" && fallback !== undefined) return fallback;
+    if (errorCode(error) === "ENOENT" && fallback !== undefined)
+      return fallback;
     throw recordError(path, error);
   }
 }
-const isObject = (value) =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 /** A record whose fields a command relies on; other content is never half-used. */
-function objectRecord(path, value) {
+function objectRecord(path: string, value: unknown) {
   if (!isObject(value)) throw recordError(path, new Error("not a JSON object"));
   return value;
 }
-const readRecord = async (path) => objectRecord(path, await read(path));
+const readRecord = async (path: string) => objectRecord(path, await read(path));
 /** Null when there is no such record. */
-async function findRecord(path, maxBytes) {
+async function findRecord(path: string, maxBytes?: number) {
   const value = await read(path, null, maxBytes);
   return value === null ? null : objectRecord(path, value);
 }
-const put = (ctx, path, value, exclusive = false) =>
+const put = (ctx: Context, path: string, value: object, exclusive = false) =>
   publishJson(path, value, {
     exclusive,
     directoryRoot: path.startsWith(`${ctx.store}/`) ? ctx.store : ctx.common,
@@ -154,67 +263,77 @@ const commandOptions = {
     "integration-base",
   ],
   release: ["agent", "task", "text", "file"],
-};
-const readOnly = ["init", "inbox", "board", "brief"];
+} as const satisfies Record<string, readonly string[]>;
+type Command = keyof typeof commandOptions;
+type OptionName = (typeof commandOptions)[Command][number];
+type Options = { [name in OptionName]?: string };
+const readOnly = ["init", "inbox", "board", "brief"] as const;
+const isCommand = (value: string): value is Command =>
+  Object.hasOwn(commandOptions, value);
 
-function options(command, args) {
-  const result = {};
+function options(command: Command, args: string[]) {
+  const result: Options = {};
+  const known: readonly OptionName[] = commandOptions[command];
   for (let i = 0; i < args.length; i += 2) {
+    const name = args[i] ?? "";
+    const value = args[i + 1] ?? "";
     ensure(
-      args[i]?.startsWith("--") && args[i + 1] && !args[i + 1].startsWith("--"),
+      name.startsWith("--") && value && !value.startsWith("--"),
       "Options require --name value pairs",
     );
-    const key = args[i].slice(2);
+    const key = name.slice(2);
     ensure(!Object.hasOwn(result, key), `Duplicate option: ${key}`);
     ensure(
-      commandOptions[command].includes(key),
-      `Unknown ${command} option: --${key}; use ${commandOptions[command].map((name) => `--${name}`).join(", ") || "none"}`,
+      oneOf(known, key),
+      `Unknown ${command} option: --${key}; use ${known.map((option) => `--${option}`).join(", ") || "none"}`,
     );
-    result[key] = args[i + 1];
+    result[key] = value;
   }
   return result;
 }
-function jsonOption(o, name, example) {
+function jsonOption(o: Options, name: OptionName, example: string): unknown {
   try {
-    return JSON.parse(o[name]);
+    return JSON.parse(o[name] ?? "");
   } catch {
     throw new Error(`--${name} requires a JSON array, e.g. '${example}'`);
   }
 }
 /** `missing` names the command and option to give when there is no value. */
-function lane(value, missing) {
+function lane(value: string | undefined, missing: string) {
   ensure(value !== undefined, missing);
   ensure(validId(value), "Agent/owner must be a safe configured identifier");
   return value;
 }
-function task(value, missing = "Task ID is missing") {
+function task(value: unknown, missing = "Task ID is missing") {
   ensure(value !== undefined, missing);
   ensure(validTaskId(value), "Task must be a task-card ID, e.g. P1-01");
   return value;
 }
-function uuid(value) {
-  ensure(/^[a-f0-9-]{36}$/.test(value ?? ""), "Invalid message ID");
+function uuid(value: string) {
+  ensure(/^[a-f0-9-]{36}$/.test(value), "Invalid message ID");
   return value;
 }
-async function text(options, cwd) {
+async function text(options: Options, cwd: string) {
   ensure(
     Boolean(options.text) !== Boolean(options.file),
     "Provide exactly one of --text or --file",
   );
   const value = options.file
-    ? await readFile(resolve(cwd, options.file), "utf8").catch((error) => {
-        throw new Error(
-          `Cannot read --file ${JSON.stringify(options.file)} (${error.code ?? error.message}); a relative path starts in the directory you run the command from`,
-        );
-      })
-    : options.text;
+    ? await readFile(resolve(cwd, options.file), "utf8").catch(
+        (error: unknown) => {
+          throw new Error(
+            `Cannot read --file ${JSON.stringify(options.file)} (${errorCode(error) ?? errorMessage(error)}); a relative path starts in the directory you run the command from`,
+          );
+        },
+      )
+    : (options.text ?? "");
   ensure(
     value.trim().length > 0 && value.length <= 32768,
     "Text must contain 1–32768 characters",
   );
   return value;
 }
-async function context(cwd) {
+async function context(cwd: string): Promise<Context> {
   const identity = discoverProject(cwd);
   return { ...identity, cwd, policy: projectPolicy(identity.primary) };
 }
@@ -227,7 +346,7 @@ async function context(cwd) {
  * this is an advisory guard: without an OS sandbox a same-user agent can still
  * edit the board directly.
  */
-async function controlState(ctx) {
+async function controlState(ctx: Context) {
   const control = controlDirectory(ctx.primary);
   const supervised = Boolean(process.env.CREWPLANE_HEADLESS_LANE);
   if (!checkControlDirectory(control)) {
@@ -242,19 +361,45 @@ async function controlState(ctx) {
   return state;
 }
 /** The supervisor's agent records; one it could not have written refuses the guard. */
-function runRecords(state) {
+function runRecords(state: { records?: unknown } | null) {
   const records = state?.records ?? {};
-  ensure(
-    isObject(records) && Object.values(records).every(isObject),
-    "Supervisor control state holds an invalid run record; run crewplane doctor",
-  );
-  return Object.values(records);
+  const invalid =
+    "Supervisor control state holds an invalid run record; run crewplane doctor";
+  ensure(isObject(records), invalid);
+  const found = Object.values(records);
+  ensure(found.every(isObject), invalid);
+  return found;
 }
-function taskPath(ctx, id, file) {
+function taskPath(
+  ctx: Context,
+  id: unknown,
+  file: `${"assignment" | "claim" | "status" | "accepted" | "metadata" | "scope"}.json`,
+) {
   return join(ctx.store, "tasks", task(id), file);
 }
+const readAssignment = (ctx: Context, id: unknown): Promise<StoredAssignment> =>
+  readRecord(taskPath(ctx, id, "assignment.json"));
+const findAssignment = (
+  ctx: Context,
+  id: unknown,
+): Promise<StoredAssignment | null> =>
+  findRecord(taskPath(ctx, id, "assignment.json"));
+const findClaim = (ctx: Context, id: unknown): Promise<StoredClaim | null> =>
+  findRecord(taskPath(ctx, id, "claim.json"));
+const findStatus = (ctx: Context, id: unknown): Promise<StoredStatus | null> =>
+  findRecord(taskPath(ctx, id, "status.json"));
+const findAccepted = (
+  ctx: Context,
+  id: unknown,
+): Promise<StoredAcceptance | null> =>
+  findRecord(taskPath(ctx, id, "accepted.json"));
 /** A stored commit as git needs it: text. */
-function storedCommit(ctx, id, file, value) {
+function storedCommit(
+  ctx: Context,
+  id: string,
+  file: "assignment.json" | "status.json",
+  value: unknown,
+) {
   if (typeof value !== "string")
     throw recordError(
       taskPath(ctx, id, file),
@@ -262,7 +407,7 @@ function storedCommit(ctx, id, file, value) {
     );
   return value;
 }
-async function prepare(ctx) {
+async function prepare(ctx: Context) {
   await durableMkdir(ctx.store);
   await durableMkdir(join(ctx.store, "messages"), { root: ctx.store });
   await durableMkdir(join(ctx.store, "tasks"), { root: ctx.store });
@@ -275,7 +420,7 @@ async function prepare(ctx) {
       true,
     );
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if (errorCode(error) !== "EEXIST") throw error;
   }
   const meta = await readRecord(path);
   ensure(
@@ -296,7 +441,7 @@ async function prepare(ctx) {
           true,
         );
       } catch (error) {
-        if (error.code !== "EEXIST") throw error;
+        if (errorCode(error) !== "EEXIST") throw error;
       }
     }
     const current = await readRecord(bindingPath);
@@ -308,19 +453,23 @@ async function prepare(ctx) {
     );
   }
 }
-async function readMessage(path) {
+const isBoardMessage = (value: unknown): value is BoardMessage =>
+  isObject(value) &&
+  typeof value.id === "string" &&
+  typeof value.at === "string";
+async function readMessage(path: string) {
   const message = await read(path);
-  if (typeof message?.id !== "string" || typeof message.at !== "string")
+  if (!isBoardMessage(message))
     throw recordError(path, new Error("not a message"));
   return message;
 }
-async function messages(ctx) {
+async function messages(ctx: Context) {
   const files = (await readdir(join(ctx.store, "messages"))).filter((f) =>
     /^[a-f0-9-]{36}\.json$/.test(f),
   );
   // Bounded concurrency: tens of thousands of messages must not exhaust
   // file descriptors under Node (the executable's runtime does not).
-  const found = [];
+  const found: BoardMessage[] = [];
   for (let i = 0; i < files.length; i += 256)
     found.push(
       ...(await Promise.all(
@@ -334,15 +483,15 @@ async function messages(ctx) {
   );
 }
 /** Questions and requests nobody has answered yet, oldest first. */
-function unanswered(all) {
+function unanswered(all: BoardMessage[]) {
   const answered = new Set(
     all.filter((m) => m.kind === "answer").map((m) => m.replyTo),
   );
   return all.filter(
-    (m) => ["question", "request"].includes(m.kind) && !answered.has(m.id),
+    (m) => oneOf(["question", "request"], m.kind) && !answered.has(m.id),
   );
 }
-async function send(ctx, value) {
+async function send(ctx: Context, value: MessageDraft) {
   const message = {
     schemaVersion: 1,
     id: randomUUID(),
@@ -358,7 +507,14 @@ async function send(ctx, value) {
   return message;
 }
 /** Close coordinator requests of one assignment that can no longer be served. */
-async function closeRequests(ctx, all, id, assignment, moot, reason) {
+async function closeRequests(
+  ctx: Context,
+  all: BoardMessage[],
+  id: string,
+  assignment: StoredAssignment,
+  moot: (request: BoardMessage) => boolean,
+  reason: (request: BoardMessage) => string,
+) {
   for (const request of unanswered(all)) {
     if (
       request.from === coordinatorOf(ctx.policy) &&
@@ -366,7 +522,7 @@ async function closeRequests(ctx, all, id, assignment, moot, reason) {
       request.task === id &&
       request.assignmentId === (assignment.id ?? assignment.at) &&
       (request.to === assignment.owner ||
-        reviewersOf(ctx.policy).includes(request.to)) &&
+        oneOf(reviewersOf(ctx.policy), request.to)) &&
       moot(request)
     )
       await send(ctx, {
@@ -384,8 +540,8 @@ async function closeRequests(ctx, all, id, assignment, moot, reason) {
  * Agents a message can reach: policy roles, configured lanes, owners named by
  * assignments or task cards, and anyone who already wrote to the board.
  */
-async function knownRecipients(ctx) {
-  const known = new Set([
+async function knownRecipients(ctx: Context) {
+  const known = new Set<unknown>([
     coordinatorOf(ctx.policy),
     ...reviewersOf(ctx.policy),
     ...Object.keys(ctx.policy.promptFiles ?? {}),
@@ -398,7 +554,8 @@ async function knownRecipients(ctx) {
         null,
         maxControlBytes,
       );
-      for (const id of Object.keys(config?.lanes ?? {})) known.add(id);
+      for (const id of Object.keys(fieldsOf(fieldsOf(config).lanes)))
+        known.add(id);
     }
   } catch {
     // An unusable control directory names no lanes; the board still does.
@@ -416,7 +573,7 @@ async function knownRecipients(ctx) {
   for (const message of await messages(ctx)) known.add(message.from);
   return [...known].filter(validId).sort();
 }
-async function requireRecipient(ctx, to) {
+async function requireRecipient(ctx: Context, to: string) {
   if (
     to === "all" ||
     to === coordinatorOf(ctx.policy) ||
@@ -429,25 +586,34 @@ async function requireRecipient(ctx, to) {
     `Unknown recipient ${to}; use all or one of: ${known.join(", ")}`,
   );
 }
+const progressStates: readonly ScheduleTask["state"][] = [
+  "assigned",
+  "working",
+  "blocked",
+  "ready",
+  "accepted",
+];
+const textOrNull = (value: unknown) =>
+  typeof value === "string" ? value : null;
 /** Advisory: the supervisor enforces dependencies, a manual claim only warns. */
-async function dependencyWarnings(ctx, id) {
+async function dependencyWarnings(ctx: Context, id: string) {
   const metadata = await read(taskPath(ctx, id, "metadata.json"), null);
   if (!validMetadata(metadata))
     return ["Scheduling metadata is invalid; dependencies were not checked"];
-  const waiting = [];
+  const waiting: string[] = [];
   for (const dependency of metadata?.dependsOn ?? []) {
-    const status = await findRecord(
-      taskPath(ctx, dependency.taskId, "status.json"),
-    );
-    const accepted = await findRecord(
-      taskPath(ctx, dependency.taskId, "accepted.json"),
-    );
+    const status = await findStatus(ctx, dependency.taskId);
+    const accepted = await findAccepted(ctx, dependency.taskId);
     if (
       !dependencySatisfied(dependency, {
-        state: accepted ? "accepted" : (status?.state ?? "assigned"),
-        readyCommit: status?.commit ?? null,
-        acceptedCommit: accepted?.commit ?? null,
-        acceptedSourceCommit: accepted?.sourceCommit ?? null,
+        state: accepted
+          ? "accepted"
+          : oneOf(progressStates, status?.state)
+            ? status.state
+            : "assigned",
+        readyCommit: textOrNull(status?.commit),
+        acceptedCommit: textOrNull(accepted?.commit),
+        acceptedSourceCommit: textOrNull(accepted?.sourceCommit),
       })
     )
       waiting.push(
@@ -459,9 +625,9 @@ async function dependencyWarnings(ctx, id) {
     : [];
 }
 /** Advisory: a review runs only while it names the task's frozen submission. */
-async function reviewWarnings(ctx, id, commit) {
-  const accepted = await findRecord(taskPath(ctx, id, "accepted.json"));
-  const status = await findRecord(taskPath(ctx, id, "status.json"));
+async function reviewWarnings(ctx: Context, id: unknown, commit: string) {
+  const accepted = await findAccepted(ctx, id);
+  const status = await findStatus(ctx, id);
   const submitted = accepted
     ? accepted.sourceCommit
     : status?.state === "ready"
@@ -474,7 +640,7 @@ async function reviewWarnings(ctx, id, commit) {
       : `The reviewer will not start yet: ${id} has no submission. This review runs only once ${id} is submitted at ${commit}`,
   ];
 }
-function mergeBase(left, right, cwd) {
+function mergeBase(left: string, right: string, cwd: string) {
   try {
     return git(["merge-base", left, right], cwd);
   } catch {
@@ -482,8 +648,13 @@ function mergeBase(left, right, cwd) {
   }
 }
 /** Advisory: paths a submission changes outside the coordinator's published scope. */
-async function scopeWarnings(ctx, id, base, tip) {
-  let scope;
+async function scopeWarnings(
+  ctx: Context,
+  id: string,
+  base: string,
+  tip: string,
+) {
+  let scope: string[] | null;
   try {
     scope = await optionalScope(ctx, id);
   } catch {
@@ -502,14 +673,14 @@ async function scopeWarnings(ctx, id, base, tip) {
     `Changed paths outside the published scope: ${outside.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more` : ""}`,
   ];
 }
-const insideScope = (path, scope) =>
+const insideScope = (path: string, scope: string[]) =>
   scope.some((allowed) => path === allowed || path.startsWith(`${allowed}/`));
 /** Warnings belong to the command's result only, never to the stored record. */
-const withWarnings = (record, warnings) =>
+const withWarnings = (record: object, warnings: string[]) =>
   warnings.length ? { ...record, warnings } : record;
-async function claimed(ctx, id, agent) {
-  const assignment = await readRecord(taskPath(ctx, id, "assignment.json"));
-  const claim = await findRecord(taskPath(ctx, id, "claim.json"));
+async function claimed(ctx: Context, id: string, agent: string) {
+  const assignment = await readAssignment(ctx, id);
+  const claim = await findClaim(ctx, id);
   ensure(claim, `Task ${id} is not claimed; claim it from its worktree first`);
   ensure(
     assignment.owner === agent && claim.agent === agent,
@@ -519,20 +690,17 @@ async function claimed(ctx, id, agent) {
     claim.worktree === ctx.root,
     "Run task status commands from its claimed worktree",
   );
-  ensure(
-    !(await findRecord(taskPath(ctx, id, "accepted.json"))),
-    "Task is already accepted",
-  );
+  ensure(!(await findAccepted(ctx, id)), "Task is already accepted");
   return { assignment, claim };
 }
-function scopePaths(value) {
+function scopePaths(value: unknown) {
   ensure(
     Array.isArray(value) && value.length > 0 && value.length <= 64,
     "Scope requires 1–64 paths",
   );
   return [
     ...new Set(
-      value.map((path) => {
+      value.map((path: unknown) => {
         ensure(
           typeof path === "string" &&
             path.length > 0 &&
@@ -563,9 +731,10 @@ function scopePaths(value) {
     ),
   ];
 }
-async function optionalScope(ctx, id) {
-  const scope = await read(taskPath(ctx, id, "scope.json"), null);
-  if (scope === null) return null;
+async function optionalScope(ctx: Context, id: string) {
+  const value = await read(taskPath(ctx, id, "scope.json"), null);
+  if (value === null) return null;
+  const scope = fieldsOf(value);
   ensure(
     scope.version === 1 &&
       scope.task === id &&
@@ -574,7 +743,7 @@ async function optionalScope(ctx, id) {
   );
   return scopePaths(scope.paths);
 }
-async function knownScope(ctx, id) {
+async function knownScope(ctx: Context, id: string) {
   const paths = await optionalScope(ctx, id);
   ensure(
     paths !== null,
@@ -582,9 +751,9 @@ async function knownScope(ctx, id) {
   );
   return paths;
 }
-async function outstandingRevision(ctx, id, agent) {
-  const assignment = await readRecord(taskPath(ctx, id, "assignment.json"));
-  const status = await findRecord(taskPath(ctx, id, "status.json"));
+async function outstandingRevision(ctx: Context, id: string, agent: string) {
+  const assignment = await readAssignment(ctx, id);
+  const status = await findStatus(ctx, id);
   return unanswered(await messages(ctx)).find(
     (m) =>
       m.from === coordinatorOf(ctx.policy) &&
@@ -595,18 +764,24 @@ async function outstandingRevision(ctx, id, agent) {
       m.reviewCommit === status?.commit,
   );
 }
-const priorities = ["urgent-operational", "gate-critical", "normal", "low"];
-function schedulingDependencies(value, ownTask) {
+const priorities: readonly Priority[] = [
+  "urgent-operational",
+  "gate-critical",
+  "normal",
+  "low",
+];
+function schedulingDependencies(
+  value: unknown,
+  ownTask: string,
+): Metadata["dependsOn"] {
   ensure(
     Array.isArray(value) && value.length <= 64,
     "Dependencies require an array of at most 64 entries",
   );
-  const seen = new Set();
-  return value.map((dependency) => {
+  const seen = new Set<string>();
+  return value.map((dependency: unknown) => {
     ensure(
-      dependency &&
-        typeof dependency === "object" &&
-        !Array.isArray(dependency) &&
+      isObject(dependency) &&
         Object.keys(dependency).every((key) =>
           ["taskId", "require", "commit"].includes(key),
         ),
@@ -619,7 +794,7 @@ function schedulingDependencies(value, ownTask) {
     );
     seen.add(dependencyTask);
     ensure(
-      ["accepted", "ready"].includes(dependency.require),
+      oneOf(["accepted", "ready"], dependency.require),
       "Dependency require must be accepted or ready",
     );
     const commit = dependency.commit ?? null;
@@ -635,33 +810,33 @@ function schedulingDependencies(value, ownTask) {
     return { taskId: dependencyTask, require: dependency.require, commit };
   });
 }
-function overlaps(left, right) {
+function overlaps(left: string[], right: string[]) {
   return left.some((a) =>
     right.some(
       (b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`),
     ),
   );
 }
-async function taskEntries(ctx) {
-  const result = [];
+async function taskEntries(ctx: Context) {
+  const result: TaskEntry[] = [];
   for (const id of await readdir(join(ctx.store, "tasks"))) {
     if (!validTaskId(id)) continue;
-    const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
+    const assignment = await findAssignment(ctx, id);
     if (!assignment) continue;
     result.push({
       id,
       assignment,
-      claim: await findRecord(taskPath(ctx, id, "claim.json")),
-      status: await findRecord(taskPath(ctx, id, "status.json")),
-      accepted: await findRecord(taskPath(ctx, id, "accepted.json")),
+      claim: await findClaim(ctx, id),
+      status: await findStatus(ctx, id),
+      accepted: await findAccepted(ctx, id),
     });
   }
   return result;
 }
 async function executionGuard(
-  ctx,
-  id,
-  agent,
+  ctx: Context,
+  id: string,
+  agent: string,
   revision = false,
   checkpoint = false,
 ) {
@@ -714,7 +889,15 @@ const help = `Crewplane coordination commands (JSON output)
   crewplane agents release --agent COORDINATOR --task ID --text REASON
 Use configured role IDs; --file PATH (relative to your current directory) replaces --text for multiline notes. Pin review requests to an exact SHA. Acceptance never performs Git integration. No daemon, auto-merge or auto-execution.`;
 
-export async function main(args = process.argv.slice(2), cwd = process.cwd()) {
+export function main(
+  args: ["prompt", ...string[]],
+  cwd?: string,
+): Promise<string>;
+export function main(args?: string[], cwd?: string): Promise<unknown>;
+export async function main(
+  args = process.argv.slice(2),
+  cwd = process.cwd(),
+): Promise<unknown> {
   const [command, ...rest] = args;
   if (!command || command === "help") return help;
   if (command === "prompt") {
@@ -726,25 +909,29 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd()) {
     return projectAgentPrompt(ctx.primary, id, ctx.policy);
   }
   ensure(
-    Object.hasOwn(commandOptions, command),
+    isCommand(command),
     `Unknown command: ${command}; run crewplane agents help for the list`,
   );
   const o = options(command, rest);
   const ctx = await context(cwd);
   await prepare(ctx);
-  if (readOnly.includes(command)) return execute(command, o, ctx);
+  if (oneOf(readOnly, command)) return execute(command, o, ctx);
   try {
     return await withProcessLock(join(ctx.store, "board-mutation.lock"), () =>
       execute(command, o, ctx),
     );
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if (errorCode(error) !== "EEXIST") throw error;
     throw new Error(
       "Record already exists; inspect board/claim before retrying",
     );
   }
 }
-async function execute(command, o, ctx) {
+async function execute(
+  command: Command,
+  o: Options,
+  ctx: Context,
+): Promise<unknown> {
   if (command === "init")
     return {
       store: ctx.store,
@@ -754,7 +941,7 @@ async function execute(command, o, ctx) {
     };
   if (command === "board" || command === "brief") {
     const entries = await readdir(join(ctx.store, "tasks"));
-    const tasks = [];
+    const tasks: BoardTask[] = [];
     for (const id of entries.filter((id) => validTaskId(id)).sort()) {
       const assignment = await read(taskPath(ctx, id, "assignment.json"), null);
       if (!assignment) continue;
@@ -774,15 +961,16 @@ async function execute(command, o, ctx) {
         store: ctx.store,
         tasks: tasks.map((t) => ({
           task: t.task,
-          owner: t.assignment.owner,
+          owner: fieldsOf(t.assignment).owner,
           state: t.accepted
             ? "accepted"
-            : (t.status?.state ?? (t.claim ? "claimed" : "assigned")),
-          commit: t.accepted?.commit ?? t.status?.commit ?? null,
+            : (fieldsOf(t.status).state ?? (t.claim ? "claimed" : "assigned")),
+          commit:
+            fieldsOf(t.accepted).commit ?? fieldsOf(t.status).commit ?? null,
           scheduling: t.scheduling,
         })),
         unanswered: unanswered(all).map((m) =>
-          m.text?.length > briefTextLimit
+          typeof m.text === "string" && m.text.length > briefTextLimit
             ? { ...m, text: m.text.slice(0, briefTextLimit), truncated: true }
             : m,
         ),
@@ -811,18 +999,18 @@ async function execute(command, o, ctx) {
   );
   ensure(
     !reviewersOf(ctx.policy).includes(agent) ||
-      ["inbox", "send"].includes(command),
+      oneOf(["inbox", "send"], command),
     "Verification roles only read the board and send findings",
   );
   if (command === "inbox") {
     if (o.task) task(o.task);
     ensure(
-      [undefined, "true", "false"].includes(o.unanswered),
+      o.unanswered === undefined || oneOf(["true", "false"], o.unanswered),
       "--unanswered must be true or false",
     );
     const limit = o.limit === undefined ? null : Number(o.limit);
     ensure(
-      limit === null || (/^\d+$/.test(o.limit) && limit >= 1),
+      limit === null || (/^\d+$/.test(o.limit ?? "") && limit >= 1),
       "--limit must be a positive integer",
     );
     const since = o.since === undefined ? null : Date.parse(o.since);
@@ -843,11 +1031,11 @@ async function execute(command, o, ctx) {
     const to =
       o.to === "all" ? "all" : lane(o.to, "agents send needs --to RECIPIENT");
     ensure(
-      kinds.includes(o.kind),
+      oneOf(kinds, o.kind),
       `Unknown message kind; use ${kinds.join(", ")}`,
     );
     if (o.task) task(o.task);
-    let messageTask = o.task ?? null;
+    let messageTask: unknown = o.task ?? null;
     if (o.kind === "question" && !messageTask)
       ensure(
         !(await taskEntries(ctx)).some(
@@ -855,7 +1043,7 @@ async function execute(command, o, ctx) {
         ),
         "Task owners must scope blocking questions with --task",
       );
-    let parent;
+    let parent: StoredMessage | undefined;
     if (o.kind === "answer")
       ensure(
         o["reply-to"] || (agent === coordinatorOf(ctx.policy) && messageTask),
@@ -877,7 +1065,7 @@ async function execute(command, o, ctx) {
         "Reply to the original sender; broadcast only for an original broadcast",
       );
       const parentAssignment = parent.task
-        ? await findRecord(taskPath(ctx, parent.task, "assignment.json"))
+        ? await findAssignment(ctx, parent.task)
         : null;
       const coordinatorTriage =
         agent === coordinatorOf(ctx.policy) &&
@@ -886,20 +1074,21 @@ async function execute(command, o, ctx) {
         parent.task &&
         to === parent.from &&
         parentAssignment?.owner === parent.from &&
-        parent.assignmentId === (parentAssignment.id ?? parentAssignment.at) &&
-        !(await findRecord(taskPath(ctx, parent.task, "accepted.json")));
+        parent.assignmentId ===
+          (parentAssignment?.id ?? parentAssignment?.at) &&
+        !(await findAccepted(ctx, parent.task));
       ensure(
         parent.to === agent || parent.to === "all" || coordinatorTriage,
         "Message was addressed to another lane",
       );
       if (o.kind === "answer")
         ensure(
-          ["question", "request"].includes(parent.kind),
+          oneOf(["question", "request"], parent.kind),
           "Answers must reference a question/request",
         );
     } else await requireRecipient(ctx, to);
     const taskAssignment = messageTask
-      ? await findRecord(taskPath(ctx, messageTask, "assignment.json"))
+      ? await findAssignment(ctx, messageTask)
       : null;
     if (o.kind === "answer" && !parent)
       ensure(
@@ -909,7 +1098,7 @@ async function execute(command, o, ctx) {
     const boundAssignment =
       parent?.assignmentId ??
       ((taskAssignment?.owner === agent &&
-        ["question", "request"].includes(o.kind)) ||
+        oneOf(["question", "request"], o.kind)) ||
       (o.kind === "answer" && !parent)
         ? (taskAssignment?.id ?? taskAssignment?.at)
         : undefined);
@@ -924,16 +1113,17 @@ async function execute(command, o, ctx) {
       o.kind === "request" &&
       messageTask;
     const targetAssignment = coordinatorTaskRequest
-      ? await (authorRequest ? readRecord : findRecord)(
-          taskPath(ctx, messageTask, "assignment.json"),
+      ? await (authorRequest ? readAssignment : findAssignment)(
+          ctx,
+          messageTask,
         )
       : null;
     const targetStatus = authorRequest
-      ? await findRecord(taskPath(ctx, messageTask, "status.json"))
+      ? await findStatus(ctx, messageTask)
       : null;
     if (authorRequest)
       ensure(
-        targetAssignment.owner === to,
+        targetAssignment?.owner === to,
         "Request must target current assignment owner",
       );
     if (
@@ -947,7 +1137,7 @@ async function execute(command, o, ctx) {
       );
     if (authorRequest && targetStatus?.state === "ready")
       ensure(o.commit, "Author corrections require exact --commit");
-    let reviewCommit;
+    let reviewCommit: string | undefined;
     if (o.commit !== undefined) {
       ensure(
         agent === coordinatorOf(ctx.policy) &&
@@ -997,35 +1187,37 @@ async function execute(command, o, ctx) {
     );
     // Require an actual committed task card; a priority entry does not authorize implementation.
     committedCard(ctx, "HEAD", id, "HEAD");
-    ensure(priorities.includes(o.priority), "Unknown scheduling priority");
-    const prior = await read(taskPath(ctx, id, "metadata.json"), null);
-    const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
+    ensure(oneOf(priorities, o.priority), "Unknown scheduling priority");
+    const stored = await read(taskPath(ctx, id, "metadata.json"), null);
+    const prior = fieldsOf(stored);
+    const assignment = await findAssignment(ctx, id);
     const enqueuedAt =
-      prior?.enqueuedAt ??
+      prior.enqueuedAt ??
       (o["enqueued-at"] === undefined
         ? assignment
-          ? Date.parse(assignment.at)
+          ? Date.parse(String(assignment.at))
           : Date.now()
         : Number(o["enqueued-at"]));
     ensure(
-      Number.isSafeInteger(enqueuedAt) &&
+      typeof enqueuedAt === "number" &&
+        Number.isSafeInteger(enqueuedAt) &&
         enqueuedAt >= 0 &&
         enqueuedAt <= Date.now(),
       "Enqueue time must be a nonfuture epoch millisecond integer",
     );
     ensure(
-      !prior ||
+      !stored ||
         o["enqueued-at"] === undefined ||
         Number(o["enqueued-at"]) === prior.enqueuedAt,
       "Existing enqueue time is immutable",
     );
     const dependsOn = schedulingDependencies(
       o["dependencies-json"] === undefined
-        ? (prior?.dependsOn ?? [])
+        ? (prior.dependsOn ?? [])
         : jsonOption(o, "dependencies-json", "[]"),
       id,
     );
-    const metadata = {
+    const metadata: Metadata = {
       version: 1,
       priority: o.priority,
       dependsOn,
@@ -1131,7 +1323,7 @@ async function execute(command, o, ctx) {
     await put(ctx, taskPath(ctx, id, "assignment.json"), assignment, true);
     return assignment;
   }
-  const assignment = await findRecord(taskPath(ctx, id, "assignment.json"));
+  const assignment = await findAssignment(ctx, id);
   ensure(assignment, `Task ${id} is not assigned`);
   if (command === "claim") {
     ensure(agent === assignment.owner, "Assigned to another lane");
@@ -1166,7 +1358,7 @@ async function execute(command, o, ctx) {
       "Only the coordinator releases abandoned work",
     );
     ensure(
-      !(await findRecord(taskPath(ctx, id, "accepted.json"))),
+      !(await findAccepted(ctx, id)),
       "Accepted work needs a new task, not release",
     );
     const runtime = await controlState(ctx);
@@ -1216,7 +1408,7 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator accepts integration",
     );
-    const status = await findRecord(taskPath(ctx, id, "status.json"));
+    const status = await findStatus(ctx, id);
     ensure(
       status?.state === "ready" && status.commit,
       "Task must be ready with a handoff commit",
@@ -1232,7 +1424,7 @@ async function execute(command, o, ctx) {
     );
     const strategy = o.strategy || "ff";
     ensure(
-      ["ff", "rebase", "squash"].includes(strategy),
+      oneOf(["ff", "rebase", "squash"], strategy),
       "Unknown integration strategy",
     );
     ensure(
@@ -1285,7 +1477,7 @@ async function execute(command, o, ctx) {
       );
       // Modes, full blob ids and paths identify a change as exactly as a
       // binary patch does, without holding its content in memory.
-      const diff = (base, tip) =>
+      const diff = (base: string, tip: string) =>
         git(
           ["diff-tree", "-r", "--raw", "-z", "--no-renames", base, tip, "--"],
           ctx.root,
@@ -1337,24 +1529,22 @@ async function execute(command, o, ctx) {
     );
     return withWarnings(accepted, warnings);
   }
-  ensure(["status", "checkpoint"].includes(command), "Unknown task action");
+  ensure(oneOf(["status", "checkpoint"], command), "Unknown task action");
   const checkpointing = command === "checkpoint";
+  let state: string | undefined = o.state;
   if (checkpointing) {
     ensure(
       !o.state && !o.commit,
       "Checkpoint records blocked state without a new submission SHA",
     );
-    o.state = "blocked";
+    state = "blocked";
   }
   await claimed(ctx, id, agent);
-  ensure(
-    ["working", "blocked", "ready"].includes(o.state),
-    "State must be working, blocked or ready",
-  );
-  const previous = await findRecord(taskPath(ctx, id, "status.json"));
-  const revising = previous?.state === "ready" && o.state === "working";
-  let revision;
-  if (o.state === "working") {
+  ensure(oneOf(taskStates, state), "State must be working, blocked or ready");
+  const previous = await findStatus(ctx, id);
+  const revising = previous?.state === "ready" && state === "working";
+  let revision: BoardMessage | undefined;
+  if (state === "working") {
     await executionGuard(
       ctx,
       id,
@@ -1378,8 +1568,8 @@ async function execute(command, o, ctx) {
     );
     await executionGuard(ctx, id, agent, false, true);
   }
-  let commit = null;
-  if (o.state === "ready") {
+  let commit: string | null = null;
+  if (state === "ready") {
     ensure(o.commit, "Ready requires --commit HEAD (or exact SHA)");
     commit = git(["rev-parse", "--verify", `${o.commit}^{commit}`], ctx.root);
     ensure(
@@ -1393,18 +1583,18 @@ async function execute(command, o, ctx) {
   }
   if (
     previous?.state === "ready" &&
-    (o.state !== "ready" || commit !== previous.commit)
+    (state !== "ready" || commit !== previous.commit)
   ) {
-    if (o.state !== "working") await executionGuard(ctx, id, agent);
+    if (state !== "working") await executionGuard(ctx, id, agent);
     ensure(
-      o.state === "working",
+      state === "working",
       "Frozen submission requires an explicit working revision transition through its original claim",
     );
   }
   const status = {
     agent,
     task: id,
-    state: o.state,
+    state,
     ...(revision
       ? {
           revisionRequestId: revision.id,
@@ -1422,8 +1612,8 @@ async function execute(command, o, ctx) {
     text: await text(o, ctx.cwd),
   };
   // Read everything that can fail before the first write.
-  let warnings = [];
-  let all = [];
+  let warnings: string[] = [];
+  let all: BoardMessage[] = [];
   if (commit) {
     const fork = mergeBase(
       commit,
@@ -1443,7 +1633,7 @@ async function execute(command, o, ctx) {
   const event = await send(ctx, {
     from: agent,
     to: coordinatorOf(ctx.policy),
-    kind: o.state === "ready" ? "handoff" : "update",
+    kind: state === "ready" ? "handoff" : "update",
     task: id,
     replyTo: null,
     text: status.text,
@@ -1484,7 +1674,7 @@ if (import.meta.main) {
       typeof result === "string" ? result : JSON.stringify(result, null, 2),
     );
   } catch (error) {
-    console.error(`agents: ${error.message}`);
+    console.error(`agents: ${errorMessage(error)}`);
     process.exitCode = 1;
   }
 }

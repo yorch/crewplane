@@ -135,7 +135,7 @@ it("records changes once, recovers read errors and stops cleanly without board w
   const root = await mkdtemp(join(tmpdir(), "relay-watch-board-"));
   const oldStore = process.env.CREWPLANE_COORD_DIR;
   process.env.CREWPLANE_COORD_DIR = "";
-  const cli = fileURLToPath(new URL("./agents.mjs", import.meta.url));
+  const cli = fileURLToPath(new URL("./agents.ts", import.meta.url));
   const command = (...args: string[]) =>
     execFileSync(process.execPath, [cli, ...args], {
       cwd: root,
