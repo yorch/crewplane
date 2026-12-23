@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, State } from "../../contracts.ts";
 import { checkControlDirectory } from "../../control.ts";
-import { probeProcess } from "../../liveness.ts";
+import { probeAgent } from "../../liveness.ts";
 import { reviewersOf } from "../../project.ts";
 import { unsupervisedRunsIn } from "../../run-ownership.ts";
 import { readJsonStrict } from "./sanitize.ts";
@@ -397,7 +397,7 @@ export async function readHeadless(
         normalizeState(state),
         Date.now(),
         (pid) => {
-          const state = probeProcess(pid);
+          const state = probeAgent(pid);
           return state === "unknown" ? null : state === "alive";
         },
         knownAgents,
