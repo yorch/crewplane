@@ -34,7 +34,7 @@ import {
 } from "./evidence-core.js";
 import { clearButton, fillSelect, syncClear } from "./filters.js";
 import { formatBytes, shortHash } from "./format.js";
-import { readJson } from "./resource.js";
+import { readErrorMessage, readJson } from "./resource.js";
 import { hrefFor } from "./route.js";
 import { setRouteParams } from "./router.js";
 import { $, hooks, store } from "./store.js";
@@ -148,7 +148,13 @@ async function fetchBytes(artifact, signal) {
   );
   if (response.status === 404)
     throw new Error("This artifact is no longer retained.");
-  if (!response.ok) throw new Error("The artifact could not be read.");
+  if (!response.ok)
+    throw new Error(
+      readErrorMessage(
+        response.status,
+        await response.json().catch(() => undefined),
+      ),
+    );
   // The declared length (when there is one) must equal the recorded size
   // before a byte is read; the bytes read must equal it afterwards.
   const declared = response.headers.get("content-length");

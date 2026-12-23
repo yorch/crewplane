@@ -543,6 +543,11 @@ it("reads /api/config when the view opens and when the snapshot changes, not on 
 // Usage & cost
 // ---------------------------------------------------------------------------
 it("shows runs against caps as text and meters, durations, labelled counters, cost over cap and a chart with a table", async () => {
+  // A running supervisor reports all the time; the fixture did so only once.
+  fixture.writeState({
+    ...fixture.readState(),
+    checkedAt: new Date().toISOString(),
+  });
   const opened = await open("#/usage");
   const { page } = opened;
   await waitText(page, "#usage-body h2", "Runs started per hour");
@@ -996,6 +1001,25 @@ it("supports deep links to an artifact, browser back and forward and reload", as
   // An artifact that does not exist is reported, not guessed.
   await go(page, `#/evidence?artifact=ev_${"0".repeat(32)}`);
   await waitText(page, "dialog.lightbox", "This artifact is not available");
+  await close(opened);
+});
+
+it("says why the dashboard could not serve an artifact", async () => {
+  const opened = await open("#/evidence", {
+    prepare: (page) =>
+      page.route("**/api/evidence/artifacts/ev_*", (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Evidence storage is unreadable." }),
+        }),
+      ),
+  });
+  await waitText(
+    opened.page,
+    ".evidence-card",
+    "Evidence storage is unreadable.",
+  );
   await close(opened);
 });
 
