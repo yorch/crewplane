@@ -71,6 +71,21 @@ export function normalizeConfig(v: unknown): Config | null {
 const count = (n: number | undefined) =>
   Number.isSafeInteger(n) && (n ?? -1) >= 0 ? n : null;
 
+/**
+ * Whether a task a lane once ran is another lane's work now. A pause waits for
+ * an operator only while its task is still this lane's, as the scheduler
+ * decides it: reviewers never own what they review. A task the board does not
+ * list has not moved, so its pause stays visible.
+ */
+export function movedAway(
+  config: Config | null,
+  taskOwners: ReadonlyMap<string, string> | null,
+) {
+  const reviewers = reviewersOf(config);
+  return (lane: string, task: string) =>
+    !reviewers.includes(lane) && (taskOwners?.get(task) ?? lane) !== lane;
+}
+
 // Explicit projection: never forward config, notices, summaries or raw run logs.
 // The one summary the dashboard shows is a waiting decision's (decisions.ts).
 export function projectHeadless(
@@ -83,13 +98,9 @@ export function projectHeadless(
   /** Owner of every task still open on the board; null when it was not read. */
   taskOwners: ReadonlyMap<string, string> | null = null,
 ) {
-  // A pause waits for an operator only while its task is still this lane's
-  // work, as the scheduler decides it: reviewers never own what they review.
-  // A task the board does not list has not moved, so its pause stays visible.
-  const reviewers = reviewersOf(config);
+  const moved = movedAway(config, taskOwners);
   const settled = (lane: string, task: string) =>
-    acceptedTasks.has(task) ||
-    (!reviewers.includes(lane) && (taskOwners?.get(task) ?? lane) !== lane);
+    acceptedTasks.has(task) || moved(lane, task);
   const fresh =
     value &&
     Number.isFinite(Date.parse(value.checkedAt)) &&

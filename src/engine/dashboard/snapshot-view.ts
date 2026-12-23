@@ -7,6 +7,7 @@ import {
   buildGraphBundle,
   type GraphInput,
 } from "./graph-builder.ts";
+import { movedAway } from "./headless.ts";
 import type { MessageFileInfo } from "./message-store.ts";
 import {
   boundMessages,
@@ -200,7 +201,11 @@ export function dashboardSnapshot(
     ...view,
     // Where task cards are read from, so an empty board can say where to add one.
     tasksPath: policy.tasksPath,
-    decisions: pendingDecisions(runtime, context.acceptedTasks),
+    decisions: pendingDecisions(
+      runtime,
+      context.acceptedTasks,
+      movedAway(configured, context.taskOwners),
+    ),
     graphs,
     ...(graphModels ? { graphModels } : {}),
     graphCoverage: {

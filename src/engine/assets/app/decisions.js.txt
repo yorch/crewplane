@@ -8,8 +8,12 @@ import { store } from "./store.js";
 
 const decisions = () => store.data?.decisions ?? [];
 
-/** Decisions somebody still has to make; accepting the task settles one. */
-export const pendingDecisions = () => decisions().filter((d) => !d.accepted);
+/**
+ * Decisions somebody still has to make; accepting the task or giving it to
+ * another agent settles one.
+ */
+export const pendingDecisions = () =>
+  decisions().filter((d) => !d.accepted && !d.moved);
 
 /** The decision a control entry refers to, tied to the exact pause it pins. */
 export const decisionFor = (lane, entry) =>

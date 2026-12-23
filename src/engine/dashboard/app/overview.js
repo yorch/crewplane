@@ -215,7 +215,11 @@ function attentionItems() {
         firstLine(lane.reason, 120),
         hrefFor("agents", { agent: lane.lane }),
       );
-    else if (lane.status === "paused" && !deciding.has(lane.lane))
+    // The decision has its own card; a hold on the same agent does not.
+    else if (
+      lane.status === "paused" &&
+      !(lane.pauseKind === "decision" && deciding.has(lane.lane))
+    )
       add(
         2,
         "warning",

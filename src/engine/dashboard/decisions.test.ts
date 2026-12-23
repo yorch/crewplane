@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { State } from "../../contracts.ts";
 import { pendingDecisions } from "./decisions.ts";
+import { movedAway } from "./headless.ts";
 
 const pauseId = "00000000-0000-4000-8000-0000000000d1";
 const state = (record: object) =>
@@ -27,8 +28,16 @@ it("returns the request of agents paused for a decision, and only those", () => 
       question: "May I?",
       questionTruncated: false,
       accepted: false,
+      moved: false,
     },
   ]);
+  expect(
+    pendingDecisions(
+      state({ summary: "May I?" }),
+      new Set(),
+      movedAway(null, new Map([["CP-1", "b"]])),
+    )[0],
+  ).toMatchObject({ accepted: false, moved: true });
   expect(
     pendingDecisions(state({ summary: "May I?" }), new Set(["CP-1"]))[0],
   ).toMatchObject({ question: "May I?", accepted: true });

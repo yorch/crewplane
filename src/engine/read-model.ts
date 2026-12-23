@@ -206,6 +206,8 @@ export interface SnapshotContext {
   assignmentIds: string[];
   /** Ids of the accepted tasks (the board's, cards or not). */
   acceptedTasks: ReadonlySet<string>;
+  /** Owner of every task still open; null when the board was not read. */
+  taskOwners: ReadonlyMap<string, string> | null;
   /** The coordination store the board was read from (so a presentation layer never rediscovers it). */
   store: string;
 }
@@ -320,11 +322,12 @@ export async function snapshotWithContext(
       .filter((t) => !t.accepted)
       .map((t) => [t.task, t.assignment.owner]),
   );
+  const openOwners = withoutBoard ? null : taskOwners;
   const headless = await headlessStatus(
     control,
     [...taskOwners.values()],
     acceptedTasks,
-    withoutBoard ? null : taskOwners,
+    openOwners,
   );
   // Branch names are decoration: a slow or failing git must not fail the snapshot.
   let worktreeList = "";
@@ -403,6 +406,7 @@ export async function snapshotWithContext(
       !t.accepted && t.assignment?.id ? [t.assignment.id] : [],
     ),
     acceptedTasks,
+    taskOwners: openOwners,
     store: board.store,
   };
   return { view, context };

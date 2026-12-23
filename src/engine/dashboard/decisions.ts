@@ -21,6 +21,8 @@ export interface PendingDecision {
   questionTruncated: boolean;
   /** The task was accepted meanwhile, so nothing waits for the answer. */
   accepted: boolean;
+  /** The task is another agent's work now, so nothing waits here either. */
+  moved: boolean;
 }
 
 /**
@@ -31,6 +33,7 @@ export interface PendingDecision {
 export function pendingDecisions(
   state: State | null,
   acceptedTasks: ReadonlySet<string> = new Set(),
+  moved: (lane: string, task: string) => boolean = () => false,
 ): PendingDecision[] {
   return Object.values(state?.records ?? {})
     .filter(
@@ -57,6 +60,7 @@ export function pendingDecisions(
         question: question || null,
         questionTruncated: question.length < text.length,
         accepted: typeof r.task === "string" && acceptedTasks.has(r.task),
+        moved: typeof r.task === "string" && moved(r.lane, r.task),
       };
     });
 }

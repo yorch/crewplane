@@ -133,6 +133,12 @@ beforeAll(async () => {
           pauseKind: "failure",
           reason: "Synthetic failure",
         }),
+        // Asked for a decision, then held: the hold must be listed as well.
+        coordinator: record("coordinator", {
+          status: "paused",
+          pauseKind: "decision",
+          summary: "May I?",
+        }),
       },
     }),
     { mode: 0o600 },
