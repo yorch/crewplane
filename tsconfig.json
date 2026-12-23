@@ -18,6 +18,7 @@
   "include": [
     "src/**/*.ts",
     "scripts/**/*.ts",
+    "site/scripts/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.ts"
   ]
