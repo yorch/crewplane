@@ -87,7 +87,43 @@ afterAll(async () => {
   rmSync(stateBase, { recursive: true, force: true });
 });
 
-/** The names of the events a second client receives while `during` runs. */
+/** Every value of a snapshot by its path, for a failure that says what moved. */
+function leaves(value: unknown, path = "", into = new Map<string, string>()) {
+  if (value !== null && typeof value === "object")
+    for (const [key, item] of Object.entries(value))
+      leaves(item, `${path}.${key}`, into);
+  else into.set(path, JSON.stringify(value));
+  return into;
+}
+/** What differs between each snapshot event and the one before it. */
+function changes(events: Array<{ name: string; data: string }>) {
+  const all = events
+    .filter(({ name }) => name === "snapshot")
+    .map(({ data }) => leaves(JSON.parse(data)));
+  return all.slice(1).map((next, i) => {
+    const last = all[i] ?? new Map<string, string>();
+    return [...new Set([...last.keys(), ...next.keys()])]
+      .filter((path) => last.get(path) !== next.get(path))
+      .map((path) => `${path}: ${last.get(path)} -> ${next.get(path)}`);
+  });
+}
+/**
+ * Until the event stream has what the supervisor's first look at the board
+ * found: it says "running" before that, and publishes the rest once.
+ */
+async function firstCheckPublished() {
+  await expect
+    .poll(
+      async () =>
+        (await eventsDuring(() => sleep(300))).some(
+          ({ name, data }) =>
+            name === "snapshot" && JSON.parse(data).headless.attention !== null,
+        ),
+      { timeout: 20000 },
+    )
+    .toBe(true);
+}
+/** The events a second client receives while `during` runs. */
 async function eventsDuring(during: () => Promise<void>) {
   const close = new AbortController();
   const response = await fetch(`${base}api/events`, {
@@ -103,7 +139,14 @@ async function eventsDuring(during: () => Promise<void>) {
   await during();
   close.abort();
   await reading;
-  return [...text.matchAll(/^event: (\w+)$/gm)].map((match) => match[1]);
+  // The last part may have been cut off by the close.
+  return text
+    .split("\n\n")
+    .slice(0, -1)
+    .map((frame) => ({
+      name: /^event: (\w+)$/m.exec(frame)?.[1] ?? "",
+      data: /^data: (.*)$/m.exec(frame)?.[1] ?? "null",
+    }));
 }
 async function openSystem(page: Page) {
   page.setDefaultTimeout(20000);
@@ -134,14 +177,18 @@ it("pushes nothing and leaves the page alone while a supervisor idles", async ()
   const page = await browser.newPage();
   await openSystem(page);
   await page.locator('#connection-wrap[data-mode="live"]').waitFor();
+  await firstCheckPublished();
   await sleep(1500);
   await select(page);
   const before = [heartbeat(), String(await lastCheck(page))];
   const events = await eventsDuring(() => sleep(idleSeconds * 1000));
-  const snapshots = events.filter((name) => name === "snapshot").length;
+  const snapshots = events.filter(({ name }) => name === "snapshot").length;
   if (process.env.IDLE_SECONDS)
-    console.log(`${idleSeconds}s idle: ${JSON.stringify(events)}`);
+    console.log(
+      `${idleSeconds}s idle: ${JSON.stringify(events.map(({ name }) => name))}`,
+    );
   // The one every client gets when it connects.
+  expect(changes(events)).toEqual([]);
   expect(snapshots).toBe(1);
   expect(await survived(page)).toEqual(["Held agents", 1]);
   // The supervisor did work on, and the page says so.

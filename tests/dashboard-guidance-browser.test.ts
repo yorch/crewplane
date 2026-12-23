@@ -283,14 +283,22 @@ it("keeps the message being read in place when new ones arrive", async () => {
   const row = page.locator("[data-message-id]").nth(14);
   await row.waitFor();
   const id = await row.getAttribute("data-message-id");
-  const top = () =>
-    page
-      .locator(`[data-message-id="${id}"]`)
-      .evaluate((node) => Math.round(node.getBoundingClientRect().top));
-  await row.evaluate((node) => {
-    window.scrollBy(0, node.getBoundingClientRect().top - 200);
-  });
-  const before = await top();
+  // Looked up anew in each step: the page redraws once more when its
+  // configuration arrives, and a row it replaced has no position.
+  const top = (scrollTo?: number) =>
+    page.evaluate(
+      ([wanted, target]) => {
+        const at = () =>
+          document
+            .querySelector(`[data-message-id="${wanted}"]`)
+            ?.getBoundingClientRect().top ?? Number.NaN;
+        if (typeof target === "number") window.scrollBy(0, at() - target);
+        return Math.round(at());
+      },
+      [id, scrollTo] as const,
+    );
+  const before = await top(200);
+  expect(Math.abs(before - 200)).toBeLessThanOrEqual(1);
   await board(
     ...["send", "--agent", "builder", "--to", "coordinator"],
     ...["--kind", "update", "--task", "T1", "--text", "A new arrival"],
