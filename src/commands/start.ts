@@ -26,7 +26,7 @@ export async function startCommand(invocation: Invocation) {
   // limits; under `nohup` it stays ignored. Afterwards every write to that
   // terminal fails: `console` drops those silently, stream writes would not.
   const stopSignals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
-  if (!ignoresHangup()) stopSignals.push("SIGHUP");
+  if (!(await ignoresHangup())) stopSignals.push("SIGHUP");
   for (const signal of stopSignals)
     process.on(signal, () => {
       if (controller.signal.aborted) return;

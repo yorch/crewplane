@@ -159,29 +159,36 @@ export function probeOwner(owner: {
 }
 
 /**
- * Whether a process ignores SIGHUP, as `nohup` arranges for what it starts.
- * No runtime API tells, so the ignored-signal mask is read from /proc, or from
- * `ps` where there is none (macOS). A mask that cannot be read counts as not
- * ignored. Ask before handling SIGHUP: a handler replaces what was inherited.
+ * Whether this process ignores SIGHUP, as `nohup` arranges for what it starts.
+ * No runtime API tells. Linux lists it in /proc; elsewhere (macOS, whose `ps`
+ * does not report it) the C library is asked for the current action. Unknown
+ * counts as not ignored: draining on a hangup is the safe answer. Ask before
+ * handling SIGHUP: a handler replaces what was inherited.
  */
-export function ignoresHangup(pid = process.pid, proc = "/proc"): boolean {
-  let mask = "";
+export async function ignoresHangup(proc = "/proc"): Promise<boolean> {
   try {
-    const status = readFileSync(`${proc}/${pid}/status`, "utf8");
-    mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "";
+    const status = readFileSync(`${proc}/self/status`, "utf8");
+    const mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "";
+    // Hexadecimal, signal 1 (SIGHUP) in the lowest bit.
+    return (Number.parseInt(mask.slice(-1), 16) & 1) === 1;
   } catch {
-    try {
-      mask = execFileSync("/bin/ps", ["-o", "ignored=", "-p", String(pid)], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5000,
-      }).trim();
-    } catch {
-      // Unknown: draining on a hangup is the safe answer.
-    }
+    // No /proc.
   }
-  // Hexadecimal, signal 1 (SIGHUP) in the lowest bit.
-  return (Number.parseInt(mask.slice(-1), 16) & 1) === 1;
+  try {
+    const { dlopen, ptr } = await import("bun:ffi");
+    const library = dlopen(
+      process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6",
+      { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } },
+    );
+    // Larger than any `struct sigaction`, which starts with the handler.
+    const current = new BigUint64Array(32);
+    const failed = library.symbols.sigaction(1, null, ptr(current)) !== 0;
+    library.close();
+    const SIG_IGN = 1n;
+    return !failed && current[0] === SIG_IGN;
+  } catch {
+    return false;
+  }
 }
 
 /** As `isProcessAlive`, for the owner a lock names. */
