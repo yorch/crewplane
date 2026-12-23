@@ -2722,3 +2722,29 @@ it("reads --file from the directory the command runs in", async () => {
     expect(missing.error).not.toContain(root);
   });
 });
+
+it("names the option that is missing", async () => {
+  await fixture(({ root }) => {
+    const coordinator = ["--agent", "coordinator"];
+    for (const [args, message] of [
+      [["inbox"], "agents inbox needs --agent ID"],
+      [["claim"], "agents claim needs --agent ID"],
+      [["claim", "--agent", "B"], "agents claim needs --task ID"],
+      [["prompt"], "crewplane agents prompt AGENT"],
+      [["assign", ...coordinator], "agents assign needs --task ID"],
+      [
+        ["assign", ...coordinator, "--task", "P1-01"],
+        "agents assign needs --owner ID",
+      ],
+      [["send", ...coordinator], "agents send needs --to RECIPIENT"],
+      [["bogus"], "run crewplane agents help for the list"],
+      // A value that is there but wrong is still described as such.
+      [["claim", "--agent", "../x"], "safe configured identifier"],
+      [["claim", "--agent", "B", "--task", "a/b"], "task-card ID"],
+    ] as const) {
+      const result = cli(root, ...args);
+      expect(result.code).toBe(1);
+      expect(result.error).toContain(message);
+    }
+  });
+});

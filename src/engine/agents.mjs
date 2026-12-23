@@ -168,11 +168,14 @@ function jsonOption(o, name, example) {
     throw new Error(`--${name} requires a JSON array, e.g. '${example}'`);
   }
 }
-function lane(value) {
+/** `missing` names the command and option to give when there is no value. */
+function lane(value, missing) {
+  ensure(value !== undefined, missing);
   ensure(validId(value), "Agent/owner must be a safe configured identifier");
   return value;
 }
-function task(value) {
+function task(value, missing = "Task ID is missing") {
+  ensure(value !== undefined, missing);
   ensure(validTaskId(value), "Task must be a task-card ID, e.g. P1-01");
   return value;
 }
@@ -686,11 +689,17 @@ export async function main(args = process.argv.slice(2), cwd = process.cwd()) {
   const [command, ...rest] = args;
   if (!command || command === "help") return help;
   if (command === "prompt") {
-    const id = lane(rest[0]);
+    const id = lane(
+      rest[0],
+      "agents prompt needs an agent: crewplane agents prompt AGENT",
+    );
     const ctx = await context(cwd);
     return projectAgentPrompt(ctx.primary, id, ctx.policy);
   }
-  ensure(Object.hasOwn(commandOptions, command), `Unknown command: ${command}`);
+  ensure(
+    Object.hasOwn(commandOptions, command),
+    `Unknown command: ${command}; run crewplane agents help for the list`,
+  );
   const o = options(command, rest);
   const ctx = await context(cwd);
   await prepare(ctx);
@@ -764,7 +773,7 @@ async function execute(command, o, ctx) {
       unanswered: unanswered(all),
     };
   }
-  const agent = lane(o.agent);
+  const agent = lane(o.agent, `agents ${command} needs --agent ID`);
   // Advisory, like controlState: a child can change its own environment.
   const supervised = process.env.CREWPLANE_HEADLESS_LANE;
   ensure(
@@ -802,7 +811,8 @@ async function execute(command, o, ctx) {
     return limit === null ? found : found.slice(-limit);
   }
   if (command === "send") {
-    const to = o.to === "all" ? "all" : lane(o.to);
+    const to =
+      o.to === "all" ? "all" : lane(o.to, "agents send needs --to RECIPIENT");
     ensure(
       kinds.includes(o.kind),
       `Unknown message kind; use ${kinds.join(", ")}`,
@@ -951,7 +961,7 @@ async function execute(command, o, ctx) {
     });
     return withWarnings(sent, warnings);
   }
-  const id = task(o.task);
+  const id = task(o.task, `agents ${command} needs --task ID`);
   if (command === "schedule") {
     ensure(
       agent === coordinatorOf(ctx.policy),
@@ -1035,7 +1045,7 @@ async function execute(command, o, ctx) {
       agent === coordinatorOf(ctx.policy),
       "Only the coordinator assigns tasks",
     );
-    const owner = lane(o.owner);
+    const owner = lane(o.owner, "agents assign needs --owner ID");
     ensure(
       !reviewersOf(ctx.policy).includes(owner),
       "Send reviewers a pinned verification request; do not assign implementation ownership",
