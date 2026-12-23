@@ -375,6 +375,41 @@ export function controlSubject(c: Control): {
 }
 
 /**
+ * The one record of a lane's task that a recovery verb means, or the code that
+ * refuses it. A task can have several records (one per review request or
+ * assignment): the run or session the operator named decides, then the first of
+ * `needs` that any of them meets.
+ */
+export function recoveryTarget(
+  records: RecordState[],
+  c: Pick<Control, "expectRun" | "expectSession">,
+  needs: Array<(record: RecordState) => boolean>,
+): RecordState | string {
+  const [first] = records;
+  if (!first) return "UNKNOWN_TARGET";
+  // The caller compares the pins of a single record in its own order.
+  if (records.length === 1) return first;
+  let left = records;
+  if (c.expectRun) {
+    left = left.filter((r) => r.runId === c.expectRun);
+    if (!left.length) return "STALE_RUN";
+  }
+  if (c.expectSession !== undefined) {
+    left = left.filter((r) => r.sessionId === c.expectSession);
+    if (!left.length) return "STALE_REVISION";
+  }
+  for (const need of needs) {
+    if (left.length === 1) break;
+    const matching = left.filter(need);
+    if (matching.length) {
+      left = matching;
+      break;
+    }
+  }
+  return left.length === 1 && left[0] ? left[0] : "AMBIGUOUS_TARGET";
+}
+
+/**
  * Pause the record of a run that ended without its supervisor. For the holder
  * of the supervisor lease only, and once the process is known to be gone.
  */

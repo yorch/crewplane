@@ -61,6 +61,7 @@ import {
   noteTask,
   operatorNote,
   recordOutcome,
+  recoveryTarget,
   validState,
 } from "./control-policy.ts";
 import {
@@ -645,6 +646,13 @@ export async function progress(
   });
 }
 
+/** Whether a process of the record may still be alive. */
+const unverified = (r: RecordState) =>
+  r.status === "running" ||
+  !!r.pid ||
+  !!r.processGroupId ||
+  r.cleanupUnverified === true;
+
 /** What to signal for a run: its process group, or the child itself on Windows. */
 const groupTarget = (record: { pid?: number; processGroupId?: number }) => {
   const pid = record.processGroupId ?? record.pid;
@@ -1198,11 +1206,16 @@ export async function serve(
           else if (c.expectRev !== undefined && c.expectRev !== revision(lane))
             code = "STALE_REVISION";
           else if (c.newSession === true && c.task) {
-            const matches = laneRecords.filter((r) => r.task === c.task);
-            const targetRecord = matches.length === 1 ? matches[0] : undefined;
+            const targetRecord = recoveryTarget(
+              laneRecords.filter((r) => r.task === c.task),
+              c,
+              [
+                (r) => r.status !== "idle" || unverified(r),
+                (r) => !!r.sessionId,
+              ],
+            );
             const configured = config.lanes[lane];
-            if (matches.length > 1) code = "AMBIGUOUS_TARGET";
-            else if (!targetRecord) code = "UNKNOWN_TARGET";
+            if (typeof targetRecord === "string") code = targetRecord;
             else if (
               targetRecord.status === "running" ||
               targetRecord.pid ||
@@ -1258,13 +1271,16 @@ export async function serve(
               code = "NEW_SESSION";
             }
           } else if (c.confirmCleanup === true) {
-            const matches = c.task
-              ? laneRecords.filter((r) => r.task === c.task)
-              : laneRecords;
-            const targetRecord =
-              c.task && matches.length === 1 ? matches[0] : undefined;
-            if (c.task && matches.length > 1) code = "AMBIGUOUS_TARGET";
-            else if (c.task && !targetRecord) code = "UNKNOWN_TARGET";
+            const targetRecord = c.task
+              ? recoveryTarget(
+                  laneRecords.filter((r) => r.task === c.task),
+                  c,
+                  [unverified, (r) => r.status !== "idle"],
+                )
+              : undefined;
+            const matches =
+              typeof targetRecord === "object" ? [targetRecord] : laneRecords;
+            if (typeof targetRecord === "string") code = targetRecord;
             else if (
               c.expectRun &&
               (!targetRecord || targetRecord.runId !== c.expectRun)
@@ -1331,17 +1347,16 @@ export async function serve(
           const matches = laneRecords.filter(
             (r) => r.task === (c.task ?? null),
           );
-          const targetRecord = matches.length === 1 ? matches[0] : undefined;
-          if (!lane || !laneKnown) code = "UNKNOWN_TARGET";
-          else if (matches.length > 1) code = "AMBIGUOUS_TARGET";
-          else if (!targetRecord) code = "UNKNOWN_TARGET";
-          else if (
-            targetRecord.status !== "paused" ||
-            targetRecord.pauseKind !== "decision" ||
-            !targetRecord.pauseId ||
-            targetRecord.pauseId !== c.pauseId
-          )
-            code = "DECISION_NEEDS_RESOLVE";
+          // One task can have several records; the pause id names the decision.
+          const targetRecord = matches.find(
+            (r) =>
+              r.status === "paused" &&
+              r.pauseKind === "decision" &&
+              !!r.pauseId &&
+              r.pauseId === c.pauseId,
+          );
+          if (!lane || !laneKnown || !matches.length) code = "UNKNOWN_TARGET";
+          else if (!targetRecord) code = "DECISION_NEEDS_RESOLVE";
           else if (c.expectRev !== undefined && c.expectRev !== revision(lane))
             code = "STALE_REVISION";
           else {
