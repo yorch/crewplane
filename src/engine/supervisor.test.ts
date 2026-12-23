@@ -1103,8 +1103,10 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeFile(join(directory, "config.json"), JSON.stringify(value));
     const { snapshot: readSnapshot } = await import("../board.ts");
+    let reads = 0;
     running = serve(value, directory, controller.signal, {
       readBoard: async (projectRoot) => {
+        reads++;
         const actual = await readSnapshot(projectRoot);
         const task = actual.tasks.find((candidate) => candidate.id === "T1");
         if (task?.live) {
@@ -1152,7 +1154,9 @@ console.log(JSON.stringify({type:'agent_settled',aborted:false}));
     expect(input).toContain("JSON-encoded data");
     const recordKey = record?.key ?? "";
     const before = (await load())?.records[recordKey]?.runs.length ?? 0;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Later board reads prove at least one whole scheduling pass since the pause.
+    const seen = reads;
+    await until(async () => reads >= seen + 3);
     expect((await load())?.records[recordKey]?.runs.length ?? 0).toBe(before);
 
     const requestId = record?.seen

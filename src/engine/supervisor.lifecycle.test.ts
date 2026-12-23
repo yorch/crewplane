@@ -4,6 +4,7 @@ import {
   access,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -100,6 +101,15 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_t
 let sequence = 0;
 const until = (check: () => Promise<boolean>) =>
   poll(check, 8000, "Audit fixture", 20);
+/**
+ * Barrier for "nothing changes" assertions: a command naming no real lane has
+ * no effect, and its removal proves the supervisor scanned its queue since.
+ */
+async function commandPass(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.command("retry", "barrier");
+  const queue = join(f.directory, "commands");
+  await until(async () => (await readdir(queue)).length === 0);
+}
 async function withEnv(run: () => Promise<void>) {
   const old = process.env.CREWPLANE_COORD_DIR;
   delete process.env.CREWPLANE_COORD_DIR;
@@ -454,7 +464,7 @@ it(
             return false;
           }
         });
-        await new Promise((r) => setTimeout(r, 1500));
+        await commandPass(f);
         expect((await f.load()).instanceHeld).toBe(true);
         expect(existsSync(join(f.directory, "commands", resume))).toBe(false);
       } finally {
@@ -517,7 +527,7 @@ it(
             return false;
           }
         });
-        await new Promise((r) => setTimeout(r, 1200));
+        await commandPass(f);
         expect((await f.load()).instanceHeld).toBe(true);
       } finally {
         c.abort();
