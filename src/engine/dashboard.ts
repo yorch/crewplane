@@ -248,6 +248,8 @@ export function createDashboard(
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
+    // No other site may load anything from here, not even to learn it runs.
+    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     response.setHeader(
       "Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",

@@ -134,6 +134,13 @@ describe("access control on every new route", () => {
       ).toBe(403);
     }
   });
+  it("forbids other sites from loading anything, pages and scripts included", async () => {
+    for (const path of ["/", "/theme-boot.js", "/api/usage"])
+      expect(
+        (await get(path)).headers.get("cross-origin-resource-policy"),
+        path,
+      ).toBe("same-origin");
+  });
   it("answers only GET", async () => {
     for (const path of routes)
       expect(
