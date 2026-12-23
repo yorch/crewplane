@@ -70,6 +70,11 @@ export interface RecordState {
    */
   takenOver?: { requestId: string; runId: string };
   cancelRequested?: boolean;
+  /**
+   * The run the operator cancelled. Its pause stays a `failure`, which older
+   * versions know how to retry; it says something only while it is `runId`.
+   */
+  cancelledRun?: string;
   /** Operator notes the running turn was given; queued again unless it completes. */
   deliveredNotes?: string[];
   inputTokens: number;

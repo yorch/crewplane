@@ -234,6 +234,10 @@ A lane has `waitingNotes`: `{count, since}`, how many operator notes it has yet 
 
 A lane's `lastExit` is `{code, signal}` for its latest ended run, else `null`. In `state.json` a run record's `exitSignal` names the signal that ended the run and `failureLog` the kept error output, relative to the control directory; both, and `exitCode`, are cleared when the next run starts. A failure's `reason` is for people: its wording is not a contract.
 
+### Snapshot lane `cancelled`, `cleanupUnverified` and state `cancelledRun` (additive)
+
+A run record's `cancelledRun` is the id of the run the operator cancelled. It counts only while it equals the record's `runId`; a retry removes it. The pause keeps `pauseKind` `failure`, so that every version can retry it. A lane's `cancelled` is true while it is paused for that reason and nothing went wrong. A lane's `cleanupUnverified` is true when the processes of its last run were never proven gone; a retry must then confirm the cleanup.
+
 ### Snapshot `headless.controlSeq` (additive)
 
 The number of the last command outcome the supervisor recorded, or `null`. It moves with every outcome, also one that changes nothing else, so that a client knows to read the control log again.

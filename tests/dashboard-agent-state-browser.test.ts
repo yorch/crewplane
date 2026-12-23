@@ -102,3 +102,26 @@ it("says on a read-only page that an agent runs without a supervisor and how to 
   expect(await text.locator("code").count()).toBe(0);
   await doubt.context().close();
 }, 40000);
+
+it("does not list a cancelled run as a failure", async () => {
+  const cancelled = {
+    status: "paused",
+    pauseKind: "failure",
+    cancelled: true,
+    reason: "Cancelled by operator; retry when ready",
+  };
+  const page = await open("#/overview", cancelled);
+  const row = page.locator("#attention .attention-row", {
+    hasText: "The run of builder was cancelled",
+  });
+  expect(await row.textContent()).toContain(
+    "It stays paused until you retry it.",
+  );
+  expect(await row.locator(".badge").getAttribute("class")).toContain(
+    "tone-warning",
+  );
+  expect(await page.locator("#attention").textContent()).not.toContain(
+    "builder stopped after a failure",
+  );
+  await page.context().close();
+}, 40000);

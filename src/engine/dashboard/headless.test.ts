@@ -667,3 +667,28 @@ it("explains a lane by its entry that is in line, not by a blocked one", () => {
     position: 1,
   });
 });
+
+it("tells a run the operator cancelled from one that failed", () => {
+  const lane = (extra: object) =>
+    laneB(
+      withRecords([
+        laneRecord("P1-01", 1, {
+          status: "paused",
+          pauseKind: "failure",
+          runId: "run-2",
+          ...extra,
+        }),
+      ]),
+    );
+  expect(lane({ cancelledRun: "run-2" })).toMatchObject({
+    pauseKind: "failure",
+    cancelled: true,
+    cleanupUnverified: false,
+  });
+  expect(lane({ cancelledRun: "run-1" })?.cancelled).toBe(false);
+  expect(lane({})?.cancelled).toBe(false);
+  expect(lane({ status: "idle", cancelledRun: "run-2" })?.cancelled).toBe(
+    false,
+  );
+  expect(lane({ cleanupUnverified: true })?.cleanupUnverified).toBe(true);
+});

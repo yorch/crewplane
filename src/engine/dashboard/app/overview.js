@@ -211,6 +211,15 @@ function attentionItems() {
         `${lane.usage?.runsLastHour ?? "All"} runs in the last hour. It starts nothing before ${date(lane.scheduling.nextEligibleAt)}.`,
         hrefFor("agents", { agent: lane.lane }),
       );
+    else if (lane.pauseKind === "failure" && lane.cancelled)
+      add(
+        2,
+        "warning",
+        "Agent",
+        `The run of ${lane.lane} was cancelled`,
+        "It stays paused until you retry it.",
+        hrefFor("agents", { agent: lane.lane }),
+      );
     else if (["failure", "no-progress"].includes(lane.pauseKind))
       add(
         1,

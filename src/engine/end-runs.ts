@@ -138,12 +138,14 @@ async function settle(
   if (state) {
     const runs = new Set(ended.map((run) => run.runId));
     for (const record of Object.values(state.records))
-      if (record.runId && runs.has(record.runId))
+      if (record.runId && runs.has(record.runId)) {
+        record.cancelledRun = record.runId;
         abandonRun(
           state,
           record,
           "The supervisor ended unexpectedly and the operator ended this run; inspect the worktree and retry explicitly",
         );
+      }
     recordOutcome(state, `${id}.json`, value, outcome, code, at);
     await publishJson(join(control, "state.json"), state);
   }

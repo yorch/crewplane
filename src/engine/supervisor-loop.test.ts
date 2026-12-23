@@ -699,9 +699,18 @@ it("pauses a cancelled run even when the harness exits cleanly with a valid resu
       exitCode: 0,
       pauseKind: "failure",
       reason: "Cancelled by operator; retry when ready",
+      cancelledRun: record.runId,
     });
     expect(record.finalState).toBeUndefined();
     expect(record.cancelRequested).toBeUndefined();
+    await f.command({ action: "retry", lane: "coordinator" });
+    await eventually(async () => {
+      const next = await f.record();
+      expect(next.runId).not.toBe(record.runId);
+      expect(next).not.toHaveProperty("cancelledRun");
+    });
+    // The second run hangs as well; end it with the supervisor.
+    await f.command({ action: "stop", cancelActive: true });
   } finally {
     await f.stop();
   }

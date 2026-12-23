@@ -100,6 +100,7 @@ const queueNote = (
 const release = (state: State, record: RecordState) => {
   const changed = transition(state, record, "idle", null, false);
   record.noProgress = 0;
+  delete record.cancelledRun;
   return changed;
 };
 const held = (record: RecordState) =>

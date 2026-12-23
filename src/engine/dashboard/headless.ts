@@ -262,6 +262,11 @@ export function projectHeadless(
               : ((["decision", "no-progress", "operator"] as const).find(
                   (kind) => kind === r?.pauseKind,
                 ) ?? "failure"),
+        // The operator ended its last run: nothing went wrong.
+        cancelled:
+          status === "paused" && !!r?.runId && r.cancelledRun === r.runId,
+        // Its last run's processes were never proven gone.
+        cleanupUnverified: r?.cleanupUnverified === true,
         scheduling: {
           code: !value?.running
             ? "STOPPED"

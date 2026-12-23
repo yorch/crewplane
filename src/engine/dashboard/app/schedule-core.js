@@ -66,6 +66,8 @@ export function scheduleText(lane) {
   if (lane.status === "running") return "It is running now.";
   const code = lane.scheduling?.code;
   if (!code) return "No scheduling information was recorded.";
+  if (code === "FAILURE_PAUSED" && lane.cancelled)
+    return "Its last run was cancelled. It starts again after a retry.";
   return Object.hasOwn(texts, code)
     ? texts[code]
     : `The supervisor gave a reason this page does not know: ${code}`;

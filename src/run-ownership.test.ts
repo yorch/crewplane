@@ -306,6 +306,7 @@ describe("ending agents without a supervisor", () => {
       expect(saved.records["worker:T1"]).toMatchObject({
         status: "paused",
         pauseKind: "failure",
+        cancelledRun: runId,
       });
       expect(saved.records["worker:T1"].pid).toBeUndefined();
       expect(saved.laneRev).toEqual({ worker: 1 });

@@ -235,6 +235,7 @@ export async function settleRun(
   // completed turn and must wait for the operator.
   const cancelled = record.cancelRequested === true;
   delete record.cancelRequested;
+  if (cancelled && !forcedDrain) record.cancelledRun = run.runId;
   const verdict: Verdict = {
     code,
     final,
@@ -339,10 +340,11 @@ export async function settleRun(
     reason ? "paused" : "finished",
     final ? final.state : null,
     {
-      // Run failures trace as errors; decision/operator/budget pauses are not failures.
+      // Run failures trace as errors; decision/operator/budget pauses and cancels are not failures.
       failure:
         !!reason &&
         !verdict.budgetReached &&
+        (!cancelled || forcedDrain) &&
         (record.pauseKind === "failure" || record.pauseKind === "no-progress"),
       outcome: outcomeOf(run, verdict),
     },
@@ -385,6 +387,7 @@ export async function settleFault(ctx: Supervisor, run: Run, error: unknown) {
   transition(ctx.state, record, "paused", "failure");
   returnNotes(ctx.state, record);
   delete record.cancelRequested;
+  delete record.cancelledRun;
   record.reason =
     error instanceof GroupStuck
       ? `The agent's processes did not end${record.processGroupId ? ` (process group ${record.processGroupId})` : ""}. End them, then retry and confirm the cleanup`
