@@ -38,6 +38,8 @@ import {
   let filterKey = null;
   let urlRun = null;
   let revealRun = null;
+  // The one row of the list that Tab reaches; the arrow keys move it.
+  let tabRun = null;
   const buttons = new Map();
   const runs = new Map();
   // Timeline tools: type chips, text search, the run header for exports and
@@ -552,8 +554,11 @@ import {
       timeNode(run.startedAt),
     );
     button.append(title, meta);
-    button.addEventListener("click", () => {
+    button.addEventListener("focus", () => setTabRun(run.runId));
+    button.addEventListener("click", (event) => {
       const nav = window.crewplane;
+      // Enter and Space click without a pointer: go on in the timeline.
+      revealAlways = event.detail === 0;
       if (run.runId === selected) return showTimeline();
       revealRun = run.runId;
       nav.navigate(
@@ -562,9 +567,33 @@ import {
     });
     return button;
   }
-  // On a narrow screen the timeline opens below the list, out of sight.
+  function setTabRun(id) {
+    tabRun = id;
+    const stop = buttons.has(id) ? id : [...buttons.keys()].sort().at(-1);
+    for (const [key, button] of buttons)
+      button.tabIndex = key === stop ? 0 : -1;
+  }
+  const MOVES = {
+    ArrowDown: (at) => at + 1,
+    ArrowUp: (at) => at - 1,
+    Home: () => 0,
+    End: (_, last) => last,
+  };
+  function moveInHistory(event) {
+    const move = MOVES[event.key];
+    if (!move || event.ctrlKey || event.metaKey || event.altKey) return;
+    const rows = [...get("run-history").querySelectorAll(".run-row")];
+    const at = rows.indexOf(document.activeElement);
+    if (at < 0) return;
+    event.preventDefault();
+    rows[move(at, rows.length - 1)]?.focus();
+  }
+  // On a narrow screen the timeline opens below the list, out of sight; from
+  // the keyboard it is always the next place to be.
+  let revealAlways = false;
   function showTimeline() {
-    if (!window.matchMedia("(max-width: 1100px)").matches) return;
+    if (!revealAlways && !window.matchMedia("(max-width: 1100px)").matches)
+      return;
     const heading = get("timeline-heading");
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "start" });
@@ -602,6 +631,7 @@ import {
       if (history.children[index] !== button)
         history.insertBefore(button, history.children[index] ?? null);
     });
+    setTabRun(tabRun ?? selected);
   }
   function resetTimeline() {
     generation++;
@@ -636,6 +666,7 @@ import {
   }
   function selectRun(id) {
     selected = id;
+    tabRun = id;
     resetTimeline();
     timelinePlaceholder("Loading run events…");
     renderHistory();
@@ -764,6 +795,7 @@ import {
       window.crewplane.setParams({ [key]: get(id).value, run: undefined });
     });
   get("run-more").addEventListener("click", () => refresh(true));
+  get("run-history").addEventListener("keydown", moveInHistory);
   get("run-follow").addEventListener("change", () => {
     if (get("run-follow").checked) {
       const list = get("run-events");
