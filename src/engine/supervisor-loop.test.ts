@@ -18,6 +18,7 @@ import { processIdentity, recordOwnedRun } from "../run-ownership.ts";
 import { validState } from "./control-policy.ts";
 import { snapshot } from "./dashboard.ts";
 import { boundedNotes, serve } from "./supervisor.ts";
+import { watchdogNote } from "./watchdog/policy.ts";
 
 const key = "coordinator:control";
 const roots: string[] = [];
@@ -471,6 +472,72 @@ it("refuses a nudge beyond 100 waiting notes, and logs what an answer displaces"
     await f.stop();
   }
 }, 25000);
+
+it("keeps one waiting watchdog note, which is not counted as waiting steering", async () => {
+  const f = await fixture();
+  f.run();
+  try {
+    await eventually(async () =>
+      expect((await f.record()).status).toBe("idle"),
+    );
+    await f.command({ action: "pause", lane: "coordinator" });
+    await eventually(async () =>
+      expect((await f.load()).held).toContain("coordinator"),
+    );
+    const note = { action: "nudge", lane: "coordinator", text: watchdogNote };
+    const sent: string[] = [await f.command(note)];
+    await eventually(async () =>
+      expect((await f.load()).notices.coordinator).toEqual([watchdogNote]),
+    );
+    expect((await f.load()).noticeQueuedAt?.coordinator).toBeUndefined();
+    sent.push(await f.command(note));
+    await eventually(async () =>
+      expect(
+        (await f.load()).controlLog
+          ?.filter((entry) => sent.includes(entry.id))
+          .map((entry) => entry.outcome),
+      ).toEqual(["applied", "noop"]),
+    );
+    expect((await f.load()).notices.coordinator).toEqual([watchdogNote]);
+    // An operator's note still counts as waiting.
+    await f.command({ ...note, text: "Synthetic" });
+    await eventually(async () =>
+      expect((await f.load()).notices.coordinator).toHaveLength(2),
+    );
+    expect((await f.load()).noticeQueuedAt?.coordinator).toBeTruthy();
+  } finally {
+    await f.stop();
+  }
+}, 25000);
+
+it.each([
+  ["watchdog", watchdogNote, "no-progress"],
+  ["operator", "Synthetic", undefined],
+])(
+  "a %s note leaves the no-progress count as it should",
+  async (_who, text, pauseKind) => {
+    const f = await fixture();
+    f.run();
+    try {
+      await eventually(async () =>
+        expect(await f.record()).toMatchObject({
+          status: "idle",
+          noProgress: 1,
+        }),
+      );
+      await f.command({ action: "nudge", lane: "coordinator", text });
+      await eventually(async () => {
+        const record = await f.record();
+        expect(record.runs).toHaveLength(2);
+        expect(record.status).not.toBe("running");
+        expect(record.pauseKind).toBe(pauseKind);
+      });
+    } finally {
+      await f.stop();
+    }
+  },
+  25000,
+);
 
 const hang = "setInterval(()=>{},1000);";
 const running = (f: Awaited<ReturnType<typeof fixture>>) =>

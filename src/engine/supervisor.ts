@@ -97,6 +97,7 @@ import {
 import { loadedScheduling } from "./scheduling.ts";
 import { awaitsReply, evaluateTurnWait } from "./wait-policy.ts";
 import { acquire } from "./watch.ts";
+import { watchdogNote } from "./watchdog/policy.ts";
 
 export type { Config, Lane, RecordState, State, Work } from "../contracts.ts";
 
@@ -853,13 +854,17 @@ export async function serve(
   };
   const keepNotes = (lane: Lane, notes: string[]) => {
     if (notes.length) state.notices[lane] = notes;
-    else {
-      delete state.notices[lane];
-      if (state.noticeQueuedAt) delete state.noticeQueuedAt[lane];
-    }
+    else delete state.notices[lane];
+    // The age feeds the watchdog's stall check, which must not see its own note.
+    if (state.noticeQueuedAt && !notes.some(fromOperator))
+      delete state.noticeQueuedAt[lane];
   };
   /** Keeps the newest notes that may wait for a lane; a dropped one is logged. */
-  const boundNotes = (lane: Lane, notes: string[]) => {
+  const boundNotes = (lane: Lane, all: string[]) => {
+    // Watchdog notes are identical: one waiting says as much as several.
+    const notes = all.filter(
+      (note, i) => fromOperator(note) || all.indexOf(note) === i,
+    );
     const excess = notes.length - maxNotes;
     if (excess > 0)
       console.error(
@@ -1394,6 +1399,14 @@ export async function serve(
             outcome = "applied";
             code = c.resolution === "approve" ? "APPROVED" : "DENIED";
           }
+        } else if (
+          c.action === "nudge" &&
+          lane &&
+          c.text === watchdogNote &&
+          state.notices[lane]?.includes(watchdogNote)
+        ) {
+          outcome = "noop";
+          code = "NOTICE_QUEUED";
         } else if (c.action === "nudge") {
           // Notes in flight count: they come back if their run fails.
           const waiting = laneRecords.reduce(
@@ -2070,7 +2083,7 @@ export async function serve(
             const wait = evaluateTurnWait({
               previousNoProgress:
                 work.lane === coordinatorOf(config) &&
-                (notes.length > 0 ||
+                (notes.some(fromOperator) ||
                   work.events.some((e) => !record.seen.includes(e)))
                   ? 0
                   : record.noProgress,
@@ -2374,6 +2387,9 @@ function undeliverable(note: string, lane: Lane, board: Board, config: Config) {
     (!reviewersOf(config).includes(lane) && live.assignment.owner !== lane)
   );
 }
+
+/** The watchdog's own note is no sign that someone answered or steered. */
+const fromOperator = (note: string) => note !== watchdogNote;
 
 /** A completed turn has read what it was given: messages, events and notes. */
 function markSeen(record: RecordState, work: Work, board: Board) {
