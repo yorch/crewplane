@@ -34,7 +34,7 @@ Each destination is a separate view inside a responsive shell, addressed by URL 
 | Runs           | `#/runs?lane&harness&task&run`            | Run history beside a sanitized event timeline, with follow, copy and older-run paging                  |
 | Relationships  | `#/relationships?graph`                   | Communication and dependency diagram, node list, accessible relationship table and coverage on request |
 | System & notes | `#/system`                                | Supervisor, watcher and watchdog with their limits, assignments without task cards and project notes   |
-| Usage & cost   | `#/usage?lane`                            | Recorded totals, 24-hour chart, lasting cost by agent and model with CSV, then runs and durations         |
+| Usage & cost   | `#/usage?lane`                            | Recorded totals, 24-hour chart, lasting cost by agent and model with CSV, then runs and durations      |
 | Evidence       | `#/evidence?task&run&artifact`            | Ruled list of captured screenshots and recordings; `artifact` opens the lightbox                       |
 | Control log    | `#/audit?outcome&issuer&lane&seq`         | The supervisor's bounded audit trail of operator commands; `seq` opens the detail pane                 |
 | Setup & config | `#/setup`                                 | Installed state, problems first with commands to copy, limits, digest and the agents table             |

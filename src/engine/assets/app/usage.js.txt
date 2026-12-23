@@ -7,7 +7,7 @@
 
 import { usageResource } from "./aux.js";
 import { badge } from "./badges.js";
-import { el, emptyState, link } from "./dom.js";
+import { el, emptyState, fields, link } from "./dom.js";
 import { fillSelect } from "./filters.js";
 import { formatCount } from "./format.js";
 import { hrefFor } from "./route.js";
@@ -379,12 +379,7 @@ function costPanel(data) {
   );
   const tables = el("div", undefined, "usage-cost-tables");
   tables.append(byAgent, byModel);
-  return panel(id, title, [
-    facts,
-    noteList(costNotes(costs)),
-    tables,
-    actions,
-  ]);
+  return panel(id, title, [facts, noteList(costNotes(costs)), tables, actions]);
 }
 
 /** A value with a quieter line below it. */

@@ -736,9 +736,9 @@ it.each([
           "0 of 3 runs reported a cost",
         ],
       ]);
-      // A Codex agent's card does not speak of Claude.
+      // A Codex agent's row does not speak of Claude.
       expect(
-        await page.locator('.lane-usage[data-lane="worker"]').innerText(),
+        await page.locator('.lane-usage[data-row-key="worker"]').innerText(),
       ).not.toContain("Claude");
       await expectNoOverflow(page, `cost at ${width}`);
       const [download] = await Promise.all([
