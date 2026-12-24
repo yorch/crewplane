@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/yorch/crewplane/compare/v0.12.0...v0.13.0) (2026-12-24)
+
+
+### Features
+
+* **dashboard:** redesign the dashboard, with switchable themes ([#55](https://github.com/yorch/crewplane/issues/55)) ([aae0606](https://github.com/yorch/crewplane/commit/aae0606c0d0893905f4f5437ce392eba5e8ec67c))
+
 ## [0.12.0](https://github.com/yorch/crewplane/compare/v0.11.1...v0.12.0) (2026-12-23)
 
 
