@@ -14,6 +14,7 @@ import {
 import { CATEGORIES, CATEGORY_LABELS } from "./notify-core.js";
 import {
   browserStorage,
+  PALETTES,
   resetViewState,
   THEME_LABELS,
   THEMES,
@@ -23,7 +24,15 @@ import {
   setSingleKeys,
   singleKeysEnabled,
 } from "./shortcuts.js";
-import { currentTheme, onThemeChange, setTheme } from "./theme.js";
+import {
+  currentMonoText,
+  currentPalette,
+  currentTheme,
+  onThemeChange,
+  setMonoText,
+  setPalette,
+  setTheme,
+} from "./theme.js";
 
 let modal = null;
 let refs = null;
@@ -47,6 +56,9 @@ export function syncPreferences() {
     else node.setAttribute("aria-pressed", String(on));
   }
   if (!refs) return;
+  for (const [name, input] of refs.palettes)
+    input.checked = name === currentPalette();
+  refs.monoText.checked = currentMonoText();
   const prefs = alertPrefs();
   refs.shortcuts.checked = singleKeysEnabled();
   refs.badge.checked = prefs.badge;
@@ -104,7 +116,37 @@ function build() {
     title: "Preferences",
     className: "preferences-dialog",
   });
-  refs = { categories: new Map() };
+  refs = { categories: new Map(), palettes: new Map() };
+
+  // Each theme draws its own sample: the attribute gives the sample that
+  // theme's colours, in the brightness the page has now.
+  const palettes = el("div", undefined, "theme-cards");
+  palettes.setAttribute("role", "radiogroup");
+  palettes.setAttribute("aria-label", "Theme");
+  for (const [name, { label, about }] of Object.entries(PALETTES)) {
+    const card = el("label", undefined, "theme-card");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "pref-palette";
+    input.value = name;
+    input.addEventListener("change", () => setPalette(name));
+    refs.palettes.set(name, input);
+    const sample = el("span", undefined, "theme-sample");
+    sample.dataset.palette = name;
+    sample.setAttribute("aria-hidden", "true");
+    sample.append(
+      el("span", "Aa", "theme-sample-text"),
+      ...["link", "success", "warning", "danger"].map((tone) =>
+        el("span", undefined, `theme-sample-mark is-${tone}`),
+      ),
+    );
+    const words = el("span", undefined, "theme-card-words");
+    words.append(el("span", label, "theme-name"), el("span", about, "count"));
+    card.append(input, sample, words);
+    palettes.append(card);
+  }
+  const [monoWrap, monoBox] = checkbox("Monospace everywhere", setMonoText);
+  refs.monoText = monoBox;
 
   const radios = el("div", undefined, "pref-radios");
   for (const choice of THEMES) {
@@ -198,12 +240,21 @@ function build() {
 
   modal.body.append(
     group(
-      "This browser",
+      "Theme",
+      palettes,
       row(
-        el("span", "Theme"),
+        el("span", "Brightness"),
         radios,
         "System follows your operating system setting.",
       ),
+      row(
+        monoWrap,
+        null,
+        "Also sets requests, reports and messages in the fixed-width typeface.",
+      ),
+    ),
+    group(
+      "This browser",
       row(
         shortcutsWrap,
         null,

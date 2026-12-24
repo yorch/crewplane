@@ -8,6 +8,7 @@
   .toolbar,
   .toolbar-actions,
   .nav-toggle,
+  .keybar,
   .icon-button,
   .text-button,
   .banner button,

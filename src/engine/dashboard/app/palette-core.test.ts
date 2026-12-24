@@ -153,7 +153,17 @@ it("keeps the dialog commands through buildIndex so the palette can run them", (
     .filter((entry) => entry.kind === "action" && entry.command)
     .map((entry) => entry.command)
     .sort();
-  expect(commands).toEqual(["help", "preferences"]);
+  expect(commands).toEqual([
+    "brightness:dark",
+    "brightness:light",
+    "brightness:system",
+    "help",
+    "preferences",
+    "theme:amber",
+    "theme:crewplane",
+    "theme:instrument",
+    "theme:paper",
+  ]);
   for (const entry of entries)
     expect(Boolean(entry.href) !== Boolean(entry.command)).toBe(true);
 });
@@ -166,10 +176,15 @@ it("offers only commands the page can run: every command has a handler, every ot
   );
   const wired = /initPalette\(\{([^}]*)\}\)/.exec(entry)?.[1] ?? "";
   const handlers = [...wired.matchAll(/(\w+)\s*:/g)].map((m) => m[1]);
-  expect(handlers.sort()).toEqual(["help", "preferences"]);
+  expect(handlers.sort()).toEqual([
+    "brightness",
+    "help",
+    "preferences",
+    "theme",
+  ]);
   for (const action of ACTIONS) {
     if ("command" in action && action.command)
-      expect(handlers).toContain(action.command);
+      expect(handlers).toContain(action.command.split(":")[0]);
     else expect(parseHash(action.href as string).valid).toBe(true);
   }
 });

@@ -15,6 +15,15 @@ a.control-button {
 .control-button.primary:hover:not(:disabled) {
   background: var(--accent-solid-hover);
 }
+/* The one button that a person is being waited for. */
+.decision .control-button.primary {
+  border-color: var(--call-solid);
+  background: var(--call-solid);
+  color: var(--on-call);
+}
+.decision .control-button.primary:hover:not(:disabled) {
+  background: var(--call-solid-hover);
+}
 .control-button.danger {
   border-color: var(--danger-text);
   color: var(--danger-text);
@@ -80,10 +89,9 @@ a.control-button {
 /* A waiting decision is the one framed thing on the page. */
 .decision-block {
   margin-bottom: 16px;
-  padding: 12px 16px 14px;
+  padding: 0 14px 12px;
   border: 1px solid var(--warn-edge);
   border-radius: var(--radius);
-  background: var(--surface);
 }
 .decision-block > :is(h2, h3) {
   color: var(--warn-text);
@@ -223,7 +231,7 @@ a.control-button {
 .control-feedback {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(var(--keybar-height) + 12px);
   z-index: 20;
   display: grid;
   gap: 8px;
@@ -289,4 +297,19 @@ a.control-button {
   .control-dialog [aria-invalid="true"] {
     outline: 3px solid Highlight;
   }
+}
+/* Standing alone it is a panel, with its title in the edge. */
+.message-list > .decision-block {
+  margin-top: 10px;
+}
+.message-list > .decision-block > h2 {
+  width: fit-content;
+  margin: -11px 0 6px -6px;
+  padding: 0 6px;
+  background: var(--bg);
+  font-size: 13px;
+}
+/* The pane beside it starts level with its edge. */
+.split:has(.message-list > .decision-block) > .detail-pane {
+  margin-top: 10px;
 }

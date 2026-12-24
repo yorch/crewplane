@@ -2,7 +2,7 @@
 .runs-split {
   display: grid;
   grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
-  gap: 28px;
+  gap: 20px;
   align-items: start;
 }
 .runs-history .panel-head {
@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
-  max-height: max(320px, calc(100vh - 220px));
+  max-height: max(320px, calc(100vh - 250px));
   overflow-y: auto;
 }
 .run-row {
@@ -126,7 +126,7 @@
 
 /* The log: time, type, what happened, how long, number. */
 .timeline {
-  max-height: max(320px, calc(100vh - 380px));
+  max-height: max(320px, calc(100vh - 410px));
   overflow-y: auto;
   border-top: 1px solid var(--border-strong);
   border-bottom: 1px solid var(--border-strong);

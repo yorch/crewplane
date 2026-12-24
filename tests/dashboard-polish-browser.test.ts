@@ -264,13 +264,150 @@ it("theme: three states, persisted, applied before first paint, readable in both
   await blocked.close();
 }, 60000);
 
-it("themes: every view fits 1440 and 390 in both themes, with no overflow", async () => {
-  for (const colorScheme of ["light", "dark"] as const)
+it("themes: chosen in Preferences or the palette, applied at once and before first paint, kept, followed by other tabs", async () => {
+  const { page, errors, close } = await open("#/overview", {
+    colorScheme: "dark",
+  });
+  const root = () =>
+    page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return {
+        palette: document.documentElement.dataset.palette ?? null,
+        saved: window.localStorage.getItem("crewplane.palette"),
+        bg: style.backgroundColor,
+        font: style.fontFamily,
+      };
+    });
+  const first = await root();
+  expect(first).toMatchObject({ palette: null, saved: null });
+  const seen = new Set([first.bg]);
+  const second = await page.context().newPage();
+  await second.goto(`${fixture.base}#token=${fixture.session}`);
+  await second.locator("#loading").waitFor({ state: "hidden", timeout: 15000 });
+
+  await page.locator("#prefs-open").click();
+  const dialog = page.locator("#preferences-dialog");
+  for (const [label, name] of [
+    ["Instrument", "instrument"],
+    ["Amber", "amber"],
+    ["Paper", "paper"],
+  ] as const) {
+    await dialog.getByRole("radio", { name: label }).check();
+    const now = await root();
+    expect(now).toMatchObject({ palette: name, saved: name });
+    seen.add(now.bg);
+  }
+  // Four themes, four grounds; Paper has typefaces of its own.
+  expect(seen.size).toBe(4);
+  expect((await root()).font).toContain("B612");
+  await second.waitForFunction(
+    () => document.documentElement.dataset.palette === "paper",
+  );
+  await second.close();
+
+  // Brightness is a separate choice and leaves the theme alone.
+  const dark = (await root()).bg;
+  await dialog.getByRole("radio", { name: "Light", exact: true }).check();
+  expect((await root()).palette).toBe("paper");
+  expect((await root()).bg).not.toBe(dark);
+  await page.keyboard.press("Escape");
+
+  await page.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      const w = window as unknown as { __early?: string | undefined };
+      w.__early ??= document.documentElement.dataset.palette;
+    });
+  });
+  await page.reload();
+  await page.locator("#loading").waitFor({ state: "hidden" });
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __early?: string }).__early,
+    ),
+  ).toBe("paper");
+
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("theme crewplane");
+  await page.keyboard.press("Enter");
+  expect(await root()).toMatchObject({
+    palette: null,
+    saved: null,
+    font: first.font,
+  });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("brightness dark");
+  await page.keyboard.press("Enter");
+  expect(await root()).toEqual(first);
+  expect(errors).toEqual([]);
+  await close();
+}, 60000);
+
+it("monospace everywhere: one typeface for long text too, kept over a reload", async () => {
+  const { page, errors, close } = await open("#/overview");
+  const face = (selector: string) =>
+    page.locator(selector).evaluate((n) => getComputedStyle(n).fontFamily);
+  await page.locator("#prefs-open").click();
+  const box = page
+    .locator("#preferences-dialog")
+    .getByLabel("Monospace everywhere");
+  const note = "#preferences-dialog .note >> nth=0";
+  expect(await face(note)).toContain("Spline Sans");
+  await box.check();
+  expect(await face(note)).toContain("Commit Mono");
+  await page.reload();
+  await page.locator("#loading").waitFor({ state: "hidden" });
+  expect(await page.evaluate(() => document.documentElement.dataset.text)).toBe(
+    "mono",
+  );
+  await page.locator("#prefs-open").click();
+  expect(await box.isChecked()).toBe(true);
+  await box.uncheck();
+  expect(await face(note)).toContain("Spline Sans");
+  expect(errors).toEqual([]);
+  await close();
+}, 30000);
+
+it("key bar: lists keys, shows every view after g, opens the overlay, and goes with single keys and small screens", async () => {
+  const { page, errors, close } = await open("#/overview");
+  const bar = page.locator("#keybar");
+  expect(await bar.textContent()).toContain("g ttasks");
+  expect(await bar.locator(".keybar-close").isVisible()).toBe(false);
+  await page.keyboard.press("g");
+  for (const view of ["evidence", "relationships", "setup", "system"])
+    expect((await bar.textContent())?.toLowerCase()).toContain(view);
+  // The chord lapses, and the bar says so.
+  await page.waitForTimeout(1700);
+  expect(await bar.textContent()).not.toContain("evidence");
+  // It stays on the last line of the window, over nothing that is focused.
+  const box = await bar.boundingBox();
+  expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(
+    page.viewportSize()?.height,
+  );
+  await bar.getByRole("button", { name: "All keyboard shortcuts" }).click();
+  const help = page.locator("dialog[open]");
+  await help.waitFor();
+  await help.getByRole("checkbox").uncheck();
+  await page.keyboard.press("Escape");
+  expect(await bar.isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+  await close();
+
+  const phone = await open("#/overview", { width: 390 });
+  expect(await phone.page.locator("#keybar").isVisible()).toBe(false);
+  await phone.close();
+}, 30000);
+
+it("themes: every view fits 1440 and 390 in light, in dark and in the typefaces of Paper, with no overflow", async () => {
+  for (const look of ["light", "dark", "paper"] as const)
     for (const width of [1440, 390]) {
       const { page, errors, close } = await open("#/overview", {
-        colorScheme,
+        colorScheme: look === "dark" ? "dark" : "light",
         width,
       });
+      if (look === "paper")
+        await page.evaluate(() => {
+          document.documentElement.dataset.palette = "paper";
+        });
       for (const view of [
         "overview",
         "tasks",
@@ -286,9 +423,7 @@ it("themes: every view fits 1440 and 390 in both themes, with no overflow", asyn
       ]) {
         await gotoRoute(page, `#/${view}`);
         await page.locator(`#view-${view}`).waitFor();
-        expect(await noOverflow(page), `${view} ${colorScheme} ${width}`).toBe(
-          true,
-        );
+        expect(await noOverflow(page), `${view} ${look} ${width}`).toBe(true);
       }
       expect(errors).toEqual([]);
       await close();
@@ -1009,7 +1144,7 @@ it("print: light colours even in the dark theme, chrome hidden, tables kept", as
     };
   });
   expect(screenBg).not.toBe(state.bg);
-  expect(state.bg).toBe("rgb(247, 248, 247)");
+  expect(state.bg).toBe("rgb(251, 251, 249)");
   expect(state.scheme).toBe("light");
   expect(state.sidebar).toBe("none");
   expect(state.skip).toBe("none");

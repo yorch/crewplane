@@ -1,6 +1,6 @@
 /* Usage: totals and the last day side by side, then one table per question. */
 #usage-body {
-  gap: 26px;
+  gap: 14px;
 }
 #view-usage .field {
   white-space: nowrap;
@@ -8,7 +8,7 @@
 .usage-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 26px 36px;
+  gap: 14px 20px;
   align-items: start;
 }
 @media (min-width: 1200px) {

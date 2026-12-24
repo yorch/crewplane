@@ -1,17 +1,17 @@
 /* Setup & config */
 #setup-body {
   display: grid;
-  gap: 24px;
+  gap: 14px;
 }
 .setup-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px 40px;
+  gap: 14px 20px;
   align-items: start;
 }
 .setup-column {
   display: grid;
-  gap: 24px;
+  gap: 14px;
   min-width: 0;
 }
 @media (min-width: 1200px) {
@@ -22,7 +22,7 @@
 @media (min-width: 861px) and (max-width: 1199px) {
   .setup-column:nth-child(2) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px 40px;
+    gap: 14px 20px;
     align-items: start;
   }
 }
@@ -281,7 +281,7 @@
 
 /* System & notes: one strip per process, its name and state at the left. */
 #view-system > .panel + .panel {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 .process {
   display: grid;

@@ -218,6 +218,79 @@ kbd {
 .pref-row .note:empty {
   display: none;
 }
+/* A theme is chosen by looking at it: name, sample, one line about it. */
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 0;
+}
+.theme-card {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.theme-card:hover {
+  border-color: var(--input-border);
+}
+.theme-card:has(:checked) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.theme-card:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* The whole card is the target, so the native circle covers it unseen. */
+.theme-card input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.theme-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg);
+  color: var(--text);
+}
+.theme-sample-text {
+  flex: 1;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+}
+.theme-sample-mark {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-strong);
+}
+.theme-sample-mark.is-success {
+  background: var(--success-edge);
+}
+.theme-sample-mark.is-warning {
+  background: var(--warn-edge);
+}
+.theme-sample-mark.is-danger {
+  background: var(--danger-edge);
+}
+.theme-card-words {
+  display: grid;
+  padding: 5px 10px 6px;
+  border-top: 1px solid var(--border);
+}
+.theme-card:has(:checked) .theme-name {
+  font-weight: 700;
+}
 .pref-radios {
   display: flex;
   gap: 16px;
@@ -280,6 +353,9 @@ kbd {
   }
 }
 @media (forced-colors: active) {
+  .theme-card:has(:checked) {
+    outline-color: Highlight;
+  }
   .palette-option.is-active {
     outline: 2px solid Highlight;
     outline-offset: -2px;

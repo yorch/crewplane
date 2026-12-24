@@ -126,8 +126,9 @@ function problemsPanel(config) {
         ? el(
             "p",
             `The configuration has no problems${warnings.length ? ", but see the warnings below" : ""}. crewplane doctor also checks the board, the supervisor's files and updates.`,
+            "setup-lead",
           )
-        : el("p", "No individual problems were listed."),
+        : el("p", "No individual problems were listed.", "setup-lead"),
     );
   if (problems.length || warnings.length) {
     const list = el("ol", undefined, "problem-list");

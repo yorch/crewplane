@@ -4,8 +4,8 @@
 }
 .stack {
   display: flex;
-  gap: 2px;
-  height: 8px;
+  gap: 1px;
+  height: 10px;
   margin-bottom: 8px;
 }
 .stack-segment {
@@ -59,7 +59,7 @@
       320px,
       380px
     );
-  gap: 24px 32px;
+  gap: 16px 20px;
   align-items: start;
 }
 .overview-attention {
@@ -83,6 +83,17 @@
   padding: 6px 0 4px;
 }
 
+/* A waiting decision takes over the frame that it stands in. */
+.overview-attention:has(.decision-block) {
+  border-color: var(--warn-edge);
+}
+#attention .decision-block {
+  margin: 0;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--warn-edge);
+  background: none;
+}
 /* Attention strips: the state column is fixed, so every title starts level. */
 .attention-link {
   display: grid;
@@ -179,6 +190,12 @@
   grid-template-columns: subgrid;
   padding: 4px 0;
   border-bottom: 1px solid var(--border);
+}
+/* The frame closes the list. */
+.attention-list > :last-child .attention-link,
+.agent-glance > :last-child,
+.health-list > :last-child {
+  border-bottom: 0;
 }
 @media (max-width: 1100px) {
   .overview-grid,

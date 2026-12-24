@@ -1,37 +1,74 @@
-// Theme control: "system" follows the operating system (no attribute), while
-// "light" and "dark" set html[data-theme]. theme-boot.js has already applied a
-// saved choice before the first paint; this module changes it afterwards and
-// saves it. The attribute is the only thing JavaScript touches: every colour
-// comes from the tokens in theme.css.
-import { browserStorage, readTheme, writeTheme } from "./prefs-core.js";
+// The look, in three independent choices. The theme (a set of colours and
+// typefaces) sets html[data-palette]; its brightness sets html[data-theme],
+// where "system" follows the operating system; "Monospace everywhere" sets
+// html[data-text]. A default is the absence of the attribute. theme-boot.js has
+// already applied what was saved before the first paint; this module changes it
+// afterwards and saves it. Attributes are the only thing JavaScript touches:
+// every colour and typeface comes from theme.css.
+import {
+  browserStorage,
+  PALETTE_KEY,
+  readMonoText,
+  readPalette,
+  readTheme,
+  TEXT_KEY,
+  THEME_KEY,
+  writeMonoText,
+  writePalette,
+  writeTheme,
+} from "./prefs-core.js";
 
 let current = "system";
+let palette = "crewplane";
+let monoText = false;
 const listeners = new Set();
 
-/** Called after the theme changes here or in another tab. */
+/** Called after the look changes here or in another tab. */
 export function onThemeChange(listener) {
   listeners.add(listener);
 }
+export const currentTheme = () => current;
+export const currentPalette = () => palette;
+export const currentMonoText = () => monoText;
 
-export function currentTheme() {
-  return current;
+function mark(name, value, byDefault) {
+  if (value === byDefault) delete document.documentElement.dataset[name];
+  else document.documentElement.dataset[name] = value;
 }
-export function applyTheme(theme) {
-  current = theme;
-  if (theme === "light" || theme === "dark")
-    document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
-  for (const listener of listeners) listener(theme);
+function apply(next) {
+  current = next.theme ?? current;
+  palette = next.palette ?? palette;
+  monoText = next.monoText ?? monoText;
+  mark("theme", current, "system");
+  mark("palette", palette, "crewplane");
+  mark("text", monoText ? "mono" : "", "");
+  for (const listener of listeners) listener();
 }
 export function setTheme(theme) {
-  applyTheme(theme);
+  apply({ theme });
   return writeTheme(browserStorage(), theme);
 }
+export function setPalette(name) {
+  apply({ palette: name });
+  return writePalette(browserStorage(), name);
+}
+export function setMonoText(on) {
+  apply({ monoText: on });
+  return writeMonoText(browserStorage(), on);
+}
+const applySaved = () => {
+  const storage = browserStorage();
+  apply({
+    theme: readTheme(storage),
+    palette: readPalette(storage),
+    monoText: readMonoText(storage),
+  });
+};
 export function initTheme() {
-  applyTheme(readTheme(browserStorage()));
-  // Another tab changing the choice applies here too.
+  applySaved();
+  // Another tab changing a choice applies here too.
   window.addEventListener("storage", (event) => {
-    if (event.key === "crewplane.theme" || event.key === null)
-      applyTheme(readTheme(browserStorage()));
+    if ([THEME_KEY, PALETTE_KEY, TEXT_KEY, null].includes(event.key))
+      applySaved();
   });
 }

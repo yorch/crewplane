@@ -179,6 +179,30 @@ ${Array.from({ length: rows }, (_, i) => `<div style="padding:14px 0;border-top:
 </div></body>`;
 
 /** Writes the project; returns what keeps the supervisor and watcher current. */
+/** Lasting cost: Claude reports it, Codex does not. */
+const demoCost = (
+  harness: string,
+  model: string,
+  runs: number,
+  microUsd: number,
+) => {
+  const reported = harness === "claude" ? runs : 0;
+  const counted = { runs, reported, partial: 0, microUsd };
+  return {
+    ...counted,
+    models: [{ harness, model, source: "observed", ...counted }],
+  };
+};
+const demoCosts = {
+  since: ago(9 * 24 * 60),
+  lanes: {
+    atlas: demoCost("claude", "sonnet", 31, 18_420_000),
+    cedar: demoCost("claude", "sonnet", 22, 11_760_000),
+    birch: demoCost("codex", "gpt-5-codex", 27, 0),
+    captain: demoCost("codex", "gpt-5-codex", 44, 0),
+  },
+};
+
 async function build(browser: Browser) {
   git("init", "-q", "--initial-branch=main");
   git("config", "user.name", "Demo");
@@ -511,6 +535,7 @@ async function build(browser: Browser) {
     laneRev: { atlas: 4, birch: 2, cedar: 3, delta: 1 },
     scheduling: loadedScheduling(config as unknown as Config),
     controlSeq: 7,
+    costs: demoCosts,
     controlLog: [
       entry(1, 1510, "resume", "instance", null, "applied", "RELEASED"),
       entry(2, 1020, "nudge", "lane", "cedar", "applied", "NOTICE_QUEUED"),
@@ -683,7 +708,19 @@ async function build(browser: Browser) {
 const wide = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 const shotList: Array<
-  [string, string, { size?: typeof wide; dark?: boolean; full?: boolean }]
+  [
+    string,
+    string,
+    {
+      size?: typeof wide;
+      dark?: boolean;
+      full?: boolean;
+      /** A theme other than the default. */
+      palette?: string;
+      /** Opens Preferences over the view. */
+      preferences?: boolean;
+    },
+  ]
 > = [
   ["overview", "#/overview", {}],
   ["overview-dark", "#/overview", { dark: true }],
@@ -702,6 +739,11 @@ const shotList: Array<
   ["audit", "#/audit", {}],
   ["setup", "#/setup", {}],
   ["system", "#/system", {}],
+  ["overview-instrument", "#/overview", { dark: true, palette: "instrument" }],
+  ["overview-amber", "#/overview", { dark: true, palette: "amber" }],
+  ["overview-paper", "#/overview", { palette: "paper" }],
+  ["runs-dark", "#/runs", { dark: true }],
+  ["preferences-dark", "#/overview", { dark: true, preferences: true }],
   ["mobile-overview", "#/overview", { size: phone }],
   ["mobile-overview-dark", "#/overview", { size: phone, dark: true }],
   ["mobile-tasks", "#/tasks", { size: phone }],
@@ -751,6 +793,12 @@ async function capture(browser: Browser, url: string, out: string) {
       ...(size === phone ? { isMobile: true, hasTouch: true } : {}),
     });
     const page = await context.newPage();
+    const palette = options.palette ?? flag("palette");
+    if (palette)
+      await page.addInitScript(
+        (value) => localStorage.setItem("crewplane.palette", value),
+        palette,
+      );
     if (assets)
       await page.route(/\/[^?]*\.(html|css|js)$|\/$/, async (route) => {
         const path = new URL(route.request().url()).pathname;
@@ -774,6 +822,7 @@ async function capture(browser: Browser, url: string, out: string) {
       await page.evaluate((value) => {
         window.location.hash = value;
       }, hash);
+    if (options.preferences) await page.locator("#prefs-open").click();
     await page.waitForTimeout(1200);
     const png = await page.screenshot({ fullPage: options.full ?? false });
     const webp = await toWebp(converter, png);

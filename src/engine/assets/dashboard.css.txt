@@ -2,11 +2,8 @@
    Each view keeps its own rules in styles/<view>.css, loaded after this file.
    The rules of the look are in docs/dashboard-design.md, "Visual language". */
 :root {
-  --font-sans: "B612", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
-  --radius: 4px;
-  --radius-sm: 3px;
-  font-family: var(--font-sans);
+  --keybar-height: 30px;
+  font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.5;
   color: var(--text);
@@ -111,11 +108,36 @@ h2:focus:not(:focus-visible) {
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: 0.94em;
+  font-size: var(--mono-size);
+}
+/* What somebody wrote to be read, as against labels, names and figures. */
+:is(
+  .prose,
+  .note,
+  .note-list,
+  .reason-text,
+  .setup-verdict,
+  .problem-body,
+  .setup-lead,
+  .agent-request-text,
+  .attention-note,
+  .card-now,
+  .message-row-text,
+  .task-lead,
+  .empty-hint,
+  .coverage-list dd,
+  details.info p,
+  .pref-row .note,
+  .control-dialog p,
+  .control-field textarea,
+  #milestones
+) {
+  font-family: var(--font-text);
+  word-spacing: var(--word-gap);
 }
 html {
   --topbar-height: 60px;
-  scroll-padding-top: 16px;
+  scroll-padding: 16px 0 calc(var(--keybar-height) + 8px);
 }
 .sr-only,
 .time-exact {
@@ -157,9 +179,9 @@ html {
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   height: 100vh;
-  padding: 16px 12px 14px;
+  padding: 14px 10px 10px;
   overflow-y: auto;
   border-right: 1px solid var(--sidebar-border);
   background: var(--sidebar);
@@ -173,8 +195,8 @@ html {
   align-items: center;
   gap: 9px;
   padding: 2px 8px;
-  color: var(--sidebar-strong);
-  font-size: 15px;
+  color: var(--text);
+  font-size: 14px;
   font-weight: 700;
 }
 .brand:hover {
@@ -246,12 +268,21 @@ html {
 .nav-toggle {
   display: none;
 }
+/* A group's name set into its rule, as a panel's title is. */
 .nav-heading {
-  margin: 14px 0 3px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
   padding: 0 8px;
   color: var(--sidebar-muted);
   font-size: 11px;
   font-weight: 400;
+}
+.nav-heading::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--sidebar-border);
 }
 .primary-nav ul {
   display: flex;
@@ -261,8 +292,8 @@ html {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 26px;
+  padding: 2px 8px;
   border-radius: var(--radius-sm);
   color: var(--sidebar-text);
 }
@@ -282,7 +313,7 @@ html {
 .nav-count {
   min-width: 18px;
   padding: 0 5px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--sidebar-text);
   font-size: 11px;
   font-weight: 700;
@@ -290,11 +321,16 @@ html {
   line-height: 17px;
   text-align: center;
 }
-.nav-count-danger {
+.primary-nav
+  a[aria-current="page"]
+  .nav-count:not(.nav-count-danger, .nav-count-warning) {
+  color: inherit;
+}
+.primary-nav a .nav-count-danger {
   background: var(--count-danger-bg);
   color: var(--count-danger-text);
 }
-.nav-count-warning {
+.primary-nav a .nav-count-warning {
   background: var(--count-warn-bg);
   color: var(--count-warn-text);
 }
@@ -308,8 +344,7 @@ html {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-width: 1560px;
-  padding: 18px 28px 40px;
+  padding: 14px 22px 0;
 }
 .view-header {
   display: flex;
@@ -317,11 +352,11 @@ html {
   align-items: baseline;
   gap: 2px 14px;
   margin-bottom: 16px;
-  padding-bottom: 12px;
+  padding-bottom: 9px;
   border-bottom: 1px solid var(--border);
 }
 #view-title {
-  font-size: 19px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.3;
 }
@@ -396,24 +431,31 @@ html {
   color: var(--muted);
 }
 
-/* Common surfaces. A panel is a ruled section of the page, not a box: the
-   heading sits on a strong rule and the content hangs from it. */
+/* Common surfaces. A panel is one frame with its title set into the top edge,
+   as terminal programs draw their panes. Panels never hold another frame. */
 .panel {
   min-width: 0;
-  padding: 0;
+  margin-top: 10px;
+  padding: 0 14px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
 }
+/* Half a line above the edge; what stands on it interrupts it. */
 .panel-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 4px 12px;
-  margin-bottom: 8px;
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--text);
+  gap: 0 12px;
+  min-height: 20px;
+  margin: -11px -6px 6px;
+}
+.panel-head > * {
+  padding: 0 6px;
+  background: var(--bg);
 }
 .panel-head h2 {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
 }
 .panel-link {
@@ -674,11 +716,11 @@ details.info p {
   font-size: 12px;
 }
 
-/* Master / detail split. The detail is a column of the page behind one rule. */
+/* Master / detail split. The detail is a frame of its own beside the list. */
 .split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: 20px;
   align-items: start;
 }
 .split.has-detail {
@@ -697,10 +739,12 @@ details.info p {
   position: sticky;
   top: 16px;
   min-width: 0;
-  max-height: calc(100vh - 32px);
-  padding: 2px 4px 16px 24px;
+  /* Low enough that its frame closes above the key bar before any scroll. */
+  max-height: max(360px, calc(100vh - 150px - var(--keybar-height)));
+  padding: 6px 14px 16px;
   overflow-y: auto;
-  border-left: 1px solid var(--border-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
 }
 .close-link {
   display: inline-flex;
@@ -730,9 +774,9 @@ details.info p {
   gap: 4px 14px;
 }
 .detail-title {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .detail-section {
@@ -801,6 +845,12 @@ details.info p {
 .agents-table tr.is-selected td {
   background: var(--accent-weak);
 }
+/* The band reaches past the text, so that no word touches its edge. */
+@media (min-width: 721px) {
+  .agents-table tr.is-selected td:first-child {
+    box-shadow: -8px 0 0 var(--accent-weak);
+  }
+}
 .check {
   display: flex;
   align-items: center;
@@ -825,7 +875,7 @@ details.info p {
     position: static;
     max-height: none;
     padding: 0;
-    border-left: 0;
+    border: 0;
   }
   .split.has-detail > .split-main,
   .split:not(.has-detail) > .detail-pane {
@@ -1163,7 +1213,7 @@ details.info p {
   /* Only the sticky side pane is height-capped; below 1100px it is static. */
   @media (min-width: 1101px) {
     .detail-pane {
-      max-height: calc(100dvh - 32px);
+      max-height: max(360px, calc(100dvh - 150px - var(--keybar-height)));
     }
   }
   @media (max-width: 860px) {
@@ -1211,7 +1261,7 @@ details.info p {
   width: fit-content;
   max-width: 100%;
   padding: 3px 8px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   font: 12px / 1.6 var(--font-mono);
   overflow-wrap: anywhere;
@@ -1301,13 +1351,13 @@ body:has(.lightbox[open]) {
   min-height: 30px;
   padding: 3px 8px;
   border: 1px solid var(--sidebar-border);
-  background: var(--sidebar-active);
+  background: transparent;
   color: var(--sidebar-text);
   text-align: left;
 }
 .search-button:hover:not(:disabled) {
   border-color: var(--input-border);
-  background: var(--sidebar-active);
+  background: var(--sidebar-2);
 }
 .search-label {
   flex: 1;
@@ -1320,8 +1370,8 @@ body:has(.lightbox[open]) {
 }
 .nav-tools {
   display: grid;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 6px;
+  margin-top: 14px;
 }
 .theme-switch {
   display: grid;
@@ -1354,8 +1404,8 @@ body:has(.lightbox[open]) {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 26px;
+  padding: 2px 8px;
   border: 0;
   background: transparent;
   color: var(--sidebar-text);
@@ -1386,5 +1436,95 @@ body:has(.modal[open]) {
   .theme-switch button[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+}
+/* The keys, on the last line of the window. */
+.workspace > main {
+  flex: 1;
+  padding-bottom: 24px;
+}
+.keybar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  gap: 0 20px;
+  height: var(--keybar-height);
+  margin: 0 -22px;
+  padding: 0 22px;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+.keybar-keys {
+  display: flex;
+  flex: 1;
+  gap: inherit;
+  min-width: 0;
+  overflow: hidden;
+}
+.keybar-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.keybar kbd {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: inherit;
+  font-weight: 700;
+}
+.keybar-all {
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+}
+.keybar-all:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+.keybar-all:focus-visible {
+  outline-offset: -3px;
+}
+.keybar.is-pending {
+  gap: 0 14px;
+}
+.is-held {
+  color: var(--text);
+}
+.keybar-close {
+  display: none;
+}
+.workspace:has(.view:not([hidden]) > .split.has-detail) .keybar-close {
+  display: inline-flex;
+}
+/* No keyboard to speak of, or no room for a line about it. */
+@media (pointer: coarse), (max-width: 860px) {
+  :root {
+    --keybar-height: 0px;
+  }
+  .keybar {
+    display: none;
+  }
+}
+/* A 44px control on the edge of a panel stands across it. */
+@media (pointer: coarse) {
+  .panel-head {
+    margin-bottom: 16px;
+  }
+  .panel-head > * {
+    margin-block: -12px;
+  }
+}
+@media (forced-colors: active) {
+  .keybar {
+    border-top-color: CanvasText;
   }
 }

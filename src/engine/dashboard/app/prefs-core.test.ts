@@ -1,13 +1,19 @@
 import { expect, it } from "vitest";
 import {
   ALERTS_KEY,
+  PALETTE_KEY,
   readAlerts,
+  readMonoText,
+  readPalette,
   readShortcuts,
   readTheme,
   resetViewState,
   SHORTCUTS_KEY,
+  TEXT_KEY,
   THEME_KEY,
   writeAlerts,
+  writeMonoText,
+  writePalette,
   writeShortcuts,
   writeTheme,
 } from "./prefs-core.js";
@@ -53,6 +59,30 @@ it("round-trips the theme and treats system as no choice", () => {
   expect(storage.map.has(THEME_KEY)).toBe(false);
   expect(writeTheme(storage, "purple")).toBe(false);
   expect(readTheme(memory({ [THEME_KEY]: "<script>" }))).toBe("system");
+});
+it("round-trips the theme by name and treats the default as no choice", () => {
+  const storage = memory();
+  expect(readPalette(storage)).toBe("crewplane");
+  expect(writePalette(storage, "amber")).toBe(true);
+  expect(storage.map.get(PALETTE_KEY)).toBe("amber");
+  expect(readPalette(storage)).toBe("amber");
+  writePalette(storage, "crewplane");
+  expect(storage.map.has(PALETTE_KEY)).toBe(false);
+  for (const odd of ["purple", "toString", "__proto__", ""]) {
+    expect(writePalette(storage, odd)).toBe(false);
+    expect(readPalette(memory({ [PALETTE_KEY]: odd }))).toBe("crewplane");
+  }
+  expect(readPalette(blocked)).toBe("crewplane");
+  expect(writePalette(blocked, "amber")).toBe(false);
+});
+it("stores monospace everywhere only when on", () => {
+  const storage = memory();
+  writeMonoText(storage, true);
+  expect(storage.map.get(TEXT_KEY)).toBe("mono");
+  expect(readMonoText(storage)).toBe(true);
+  writeMonoText(storage, false);
+  expect(storage.map.has(TEXT_KEY)).toBe(false);
+  expect(readMonoText(blocked)).toBe(false);
 });
 it("stores the shortcut switch as absence when on", () => {
   const storage = memory();

@@ -59,8 +59,10 @@ function choose(position) {
   const entry = shown[position];
   if (!entry) return;
   modal.close();
-  if (entry.command) commands[entry.command]?.();
-  else if (entry.href) window.crewplane.navigate(entry.href);
+  if (entry.command) {
+    const [name, value] = entry.command.split(":");
+    commands[name]?.(value);
+  } else if (entry.href) window.crewplane.navigate(entry.href);
 }
 function renderResults() {
   const { results, total } = search(index.entries, input.value);

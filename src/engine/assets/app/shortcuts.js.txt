@@ -5,7 +5,13 @@
 
 import { anyDialogOpen, createModal } from "./dialog-kit.js";
 import { el } from "./dom.js";
-import { BINDINGS, createKeymap, isTypingTarget } from "./keymap-core.js";
+import { renderKeybar } from "./keybar.js";
+import {
+  BINDINGS,
+  CHORD_TIMEOUT_MS,
+  createKeymap,
+  isTypingTarget,
+} from "./keymap-core.js";
 import { closePalette, openPalette, paletteOpen } from "./palette.js";
 import { browserStorage, readShortcuts, writeShortcuts } from "./prefs-core.js";
 import { hrefFor } from "./route.js";
@@ -25,6 +31,7 @@ export function setSingleKeys(enabled) {
   writeShortcuts(browserStorage(), enabled);
   keymap.reset();
   if (helpToggle) helpToggle.checked = enabled;
+  showKeys();
   for (const listener of listeners) listener(enabled);
 }
 export function onSingleKeysChange(listener) {
@@ -98,6 +105,23 @@ export function openHelp() {
   help.open();
 }
 
+let chordTimer = null;
+let shownPending = null;
+/** The key bar follows the chord: "g" shows where it can go, until it lapses. */
+function showKeys() {
+  const { pending } = keymap;
+  clearTimeout(chordTimer);
+  if (pending)
+    chordTimer = setTimeout(() => {
+      keymap.reset();
+      showKeys();
+    }, CHORD_TIMEOUT_MS);
+  const state = `${singleKeys}:${pending}`;
+  if (state === shownPending) return;
+  shownPending = state;
+  renderKeybar({ enabled: singleKeys, pending, openHelp });
+}
+
 /** Goes to a view with the filters it had, as its sidebar link does. */
 const goTo = (view) =>
   window.crewplane.navigate(hrefFor(view, store.filterMemory[view]));
@@ -110,6 +134,7 @@ function onKey(event) {
     paletteOpen: palette,
     singleKeys,
   });
+  showKeys();
   if (!result) return;
   if (result.preventDefault) event.preventDefault();
   const { action } = result;
@@ -123,5 +148,9 @@ export function initShortcuts() {
   singleKeys = readShortcuts(browserStorage());
   document.addEventListener("keydown", onKey);
   // A chord left half typed must not survive a focus change.
-  window.addEventListener("blur", () => keymap.reset());
+  window.addEventListener("blur", () => {
+    keymap.reset();
+    showKeys();
+  });
+  showKeys();
 }

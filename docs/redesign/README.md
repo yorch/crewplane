@@ -2,6 +2,22 @@
 
 Both columns show the same invented project, served by `scripts/dashboard-demo.ts`. The old page was photographed with `--assets`, pointing at its files. WebP, quality 80. The rules of the new look are in [dashboard-design.md](../dashboard-design.md), "Visual language".
 
+## Themes
+
+New: the reader picks one of four themes in Preferences, each in light and dark. Crewplane is the default and is the one in all the pictures below.
+
+| Crewplane                                    | Instrument                                          |
+| -------------------------------------------- | --------------------------------------------------- |
+| ![Crewplane, dark](after/overview-dark.webp) | ![Instrument, dark](after/overview-instrument.webp) |
+
+| Amber                                     | Amber, light                                     |
+| ----------------------------------------- | ------------------------------------------------ |
+| ![Amber, dark](after/overview-amber.webp) | ![Amber, light](after/overview-amber-light.webp) |
+
+| Paper, light                               | The choice in Preferences                   |
+| ------------------------------------------ | ------------------------------------------- |
+| ![Paper, light](after/overview-paper.webp) | ![Preferences](after/preferences-dark.webp) |
+
 ## Overview
 
 | Before                                    | After                                   |
