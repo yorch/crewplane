@@ -2,10 +2,6 @@
 @import "../../../src/engine/dashboard/theme.css";
 @import "./fonts.css";
 
-:root {
-  --sans: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
-}
 * {
   box-sizing: border-box;
 }
@@ -17,13 +13,19 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 1rem / 1.6 var(--sans);
+  font: 1rem / 1.6 var(--font-text);
+  word-spacing: var(--word-gap);
 }
 .top,
 main,
 footer {
   width: min(1200px, 100% - 48px);
   margin-inline: auto;
+}
+/* Names, labels and commands line up; what is read as prose does not. */
+:is(.top, footer, h1, h2, button, dt, th, thead, .state, .who, .frame-title) {
+  font-family: var(--font-ui);
+  word-spacing: 0;
 }
 h1,
 h2,
@@ -35,6 +37,23 @@ figure,
 pre {
   margin: 0;
   padding: 0;
+}
+/* One frame per section with its title in the edge, as in the dashboard. */
+.part,
+.frame {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.part > h2,
+.frame-title {
+  width: fit-content;
+  margin: -0.8em 0 0 -10px;
+  padding: 0 10px;
+  background: var(--bg);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.6;
 }
 a {
   color: var(--accent-strong);
@@ -49,14 +68,14 @@ a:hover {
 }
 code,
 pre {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
 }
 :not(pre) > code {
   font-size: 0.92em;
 }
 button {
   border: 1px solid var(--input-border);
-  border-radius: 3px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -108,14 +127,15 @@ button:hover {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  padding: 18px 0;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
   color: var(--text);
-  font-size: 1.125rem;
+  font-size: 1rem;
   font-weight: 700;
   text-decoration: none;
 }
@@ -143,14 +163,13 @@ button:hover {
 .lead {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
-  gap: 32px 72px;
-  padding: 48px 0 44px;
-  border-top: 1px solid var(--text);
+  gap: 40px 56px;
+  padding: 52px 0 44px;
 }
 h1 {
-  font-size: clamp(1.9rem, 4.2vw, 3.1rem);
-  line-height: 1.16;
-  letter-spacing: -0.01em;
+  font-size: clamp(1.5rem, 3.4vw, 2.5rem);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 .statement p {
@@ -160,6 +179,7 @@ h1 {
 }
 .facts {
   align-self: start;
+  padding: 0 16px 6px;
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -170,8 +190,8 @@ h1 {
   padding: 9px 0;
   border-bottom: 1px solid var(--border);
 }
-.facts div:first-child {
-  padding-top: 6px;
+.facts div:last-child {
+  border-bottom: 0;
 }
 .facts dt {
   color: var(--muted);
@@ -184,27 +204,30 @@ h1 {
   color: var(--muted);
   font-size: 0.875rem;
 }
+.get.frame {
+  padding: 0 16px 14px;
+}
 .command {
   display: flex;
-  max-width: 940px;
+  margin-top: 8px;
 }
 .command code {
   flex: 1;
   min-width: 0;
   padding: 13px 16px;
   overflow-x: auto;
-  border: 1px solid var(--input-border);
-  border-right: 0;
-  border-radius: 3px 0 0 3px;
-  background: var(--surface);
+  background: var(--surface-2);
   font-size: 0.875rem;
   white-space: nowrap;
+}
+.command code::before {
+  content: "$ ";
+  color: var(--muted);
 }
 .command button {
   min-width: 96px;
   padding: 0 16px;
   border-color: var(--accent-solid);
-  border-radius: 0 3px 3px 0;
   background: var(--accent-solid);
   color: var(--on-accent);
   font-size: 0.875rem;
@@ -219,7 +242,7 @@ h1 {
   height: auto;
   vertical-align: bottom;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius);
 }
 figcaption {
   max-width: 48em;
@@ -229,17 +252,12 @@ figcaption {
 }
 
 .part {
-  display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  gap: 24px 40px;
-  margin-top: 72px;
-  padding-top: 18px;
-  border-top: 1px solid var(--text);
+  margin-top: 56px;
+  padding: 0 24px 26px;
+  scroll-margin-top: 28px;
 }
-h2 {
-  font-size: 1.375rem;
-  line-height: 1.3;
-  text-wrap: balance;
+.body {
+  padding-top: 14px;
 }
 .body > p {
   max-width: 44em;
@@ -254,7 +272,7 @@ pre {
   padding: 12px 16px;
   overflow-x: auto;
   background: var(--surface-2);
-  border-radius: 3px;
+  border-radius: var(--radius);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
@@ -263,6 +281,9 @@ pre {
 .strips {
   list-style: none;
   border-top: 1px solid var(--border);
+}
+.strips li:last-child {
+  border-bottom: 0;
 }
 .strips li {
   display: grid;
@@ -302,12 +323,10 @@ pre {
 }
 #player {
   overflow-x: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
 }
 .asciinema-player-theme-crewplane {
   --term-color-foreground: var(--text);
-  --term-color-background: var(--surface);
+  --term-color-background: var(--surface-2);
   --term-color-0: var(--surface-2);
   --term-color-1: var(--danger-text);
   --term-color-2: var(--muted);
@@ -324,6 +343,12 @@ pre {
 #player pre.ap-term-text .ap-faint {
   color: var(--muted);
   opacity: 1;
+}
+/* The player computes its colours itself and cannot read light-dark(), so the
+   one colour in the recording, that of the prompt, is set here. */
+#player .ap-line span[style*="color:"] {
+  /* biome-ignore lint/complexity/noImportantStyles: it overrides an inline style */
+  color: var(--muted) !important;
 }
 #player :focus-visible {
   outline-offset: -2px;
@@ -382,14 +407,29 @@ thead th {
   font-weight: 700;
 }
 
+.missing div:last-child,
+tbody tr:last-child > * {
+  border-bottom: 0;
+}
+/* The themes of the dashboard, side by side. */
+.looks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+.looks .screen > a {
+  display: block;
+}
+
 footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 24px;
-  margin-top: 88px;
-  padding: 20px 0 40px;
-  border-top: 1px solid var(--text);
+  margin-top: 56px;
+  padding: 16px 0 32px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 0.875rem;
 }
@@ -407,18 +447,12 @@ footer {
   .get {
     grid-row: 2;
   }
-  .facts {
-    border-top: 1px solid var(--border);
-  }
-  .part {
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: 56px;
-  }
 }
 @media (max-width: 760px) {
   .top nav a.in-page {
     display: none;
   }
+  .looks,
   .strips li,
   .missing div {
     grid-template-columns: minmax(0, 1fr);
@@ -440,6 +474,10 @@ footer {
   tbody tr {
     padding: 14px 0;
     border-bottom: 1px solid var(--border);
+  }
+  tbody tr:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
   }
   tbody :is(th, td),
   .rules th:first-child {
@@ -475,13 +513,19 @@ footer {
   }
   .command code {
     flex: none;
-    border-right: 1px solid var(--input-border);
-    border-bottom: 0;
-    border-radius: 3px 3px 0 0;
+  }
+  .part {
+    margin-top: 44px;
+    padding: 0 14px 18px;
+  }
+  .part > h2,
+  .frame-title {
+    margin-left: -8px;
+    padding: 0 6px;
+    font-size: 0.875rem;
   }
   .command button {
     min-height: 44px;
-    border-radius: 0 0 3px 3px;
   }
 }
 @media (max-width: 420px) {
@@ -500,6 +544,20 @@ footer {
   .top button {
     font-size: 0.8125rem;
     padding-inline: 7px;
+  }
+}
+@media (max-width: 350px) {
+  .top {
+    gap: 8px;
+    font-size: 0.875rem;
+  }
+  .brand {
+    gap: 7px;
+    font-size: 0.875rem;
+  }
+  .top nav {
+    gap: 10px;
+    font-size: 0.8125rem;
   }
 }
 /* Not fitted on a phone: the player would cut the lines, so it scrolls sideways. */

@@ -145,3 +145,7 @@
     outline-offset: -2px;
   }
 }
+/* What was decided, then the command's own record. */
+#audit-detail .fields + .fields {
+  margin-top: 12px;
+}

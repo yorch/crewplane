@@ -24,7 +24,7 @@ export default defineConfig({
         themes: ["min-dark", "min-light"],
         defaultProps: { frame: "none" },
         styleOverrides: {
-          borderRadius: "3px",
+          borderRadius: "0",
           borderColor: "transparent",
           codeBackground: "var(--surface-2)",
           codeFontSize: "0.8125rem",

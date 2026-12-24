@@ -8,7 +8,7 @@
     "dev": "bun scripts/sync-docs.ts && bunx --bun astro dev",
     "build": "bun scripts/sync-docs.ts && bunx --bun astro build",
     "preview": "bunx --bun astro preview",
-    "shots": "cd .. && bun scripts/embed.ts && bun scripts/dashboard-demo.ts --shots site/public/shots --only overview,overview-dark,task-detail,task-detail-dark,mobile-overview,mobile-overview-dark",
+    "shots": "cd .. && bun scripts/embed.ts && bun scripts/dashboard-demo.ts --shots site/public/shots --only overview,overview-dark,task-detail,task-detail-dark,mobile-overview,mobile-overview-dark,overview-instrument,overview-amber,overview-paper",
     "og": "bun scripts/og.ts"
   },
   "dependencies": {

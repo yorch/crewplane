@@ -172,6 +172,11 @@ const missing = [
     "Token and cost figures are what each tool reports, not an invoice.",
   ],
 ];
+const themes = [
+  ["overview-instrument", "Instrument"],
+  ["overview-amber", "Amber"],
+  ["overview-paper", "Paper"],
+];
 const shots = (name: string) =>
   ["light", "dark"].map((theme) => ({
     theme,
@@ -188,8 +193,8 @@ const shots = (name: string) =>
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/b612-400.woff2`} />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/b612-700.woff2`} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/commit-mono-700.woff2`} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/spline-sans-400.woff2`} />
     <link rel="canonical" href="https://yorch.github.io/crewplane/" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -230,10 +235,14 @@ const shots = (name: string) =>
           <h1>Run several coding agents on one repository, one branch per task.</h1>
           <p>Crewplane starts the agents you already use, gives each task its own Git worktree, keeps to the limits you set and tells you when an agent needs an answer. You review the result and merge it yourself.</p>
         </div>
-        <dl class="facts">
-          {facts.map(([k, v]) => (<div><dt>{k}</dt><dd>{v}</dd></div>))}
-        </dl>
-        <div class="get">
+        <div class="facts frame">
+          <h2 class="frame-title">At a glance</h2>
+          <dl>
+            {facts.map(([k, v]) => (<div><dt>{k}</dt><dd>{v}</dd></div>))}
+          </dl>
+        </div>
+        <div class="get frame">
+          <h2 class="frame-title">Install</h2>
           <div class="command">
             <code tabindex="0" role="group" aria-label="Install command">{install}</code>
             <button type="button" data-copy={install}>Copy</button>
@@ -319,6 +328,15 @@ const shots = (name: string) =>
             ))}
             <figcaption>One task open beside the board. <a class="only-light" href={`${base}shots/task-detail.webp`}>Open full size</a><a class="only-dark" href={`${base}shots/task-detail-dark.webp`}>Open full size</a></figcaption>
           </figure>
+          <p>It comes in four themes, each in light and dark. The pictures above show the first, Crewplane. These are the others; switch at any time in Preferences.</p>
+          <div class="looks">
+            {themes.map(([file, name]) => (
+              <figure class="screen">
+                <a href={`${base}shots/${file}.webp`}><img src={`${base}shots/${file}.webp`} width="2880" height="1800" loading="lazy" alt={`The dashboard overview in the ${name} theme. Opens full size.`} /></a>
+                <figcaption>{name}</figcaption>
+              </figure>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -365,13 +383,13 @@ crewplane stop        # lets current runs finish, then stops`}</code></pre>
       const player = document.getElementById("player");
       if (player) {
         // The player measures its columns once, so the font has to be there first.
-        await document.fonts.load('13px "Fira Mono"').catch(() => {});
+        await document.fonts.load('13px "Commit Mono"').catch(() => {});
         // Fitted to a phone, 104 columns would be too small to read: scroll instead.
         const narrow = matchMedia("(max-width: 700px)").matches;
         AsciinemaPlayer.create(player.dataset.src as string, player, {
           cols: 104, rows: 30, fit: narrow ? false : "width", theme: "crewplane", idleTimeLimit: 1.5,
           preload: true, terminalFontSize: narrow ? "11px" : "13px", poster: "npt:0:29",
-          terminalFontFamily: '"Fira Mono", ui-monospace, Menlo, Consolas, monospace',
+          terminalFontFamily: '"Commit Mono", ui-monospace, Menlo, Consolas, monospace',
         });
       }
 
