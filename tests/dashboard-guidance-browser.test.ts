@@ -188,7 +188,7 @@ beforeAll(async () => {
     }),
   );
   saveState();
-  const live = { intervalMs: 200 };
+  const live = { intervalMs: 200, maxIntervalMs: 1000 };
   controlled = createDashboard(root, {
     session: { token: session },
     controls,

@@ -382,6 +382,7 @@ export async function buildViewsFixture(
     session: { token: session },
     live: {
       intervalMs: options.liveMs ?? 200,
+      maxIntervalMs: 1000,
       ...(options.heartbeatMs ? { heartbeatMs: options.heartbeatMs } : {}),
     },
   });

@@ -190,7 +190,7 @@ beforeAll(async () => {
   withControls = createDashboard(root, {
     session: { token: session },
     controls,
-    live: { intervalMs: 200 },
+    live: { intervalMs: 200, maxIntervalMs: 1000 },
   });
   readOnly = createDashboard(root, { session: { token: session } });
   for (const server of [withControls, readOnly])

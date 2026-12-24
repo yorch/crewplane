@@ -64,7 +64,7 @@ beforeAll(async () => {
   token = newSessionToken();
   server = createDashboard(root, {
     session: { token },
-    live: { intervalMs: 200 },
+    live: { intervalMs: 200, maxIntervalMs: 1000 },
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
