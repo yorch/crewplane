@@ -159,7 +159,9 @@ beforeAll(async () => {
     }),
   );
   saveState();
-  const live = { intervalMs: 200 };
+  // Capped: after one slow read on a busy machine the next would otherwise wait
+  // five times as long, past the time these tests allow.
+  const live = { intervalMs: 200, maxIntervalMs: 1000 };
   controlled = createDashboard(root, {
     session: { token: session },
     controls,

@@ -110,7 +110,7 @@ beforeAll(async () => {
   controlled = createDashboard(fixture.root, {
     session: { token: fixture.session },
     controls: { token: controlToken },
-    live: { intervalMs: 200 },
+    live: { intervalMs: 200, maxIntervalMs: 1000 },
   });
   await new Promise<void>((done) => controlled.listen(0, "127.0.0.1", done));
   controlBase = `http://127.0.0.1:${(controlled.address() as AddressInfo).port}/`;
