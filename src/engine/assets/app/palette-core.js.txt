@@ -5,6 +5,7 @@
 import { VIEW_META } from "./config.js";
 import { phaseLabel, stateLabels } from "./labels.js";
 import { taskTitle } from "./links.js";
+import { PALETTES, THEME_LABELS, THEMES } from "./prefs-core.js";
 import { hrefFor } from "./route.js";
 import { runOutcome } from "./run-core.js";
 
@@ -75,6 +76,18 @@ export const ACTIONS = [
     keys: ["settings theme dark light alerts notifications"],
     command: "preferences",
   },
+  ...Object.entries(PALETTES).map(([name, { label }]) => ({
+    id: `theme-${name}`,
+    title: `Theme: ${label}`,
+    keys: ["theme colours colors look appearance"],
+    command: `theme:${name}`,
+  })),
+  ...THEMES.map((name) => ({
+    id: `brightness-${name}`,
+    title: `Brightness: ${THEME_LABELS[name]}`,
+    keys: ["theme mode appearance light dark system"],
+    command: `brightness:${name}`,
+  })),
 ];
 
 /**
@@ -93,9 +106,6 @@ export function entriesFromData({
       kind: "action",
       id: action.id,
       title: action.title,
-      subtitle: action.command
-        ? "Opens a dialog"
-        : "Shortcut to a filtered view",
       keys: action.keys,
       href: action.href,
       command: action.command,

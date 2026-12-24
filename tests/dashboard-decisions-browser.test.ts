@@ -421,13 +421,15 @@ it("shows in the Control log what was asked and answered, by keyboard and on a p
     // Nothing of the narrowed row runs into the next column.
     expect(
       await page
-        .locator('#audit-list td[data-label="Action"] .cross-link')
-        .evaluateAll((links) =>
-          links.every(
-            (a) =>
-              a.getBoundingClientRect().right <=
-              (a.closest("td")?.getBoundingClientRect().right ?? 0),
-          ),
+        .locator('#audit-list td[data-label="Command"] .cross-link')
+        .evaluateAll(
+          (links) =>
+            links.length > 0 &&
+            links.every(
+              (a) =>
+                a.getBoundingClientRect().right <=
+                (a.closest("td")?.getBoundingClientRect().right ?? 0),
+            ),
         ),
     ).toBe(true);
     const heading = (name: string) => pane.getByRole("heading", { name });

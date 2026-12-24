@@ -11,6 +11,7 @@ import {
   eventMatches,
   firstErrorIndex,
   formatSpan,
+  isError,
   kindCounts,
   MAX_EVENTS,
   runAftermath,
@@ -70,12 +71,43 @@ import {
   // A timeline is read against logs, so it shows exact times rather than the
   // relative ones of the other views. One formatter (app/time.js) prints both.
   const stamp = (value) => window.crewplane.formatTime(value);
-  const timeNode = (value) => {
-    const node = make("time", stamp(value), "time");
+  const two = (value) => String(value).padStart(2, "0");
+  const clockOf = (at) => `${two(at.getHours())}:${two(at.getMinutes())}`;
+  const dayOf = (at) =>
+    at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  /** A run's start in the history: short, with the exact time as text. */
+  function startNode(value) {
     const at = new Date(value);
-    if (Number.isFinite(at.getTime())) node.dateTime = at.toISOString();
+    if (!Number.isFinite(at.getTime())) return make("span", stamp(value));
+    const node = make("time", undefined, "time");
+    node.dateTime = at.toISOString();
+    const today = at.toDateString() === new Date().toDateString();
+    node.append(
+      make(
+        "span",
+        today ? clockOf(at) : `${dayOf(at)} ${clockOf(at)}`,
+        "time-relative",
+      ),
+      make("span", ` (${stamp(value)})`, "time-exact"),
+    );
     return node;
-  };
+  }
+  /** The time gutter of the log: `syncGutter` hides what the row above says. */
+  function gutterNode(value) {
+    const at = new Date(value);
+    const node = make("time", undefined, "timeline-time");
+    if (!Number.isFinite(at.getTime())) {
+      node.textContent = "no time";
+      return node;
+    }
+    node.dateTime = at.toISOString();
+    node.append(
+      make("span", dayOf(at), "timeline-date"),
+      " ",
+      make("span", `${clockOf(at)}:${two(at.getSeconds())}`, "timeline-clock"),
+    );
+    return node;
+  }
   const timelinePlaceholder = (text) => {
     const list = get("run-events");
     // A failed read repeats: the same answer must not be a new node each time.
@@ -85,31 +117,68 @@ import {
   function copyLine(e) {
     return `${e.at} #${e.sequence} [${e.channel}] ${e.kind}${e.tool ? ` · ${e.tool}` : ""}${e.status ? ` · ${e.status}` : ""} · ${e.message}${e.model ? ` · model ${e.model}` : ""}${e.effort ? ` · effort ${e.effort}` : ""}${e.inputTokens !== null ? ` · input ${e.inputTokens}` : ""}${e.outputTokens !== null ? ` · output ${e.outputTokens}` : ""}`;
   }
+  const count = (value) => value.toLocaleString("en-US");
   function eventRow(e) {
-    const row = make("li", undefined, `timeline-row kind-${e.kind}`);
+    const failed = isError(e);
+    const row = make(
+      "li",
+      undefined,
+      `timeline-row kind-${e.kind}${failed ? " is-failed" : ""}`,
+    );
     row.dataset.sequence = String(e.sequence);
     row.dataset.kind = e.kind;
-    const head = make("div", undefined, "timeline-head");
-    const time = timeNode(e.at);
-    head.append(
-      make("span", `#${e.sequence}`, "mono timeline-seq"),
-      make("span", e.kind, "timeline-kind"),
-      make("span", e.channel, "timeline-channel"),
-      time,
-    );
+    const body = make("div", undefined, "timeline-body");
+    if (e.tool) body.append(make("span", e.tool, "mono timeline-tool"));
+    // The type may already say it: a tool that starts is running.
+    const said =
+      e.status === e.kind ||
+      (e.kind === "tool-start" && e.status === "running");
+    if (e.status && !said)
+      body.append(make("span", e.status, "timeline-status"));
+    body.append(make("span", e.message, "timeline-message"));
     const details = [];
-    if (e.tool) details.push(e.tool);
-    if (e.status) details.push(e.status);
     if (e.model) details.push(`model ${e.model}`);
     if (e.effort) details.push(`effort ${e.effort}`);
-    if (e.inputTokens !== null) details.push(`input ${e.inputTokens}`);
-    if (e.outputTokens !== null) details.push(`output ${e.outputTokens}`);
-    if (e.durationMs !== null && e.durationMs !== undefined)
-      details.push(formatSpan(e.durationMs));
-    row.append(head, make("p", e.message, "timeline-message"));
+    if (e.inputTokens !== null) details.push(`input ${count(e.inputTokens)}`);
+    if (e.outputTokens !== null)
+      details.push(`output ${count(e.outputTokens)}`);
+    if (e.channel !== "system") details.push(e.channel);
     if (details.length)
-      row.append(make("p", details.join(" · "), "timeline-details"));
+      body.append(make("span", details.join(" · "), "timeline-details"));
+    const timed = e.durationMs !== null && e.durationMs !== undefined;
+    row.append(
+      gutterNode(e.at),
+      make("span", e.kind, "timeline-kind"),
+      body,
+      make("span", timed ? formatSpan(e.durationMs) : "", "timeline-duration"),
+      make("span", `#${e.sequence}`, "timeline-seq"),
+    );
     return row;
+  }
+  /**
+   * Over the rows on screen: a time is printed once, a date when it changes,
+   * and a tool's start and its finish right below it read as one strip.
+   */
+  function syncGutter(rows) {
+    let day = null;
+    let clock = null;
+    let above = null;
+    for (const [row, event] of rows) {
+      const at = new Date(event.at);
+      const today = at.toDateString();
+      const now = Math.floor(at.getTime() / 1000);
+      row.classList.toggle("is-new-day", today !== day);
+      row.classList.toggle("is-same-time", today === day && now === clock);
+      row.classList.toggle(
+        "is-pair-end",
+        event.kind === "tool-finish" &&
+          above?.kind === "tool-start" &&
+          above.tool === event.tool,
+      );
+      day = today;
+      clock = now;
+      above = event;
+    }
   }
   function renderSummary(meta, incomplete) {
     const summary = get("run-summary");
@@ -123,12 +192,13 @@ import {
     if (summary.dataset.signature !== signature) {
       const tags = make("div", undefined, "detail-tags");
       tags.append(
+        badge(...runOutcome(meta)),
         anchor("agents", { agent: meta.lane }, meta.lane),
         meta.task
           ? anchor("tasks", { task: meta.task }, meta.task, "mono")
           : make("span", "coordination", "mono"),
-        make("span", meta.harness, "badge tone-neutral"),
-        badge(...runOutcome(meta)),
+        make("span", meta.harness),
+        make("span", `started ${stamp(meta.startedAt)}`, "count"),
         make("span", runAftermath(meta), "count"),
       );
       // Evidence captured for this run's task (filtered gallery, with a count).
@@ -169,22 +239,23 @@ import {
   function applyFilter() {
     const list = get("run-events");
     const bySequence = new Map(events.map((event) => [event.sequence, event]));
-    let shown = 0;
+    const shown = [];
     for (const row of list.children) {
       const event = bySequence.get(Number(row.dataset.sequence));
       if (!event) continue;
       const visible = eventMatches(event, activeKinds, query);
       row.hidden = !visible;
-      if (visible) shown++;
+      if (visible) shown.push([row, event]);
     }
+    syncGutter(shown);
     const filtering = activeKinds.size > 0 || query.trim() !== "";
     text(
       get("run-filter-status"),
       !events.length
         ? ""
         : filtering
-          ? shown
-            ? `Showing ${shown} of ${events.length} loaded events`
+          ? shown.length
+            ? `Showing ${shown.length} of ${events.length} loaded events`
             : "No loaded events match this filter."
           : `${events.length} loaded events`,
     );
@@ -372,8 +443,12 @@ import {
     renderCompare();
   }
   const cell = (tag, value, className) => make(tag, String(value), className);
-  function table(caption, heads, rows) {
-    const node = make("table", undefined, "compare-table");
+  function table(caption, heads, rows, numeric = false) {
+    const node = make(
+      "table",
+      undefined,
+      `compare-table${numeric ? " is-numeric" : ""}`,
+    );
     node.append(make("caption", caption));
     const head = make("tr");
     for (const title of heads) {
@@ -458,6 +533,7 @@ import {
           sign(b.outputTokens - a.outputTokens),
         ],
       ],
+      true,
     );
     const kinds = table(
       "Events by type",
@@ -466,6 +542,7 @@ import {
         cells: [row.kind, row.a, row.b, sign(row.diff)],
         className: row.diff ? "is-different" : "",
       })),
+      true,
     );
     const aligned = table(
       "Events side by side, by position",
@@ -546,13 +623,10 @@ import {
     title.append(
       make("span", run.lane, "run-row-lane"),
       make("span", run.task ?? "coordination", "mono"),
+      startNode(run.startedAt),
     );
     const meta = make("span", undefined, "run-row-meta");
-    meta.append(
-      badge(...runOutcome(run)),
-      make("span", run.harness),
-      timeNode(run.startedAt),
-    );
+    meta.append(badge(...runOutcome(run)), make("span", run.harness));
     button.append(title, meta);
     button.addEventListener("focus", () => setTabRun(run.runId));
     button.addEventListener("click", (event) => {

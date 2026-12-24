@@ -5,254 +5,376 @@ const base = import.meta.env.BASE_URL;
 const REPO = "https://github.com/yorch/crewplane";
 const install =
   "curl -fsSL https://raw.githubusercontent.com/yorch/crewplane/main/install.sh | sh";
-const title = "Crewplane — local orchestration for coding agents";
+const title = "Crewplane: run several coding agents on one repository";
 const description =
-  "Run coding agents in isolated Git worktrees with tasks, review, budgets, supervision and a dashboard. One executable, local-first, harness-agnostic.";
+  "Runs Codex, Claude Code and OpenCode agents side by side, each task in its own Git worktree, within limits you set. One local executable for Linux and macOS.";
+const usage = `${base}docs/usage/`;
 
-const features = [
-  {
-    icon: "M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z",
-    title: "Isolated worktrees",
-    text: "Every task runs in its own Git worktree and branch. Writers get exclusive ownership of their scope, so agents never trample each other.",
-    wide: true,
-  },
-  {
-    icon: "M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5",
-    title: "Harness-agnostic",
-    text: "Codex, Claude Code, OpenCode and no-tools pi adapters. Capabilities and usage coverage are declared explicitly, never assumed.",
-  },
-  {
-    icon: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z",
-    title: "Controls that hold",
-    text: "Holds, run budgets and failed-run recovery cannot be bypassed. A stopped supervisor stays stopped.",
-  },
-  {
-    icon: "M4 5h16v11H9l-5 4z",
-    title: "Messages and review",
-    text: "Agents ask questions, answer, and hand off for review. Threads can be tied to a task and a commit.",
-    wide: true,
-  },
-  {
-    icon: "M3 12h4l3-8 4 16 3-8h4",
-    title: "Read-only dashboard",
-    text: "Tasks, agents, runs, relationships and system health, served on loopback only. Observing never launches an agent.",
-  },
-  {
-    icon: "M7 3h10l4 4v14H3V3zM7 3v6h10",
-    title: "One executable",
-    text: "A compiled binary with the Bun runtime and dashboard assets inside. No Node, Bun or package install to run it.",
-  },
+const facts = [
+  [
+    "Works with",
+    "Codex, Claude Code and OpenCode. Also pi, as a reviewer only.",
+  ],
+  ["Runs on", "Linux x86_64 and macOS arm64, as one executable."],
+  ["You need", "Git, and one of those tools installed and signed in."],
+  ["License", "MIT"],
+  [
+    "Maturity",
+    "Early. Tested with synthetic agents, not yet accepted against live providers.",
+  ],
 ];
+
+// `mark` is the dashboard's sign for the state: shape and word, then colour.
 const steps = [
+  {
+    mark: "wait",
+    state: "To do",
+    who: "You",
+    text: "Write a task card and commit it. A card names an owner and a goal, and can add allowed paths and dependencies. On its own it starts nothing.",
+    code: `# T1: Describe the project
+Owner: implementer
+Status: queued
+Goal: add a short project description to README.md`,
+    label: "tasks/T1.md",
+  },
+  {
+    mark: "wait",
+    state: "Assigned",
+    who: "Coordinator: you, or an agent with that role",
+    text: "Assign the card at an exact commit. The task must also be on the list of allowed tasks in your private configuration, which agents are not given.",
+    code: `crewplane agents assign --agent coordinator --task T1 \\
+  --owner implementer --ref HEAD --text "Do what the task card says"`,
+  },
+  {
+    mark: "half",
+    state: "In progress",
+    who: "Supervisor and implementer",
+    text: "The supervisor creates a branch and a worktree at that commit and starts the agent there. Tasks whose declared paths overlap run one after the other; others run at the same time, up to your limit.",
+    code: "crewplane start",
+  },
+  {
+    mark: "look",
+    state: "Needs an answer",
+    who: "Any agent, then you",
+    text: "An agent that cannot go on sends a question about the task to the coordinator or to another agent, or stops and waits for you to approve or deny. The dashboard shows the question and the full command that answers it.",
+  },
+  {
+    mark: "half",
+    state: "Awaiting review",
+    who: "Implementer, then a reviewer if you want one",
+    text: "The agent commits and reports the task as ready. That commit is now frozen. A review request names the exact commit, and findings go back to the agent that wrote it.",
+    code: `branch=$(git branch --list 'headless/implementer-T1-*' \\
+  --format='%(refname:short)')
+git diff HEAD..."$branch"`,
+  },
+  {
+    mark: "done",
+    state: "Completed",
+    who: "You",
+    text: "Merge the branch yourself, then record it. Crewplane checks that the work really is in your branch before it marks the task as done.",
+    code: `git merge --ff-only "$branch"
+crewplane agents accept --agent coordinator --task T1 \\
+  --commit HEAD --text "Reviewed the diff"`,
+  },
+];
+
+const rules = [
   [
-    "Write task cards",
-    "Commit a card per task: owner, goal, allowed paths, dependencies.",
+    "It does not merge.",
+    "Finished work stays on its own branch. Accepting a task only checks and records a merge that you made.",
+    "",
   ],
   [
-    "Approve explicitly",
-    "The coordinator scopes, assigns against a base commit and schedules. Reading a plan never grants authority.",
+    "It does not start work because a plan says so.",
+    "A task runs only with a committed card, an assignment at a commit and its ID on your allowed list.",
+    "",
   ],
   [
-    "Supervise",
-    "Agents run in parallel under budgets and holds, each in a private worktree.",
+    "Two tasks do not share a checkout.",
+    "Each implementation task has its own branch and worktree, and overlapping declared paths are never worked on together.",
+    "Paths are a rule for scheduling, not a sandbox, and work without declared paths is not checked for overlap. Agents run as your user, with the permissions of their own tool.",
   ],
   [
-    "Review and integrate",
-    "Reviewers answer on the thread. You decide what lands.",
+    "It does not raise a limit.",
+    "You set runs per hour, minutes per run and how many agents run at once (four at most). A setting for one agent can only be stricter.",
+    "These limit runs and time, not money. Only Claude Code takes a cost cap, and it applies to each run.",
+  ],
+  [
+    "It does not hide a failure by trying again.",
+    "A failed run pauses the agent until you give an explicit retry. Resuming an agent does not clear its failure.",
+    "",
+  ],
+  [
+    "Stopped stays stopped.",
+    "Only `crewplane start` starts the supervisor. The separate watchdog reports a dead or stalled one and cannot restart it.",
+    "",
+  ],
+  [
+    "A crash does not start a second copy of an agent.",
+    "The outcome of a run is saved before its process is released. After a crash, a run that may still be alive blocks its replacement.",
+    "On macOS, a process that an agent moved out of its group cannot be found automatically.",
+  ],
+  [
+    "Run history holds no secrets.",
+    "It leaves out secrets, raw reasoning and sensitive provider payloads. A count that a tool does not report is shown as unknown, not as zero.",
+    "The error output of a failed run is kept in a private file for 7 days and may contain secrets.",
+  ],
+  [
+    "The dashboard stays on your machine.",
+    "It listens on 127.0.0.1 only, checks Host and Origin, and needs a session token that changes at each launch. It is read-only unless you start it with `--controls true`.",
+    "",
   ],
 ];
-const guarantees = [
-  "Nothing runs until a task card is committed, scoped and approved.",
-  "Completion is persisted before process ownership is released.",
-  "Telemetry never stores secrets, raw reasoning or sensitive provider payloads.",
-  "No automatic merge, budget increase, provider login or legacy-state adoption.",
-  "Missing usage dimensions are reported as unknown, never as zero.",
-  "Local-first: the dashboard binds to 127.0.0.1 with Host and Origin checks.",
+
+const harnesses = [
+  [
+    "Codex",
+    "Any role",
+    "Result checked against a schema. Sessions can be resumed.",
+    "Tested with synthetic events only.",
+  ],
+  [
+    "Claude Code",
+    "Any role",
+    "Result checked against a schema. Sessions can be resumed. Can cap the cost of each run.",
+    "Needs an explicit model and permission mode; bypassing permissions is not available. Protocol checked with CLI 2.1.319.",
+  ],
+  [
+    "OpenCode",
+    "Any role",
+    "Sessions are resumed where OpenCode still has them.",
+    "The result format is requested in the prompt, not enforced. Does not report which model ran. Automatic approval is off unless you turn it on. Protocol checked with CLI 2.2.5.",
+  ],
+  [
+    "pi",
+    "Reviewer only",
+    "Gets the task card and your instructions in its prompt, and gives you its findings to pass on.",
+    "Runs without tools, so it cannot open files or inspect a commit.",
+  ],
 ];
-const shots = [
+
+const missing = [
   [
-    "overview",
-    "Overview",
-    "What needs attention now, and how the crew is doing.",
+    "Live provider acceptance",
+    "The adapters are tested with synthetic events and real processes, not with paid model calls. Try it on a repository you can throw away first.",
   ],
-  ["tasks", "Tasks", "Board or list, filters, and a drill-down per task."],
   [
-    "agents",
-    "Agents",
-    "Configured versus observed model, harness and process.",
+    "Signed releases",
+    "Signing is implemented but no public key is listed yet, so downloads are checked by SHA-256 only. Binaries are not notarized.",
   ],
-  ["messages", "Messages", "Open questions and full thread context."],
+  ["Windows", "Not supported. Alpine and other musl systems are not verified."],
+  [
+    "Several projects in one view",
+    "One supervisor and one dashboard serve one project.",
+  ],
+  [
+    "Billing totals",
+    "Token and cost figures are what each tool reports, not an invoice.",
+  ],
 ];
-const status = [
-  [
-    "Codex harness adapter",
-    "Extracted; covered with synthetic native events",
-    "ok",
-  ],
-  [
-    "pi harness adapter (no-tools)",
-    "Extracted; covered with synthetic native events",
-    "ok",
-  ],
-  [
-    "Claude Code and OpenCode adapters",
-    "Delivered; synthetic streams and lifecycle fixtures",
-    "ok",
-  ],
-  [
-    "Dashboard, supervisor, watchdog",
-    "Verified locally and in hosted CI",
-    "ok",
-  ],
-  [
-    "Linux and macOS binaries",
-    "Published per tagged release with checksums",
-    "ok",
-  ],
-  [
-    "Real provider acceptance",
-    "Separate from extraction; not yet recorded",
-    "todo",
-  ],
-  ["Auto-update", "Delivered for published release binaries", "ok"],
-  [
-    "Release signing",
-    "Implemented, not enabled: no public key is listed yet",
-    "todo",
-  ],
-  ["Windows", "Not supported", "todo"],
+const themes = [
+  ["overview-instrument", "Instrument"],
+  ["overview-amber", "Amber"],
+  ["overview-paper", "Paper"],
 ];
+const shots = (name: string) =>
+  ["light", "dark"].map((theme) => ({
+    theme,
+    wide: `${base}shots/${name}${theme === "dark" ? "-dark" : ""}.webp`,
+    phone: `${base}shots/mobile-${name}${theme === "dark" ? "-dark" : ""}.webp`,
+  }));
 ---
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/commit-mono-700.woff2`} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href={`${base}fonts/spline-sans-400.woff2`} />
     <link rel="canonical" href="https://yorch.github.io/crewplane/" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://yorch.github.io/crewplane/" />
     <meta property="og:image" content="https://yorch.github.io/crewplane/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Crewplane. Run several coding agents on one repository, one branch per task." />
     <meta name="twitter:card" content="summary_large_image" />
     <script is:inline>
       try {
         const t = localStorage.getItem("starlight-theme");
-        const dark = t ? t === "dark" : !matchMedia("(prefers-color-scheme: light)").matches;
-        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
       } catch {}
     </script>
   </head>
   <body>
-    <header class="nav">
-      <a class="brand" href={base}><img src={`${base}favicon.svg`} alt="" width="26" height="26" />Crewplane</a>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <a class="brand" href={base}>
+        <svg viewBox="0 0 22 22" width="26" height="26" aria-hidden="true" fill="currentColor"><rect x="1" y="3" width="15" height="4" /><rect class="strip-lead" x="6" y="9" width="15" height="4" /><rect x="1" y="15" width="15" height="4" /></svg>
+        Crewplane
+      </a>
       <nav aria-label="Main">
-        <a href="#features">Features</a>
-        <a href="#how">How it works</a>
-        <a href="#status">Status</a>
-        <a href={`${base}docs/usage/`}>Docs</a>
+        <a class="in-page" href="#how">How it works</a>
+        <a class="in-page" href="#rules">What it refuses</a>
+        <a class="in-page" href="#harnesses">Harnesses</a>
+        <a href={usage}>Docs</a>
         <a href={REPO} rel="noopener">GitHub</a>
-        <button id="theme" type="button" aria-label="Toggle color theme"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+        <button id="theme" type="button"><span class="to-dark">Dark<span class="word"> theme</span></span><span class="to-light">Light<span class="word"> theme</span></span></button>
       </nav>
     </header>
 
-    <main>
-      <section class="hero">
-        <p class="eyebrow">Open source · MIT · macOS &amp; Linux</p>
-        <h1>Run a crew of coding agents.<br /><span class="grad">Keep your hands on the controls.</span></h1>
-        <p class="lede">Crewplane orchestrates coding agents across harnesses: tasks, isolated worktrees, messages, review, supervision and a dashboard, in one local executable.</p>
-        <div class="install">
-          <code id="cmd"><span class="prompt">$</span> {install}</code>
-          <button id="copy" type="button" data-text={install}>Copy</button>
+    <main id="main">
+      <section class="lead">
+        <div class="statement">
+          <h1>Run several coding agents on one repository, one branch per task.</h1>
+          <p>Crewplane starts the agents you already use, gives each task its own Git worktree, keeps to the limits you set and tells you when an agent needs an answer. You review the result and merge it yourself.</p>
         </div>
-        <div class="cta">
-          <a class="btn primary" href={`${base}docs/usage/`}>Get started</a>
-          <a class="btn" href={REPO} rel="noopener">View on GitHub</a>
+        <div class="facts frame">
+          <h2 class="frame-title">At a glance</h2>
+          <dl>
+            {facts.map(([k, v]) => (<div><dt>{k}</dt><dd>{v}</dd></div>))}
+          </dl>
         </div>
-      </section>
-
-      <section class="demo" aria-label="Terminal demo">
-        <div class="window">
-          <div class="bar"><i></i><i></i><i></i><span>crewplane — acme-api</span></div>
-          <div id="player" data-src={`${base}demo.cast`}></div>
-        </div>
-        <p class="caption">A real recording of the compiled binary supervising two agents. The agents are the repository's synthetic test harness, so no provider is called. Git's internal ref-probe messages are omitted.</p>
-      </section>
-
-      <section id="features" class="section">
-        <h2>Orchestration you can reason about</h2>
-        <p class="sub">Policy lives in the core and is independent of any harness, storage backend or UI.</p>
-        <div class="bento">
-          {features.map((f) => (
-            <article class:list={["card", { wide: f.wide }]}>
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={f.icon} /></svg>
-              <h3>{f.title}</h3>
-              <p>{f.text}</p>
-            </article>
-          ))}
+        <div class="get frame">
+          <h2 class="frame-title">Install</h2>
+          <div class="command">
+            <code tabindex="0" role="group" aria-label="Install command">{install}</code>
+            <button type="button" data-copy={install}>Copy</button>
+          </div>
+          <p>Installs to <code>~/.local/bin</code> after checking the published SHA-256. Never uses sudo. <a href={`${REPO}/blob/main/install.sh`} rel="noopener">Read the script</a> or go to the <a href={`${usage}#quick-start`}>quick start</a>.</p>
         </div>
       </section>
 
-      <section id="how" class="section">
-        <h2>From task card to reviewed commit</h2>
-        <ol class="steps">
-          {steps.map(([t, d], i) => (<li><span class="num">{i + 1}</span><h3>{t}</h3><p>{d}</p></li>))}
-        </ol>
-      </section>
+      <figure class="screen">
+        {shots("overview").map((s) => (
+          <picture class={`only-${s.theme}`}>
+            <source media="(max-width: 640px)" srcset={s.phone} width="780" height="1688" />
+            <img src={s.wide} width="2880" height="1800" loading="lazy" alt="Crewplane dashboard, overview: an agent's request waiting for approval or denial, and below it the tasks and questions that need attention." />
+          </picture>
+        ))}
+        <figcaption>The dashboard, showing an invented project. The overview lists what needs you, most urgent first.</figcaption>
+      </figure>
 
-      <section id="dashboard" class="section">
-        <h2>See the whole crew at a glance</h2>
-        <p class="sub">A read-only cockpit on loopback. Screenshots below are the real dashboard from the demo project.</p>
-        <div class="tabs" role="tablist" aria-label="Dashboard views">
-          {shots.map(([id, label], i) => (<button role="tab" type="button" id={`tab-${id}`} aria-controls={`pane-${id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} data-shot={id}>{label}</button>))}
+      <section id="how" class="part">
+        <h2>How one task goes through</h2>
+        <div class="body">
+          <p class="intro">The states are the ones you see on the dashboard. The commands are those of the quick start, for a task called T1.</p>
+          <ol class="strips">
+            {steps.map((s) => (
+              <li>
+                <p class={`state ${s.mark}`}><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                  {s.mark === "wait" && <circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" stroke-width="2" />}
+                  {s.mark === "half" && <><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor" /></>}
+                  {s.mark === "look" && <path d="M6 .4 11.6 6 6 11.6.4 6z" fill="currentColor" />}
+                  {s.mark === "done" && <circle cx="6" cy="6" r="5" fill="currentColor" />}
+                </svg>{s.state}</p>
+                <div class="what">
+                  <p class="who">{s.who}</p>
+                  <p>{s.text}</p>
+                  {s.code && <pre tabindex="0" role="group" aria-label={s.label ?? `Commands for: ${s.state}`}><code>{s.code}</code></pre>}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <figure class="recording">
+            <div id="player" data-src={`${base}demo.cast`}></div>
+            <figcaption>The compiled program running two tasks, recorded. The agents are the repository's test harness, so no model is called. Git's internal messages about missing refs are left out.</figcaption>
+          </figure>
         </div>
-        <figure class="shot">
-          {shots.map(([id, label, text], i) => (
-            <div class="pane" role="tabpanel" id={`pane-${id}`} aria-labelledby={`tab-${id}`} tabindex="0" data-pane={id} hidden={i !== 0}>
-              <img src={`${base}shots/${id}.png`} alt={`${label} view of the Crewplane dashboard`} width="2880" height="1800" loading={i === 0 ? "eager" : "lazy"} />
-              <figcaption>{text}</figcaption>
-            </div>
-          ))}
-        </figure>
       </section>
 
-      <section class="section split">
-        <div>
-          <h2>Safe by construction</h2>
-          <p class="sub">Autonomy is opt-in at every step. These are enforced behaviors, not conventions.</p>
+      <section id="rules" class="part">
+        <h2>What it refuses to do, and how</h2>
+        <div class="body">
+          <table role="table" class="rules">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Rule</th><th role="columnheader" scope="col">How it is kept</th><th role="columnheader" scope="col">Where it ends</th></tr></thead>
+            <tbody role="rowgroup">
+              {rules.map(([rule, how, limit]) => (
+                <tr role="row"><th role="rowheader" scope="row">{rule}</th><td role="cell">{how?.split("`").map((part, i) => (i % 2 ? <code>{part}</code> : part))}</td><td role="cell" class:list={["limit", { none: !limit }]}>{limit}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        <ul class="checks">
-          {guarantees.map((g) => (<li>{g}</li>))}
-        </ul>
       </section>
 
-      <section id="status" class="section">
-        <h2>Honest status</h2>
-        <p class="sub">Crewplane is early. Here is what is delivered and what is not. Details in <a href={`${base}docs/status/`}>validation status</a>.</p>
-        <ul class="status">
-          {status.map(([name, note, kind]) => (
-            <li><span class:list={["dot", kind]} aria-label={kind === "ok" ? "Delivered" : "Not yet"}></span><strong>{name}</strong><span>{note}</span></li>
-          ))}
-        </ul>
-      </section>
-
-      <section class="final">
-        <h2>Try it on a throwaway repo</h2>
-        <div class="install">
-          <code><span class="prompt">$</span> {install}</code>
-          <button type="button" class="copy" data-text={install}>Copy</button>
+      <section id="harnesses" class="part">
+        <h2>Supported harnesses</h2>
+        <div class="body">
+          <p class="intro">A harness is the command-line tool that runs the model. You can give each agent a different one. Crewplane does not install them or sign in for you.</p>
+          <table role="table" class="harnesses">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Harness</th><th role="columnheader" scope="col">Can be</th><th role="columnheader" scope="col">What works</th><th role="columnheader" scope="col">Limits</th></tr></thead>
+            <tbody role="rowgroup">
+              {harnesses.map(([name, role, works, limits]) => (
+                <tr role="row"><th role="rowheader" scope="row">{name}</th><td role="cell">{role}</td><td role="cell">{works}</td><td role="cell" class="limit">{limits}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        <div class="cta"><a class="btn primary" href={`${base}docs/usage/`}>Read the operating guide</a></div>
+      </section>
+
+      <section id="dashboard" class="part">
+        <h2>The dashboard</h2>
+        <div class="body">
+          <p class="intro">Run <code>crewplane dashboard</code> in a second terminal. Looking at it never starts an agent. Each task opens to its goal, last report, commit, messages, runs and dependencies. Other views cover agents, run history, screenshots kept as evidence, reported usage and every control command with its outcome. The <a href={`${base}docs/dashboard/`}>dashboard notes</a> describe them all.</p>
+          <figure class="screen detail">
+            {shots("task-detail").map((s) => (
+              <img class={`only-${s.theme}`} src={s.wide} width="2880" height="1800" loading="lazy" alt="Crewplane dashboard, tasks: a board of tasks by state, with the details of one task open beside it." />
+            ))}
+            <figcaption>One task open beside the board. <a class="only-light" href={`${base}shots/task-detail.webp`}>Open full size</a><a class="only-dark" href={`${base}shots/task-detail-dark.webp`}>Open full size</a></figcaption>
+          </figure>
+          <p>It comes in four themes, each in light and dark. The pictures above show the first, Crewplane. These are the others; switch at any time in Preferences.</p>
+          <div class="looks">
+            {themes.map(([file, name]) => (
+              <figure class="screen">
+                <a href={`${base}shots/${file}.webp`}><img src={`${base}shots/${file}.webp`} width="2880" height="1800" loading="lazy" alt={`The dashboard overview in the ${name} theme. Opens full size.`} /></a>
+                <figcaption>{name}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="status" class="part">
+        <h2>What is not there yet</h2>
+        <div class="body">
+          <dl class="missing">
+            {missing.map(([k, v]) => (<div><dt>{k}</dt><dd>{v}</dd></div>))}
+          </dl>
+          <p>The <a href={`${base}docs/status/`}>validation status</a> says what was tested, how, and what was not.</p>
+        </div>
+      </section>
+
+      <section id="start" class="part">
+        <h2>Start</h2>
+        <div class="body">
+          <p class="intro">After installing, run these in a Git repository. The <a href={`${usage}#quick-start`}>quick start</a> adds the first task and takes it through to the merge.</p>
+          <pre tabindex="0" role="group" aria-label="First commands"><code>{`crewplane init        # adds crewplane.json and tasks/
+crewplane setup       # asks for the harness, allowed tasks and limits
+crewplane doctor      # checks the configuration and names what is missing
+crewplane start       # runs the supervisor in this terminal
+crewplane dashboard   # in a second terminal; prints the address
+crewplane stop        # lets current runs finish, then stops`}</code></pre>
+          <p>Released binaries look for a newer version at most once a day and replace themselves after checking it, never while a supervisor is known to be running. Set <code>CREWPLANE_NO_AUTO_UPDATE=1</code> to turn that off.</p>
+        </div>
       </section>
     </main>
 
     <footer>
-      <span>© Crewplane contributors · MIT License</span>
-      <span><a href={REPO} rel="noopener">GitHub</a> · <a href={`${REPO}/releases`} rel="noopener">Releases</a> · <a href={`${base}docs/architecture/`}>Architecture</a></span>
+      <p>Crewplane contributors, MIT license</p>
+      <nav class="foot-links" aria-label="Footer">
+        <a href={usage}>Operating guide</a>
+        <a href={`${base}docs/architecture/`}>Architecture</a>
+        <a href={`${REPO}/releases`} rel="noopener">Releases</a>
+        <a href={REPO} rel="noopener">Source</a>
+      </nav>
     </footer>
+    <div id="announce" class="visually-hidden" role="status"></div>
 
     <script>
       import * as AsciinemaPlayer from "asciinema-player";
@@ -260,50 +382,39 @@ const status = [
 
       const player = document.getElementById("player");
       if (player) {
-        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // The player measures its columns once, so the font has to be there first.
+        await document.fonts.load('13px "Commit Mono"').catch(() => {});
         // Fitted to a phone, 104 columns would be too small to read: scroll instead.
         const narrow = matchMedia("(max-width: 700px)").matches;
         AsciinemaPlayer.create(player.dataset.src as string, player, {
-          cols: 104, rows: 30, fit: narrow ? false : "width", theme: "dracula", idleTimeLimit: 1.5,
-          autoPlay: !still, loop: !still, preload: true, terminalFontSize: narrow ? "11px" : "13px",
-          poster: "npt:0:12",
+          cols: 104, rows: 30, fit: narrow ? false : "width", theme: "crewplane", idleTimeLimit: 1.5,
+          preload: true, terminalFontSize: narrow ? "11px" : "13px", poster: "npt:0:29",
+          terminalFontFamily: '"Commit Mono", ui-monospace, Menlo, Consolas, monospace',
         });
       }
 
-      for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-text]")) {
+      const announce = document.getElementById("announce");
+      for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
         b.addEventListener("click", async () => {
-          try { await navigator.clipboard.writeText(b.dataset.text ?? ""); b.textContent = "Copied"; }
-          catch { b.textContent = "Press ⌘C"; }
-          setTimeout(() => { b.textContent = "Copy"; }, 1600);
+          let done = true;
+          try { await navigator.clipboard.writeText(b.dataset.copy ?? ""); }
+          catch {
+            // No clipboard access: select the command so the usual shortcut works.
+            done = false;
+            const code = b.previousElementSibling;
+            if (code) getSelection()?.selectAllChildren(code);
+          }
+          b.textContent = done ? "Copied" : "Selected";
+          if (announce) announce.textContent = done ? "Command copied" : "Could not copy. The command is selected.";
+          setTimeout(() => { b.textContent = "Copy"; if (announce) announce.textContent = ""; }, 2000);
         });
       }
-
-      const tabs = document.querySelectorAll<HTMLButtonElement>("[data-shot]");
-      // Tabs pattern: one tab stop, arrows/Home/End move and activate.
-      const select = (t: HTMLButtonElement) => {
-        for (const o of tabs) {
-          o.setAttribute("aria-selected", String(o === t));
-          o.tabIndex = o === t ? 0 : -1;
-        }
-        for (const p of document.querySelectorAll<HTMLElement>("[data-pane]")) p.hidden = p.dataset.pane !== t.dataset.shot;
-      };
-      tabs.forEach((t, i) => {
-        t.addEventListener("click", () => select(t));
-        t.addEventListener("keydown", (e) => {
-          const keys: Record<string, number> = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 };
-          const to = keys[e.key];
-          if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
-          e.preventDefault();
-          const next = tabs[(to + tabs.length) % tabs.length];
-          if (!next) return;
-          select(next);
-          next.focus();
-        });
-      });
 
       document.getElementById("theme")?.addEventListener("click", () => {
-        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-        document.documentElement.dataset.theme = next;
+        const root = document.documentElement;
+        const now = root.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        const next = now === "dark" ? "light" : "dark";
+        root.dataset.theme = next;
         try { localStorage.setItem("starlight-theme", next); } catch {}
       });
     </script>

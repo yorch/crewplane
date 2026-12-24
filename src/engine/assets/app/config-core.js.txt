@@ -42,6 +42,11 @@ export const COMMANDS = {
     label: "Start the supervisor",
     why: "Runs until you stop it. It starts agents on the tasks assigned to them.",
   },
+  monitor: {
+    command: "crewplane monitor",
+    label: "Start the watcher",
+    why: "Reports open questions and stalled work while it runs. It starts no agents.",
+  },
   doctor: {
     command: "crewplane doctor",
     label: "Check the setup",
@@ -87,7 +92,7 @@ const STATES = {
     tone: "success",
     label: "Configured and valid",
     headline: "The installed configuration is valid.",
-    text: "The configuration passes validation. Binary checks below are stat-only: no harness program has been run.",
+    text: "The configuration passes validation. Harness programs were only looked up on disk, never run.",
   },
 };
 

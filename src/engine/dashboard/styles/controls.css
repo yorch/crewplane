@@ -1,0 +1,315 @@
+/* A link styled like the buttons beside it (Close, Download file). */
+a.control-button {
+  padding: 5px 14px;
+}
+/* What is confirmed in a dialog is worth a large target on any pointer. */
+.control-dialog .control-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.control-button.primary {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+.control-button.primary:hover:not(:disabled) {
+  background: var(--accent-solid-hover);
+}
+/* The one button that a person is being waited for. */
+.decision .control-button.primary {
+  border-color: var(--call-solid);
+  background: var(--call-solid);
+  color: var(--on-call);
+}
+.decision .control-button.primary:hover:not(:disabled) {
+  background: var(--call-solid-hover);
+}
+.control-button.danger {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+.control-button.danger:hover:not(:disabled) {
+  background: var(--tone-danger-bg);
+}
+.control-dialog-actions .control-button.danger {
+  background: var(--danger-solid);
+  color: var(--on-accent);
+}
+.control-dialog-actions .control-button.danger:hover:not(:disabled) {
+  background: var(--danger-solid);
+  text-decoration: underline;
+}
+.instance-hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.instance-hold-text {
+  flex: 1 1 100%;
+  font-weight: 700;
+}
+.instance-hold-command {
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The command area: what a command acts on, then the commands, ruled per row. */
+.control-tasks li.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+.control-task {
+  overflow-wrap: anywhere;
+}
+.control-actions button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* A waiting decision is the one framed thing on the page. */
+.decision-block {
+  margin-bottom: 16px;
+  padding: 0 14px 12px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--radius);
+}
+.decision-block > :is(h2, h3) {
+  color: var(--warn-text);
+  font-size: 12px;
+}
+.decision {
+  display: grid;
+  justify-items: start;
+}
+.decision + .decision {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+}
+.decision > * {
+  max-width: 100%;
+}
+.decision-title {
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.decision-task {
+  overflow-wrap: anywhere;
+}
+.decision > .control-actions {
+  margin-top: 4px;
+}
+.decision > .command-line {
+  width: 100%;
+}
+.agent-request {
+  min-width: 0;
+  margin: 10px 0;
+}
+.agent-request-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-request-text {
+  max-width: 80ch;
+  max-height: 14rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* A box that scrolls inside a page that scrolls hides its own end on a phone,
+   where no scrollbar shows: let the request take the room it needs. */
+@media (max-width: 860px), (pointer: coarse) {
+  .agent-request-text {
+    max-height: none;
+  }
+}
+.control-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  overflow: auto;
+}
+.control-dialog::backdrop {
+  background: var(--backdrop);
+}
+.control-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.control-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 16px;
+  margin: 12px 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+  font-size: 12px;
+}
+.control-facts dt {
+  color: var(--muted);
+}
+.control-facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.control-field {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+.control-field textarea {
+  width: 100%;
+  min-height: 88px;
+  padding: 8px 10px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.control-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+}
+.control-check input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+.control-dialog [aria-invalid="true"] {
+  border-color: var(--danger-text);
+  outline: 2px solid var(--danger-text);
+}
+.control-note-count.is-over {
+  color: var(--danger-text);
+  font-weight: 700;
+}
+.control-error {
+  margin: 8px 0;
+  color: var(--danger-text);
+  font-weight: 700;
+}
+.control-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.control-feedback {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--keybar-height) + 12px);
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.control-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 4px 16px var(--shadow-pop);
+}
+.control-item[data-outcome="applied"] {
+  border-color: var(--success-edge);
+}
+.control-item[data-outcome="stale"],
+.control-item[data-outcome="refused"],
+.control-item[data-outcome="invalid"] {
+  border-color: var(--danger-edge);
+}
+.control-item-text {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+/* On a phone the page behind must stay readable. */
+@media (max-width: 720px) {
+  .control-feedback {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    max-height: 30vh;
+  }
+  .control-item {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+}
+@media (forced-colors: active) {
+  .control-dialog,
+  .control-item,
+  .decision-block {
+    border: 2px solid CanvasText;
+  }
+  .control-button {
+    border: 2px solid ButtonText;
+  }
+  .control-button.primary,
+  .control-dialog-actions .control-button.danger {
+    background: ButtonFace;
+    color: ButtonText;
+    forced-color-adjust: auto;
+  }
+  .control-item[data-outcome] {
+    border-left: 8px solid CanvasText;
+  }
+  .control-dialog [aria-invalid="true"] {
+    outline: 3px solid Highlight;
+  }
+}
+/* Standing alone it is a panel, with its title in the edge. */
+.message-list > .decision-block {
+  margin-top: 10px;
+}
+.message-list > .decision-block > h2 {
+  width: fit-content;
+  margin: -11px 0 6px -6px;
+  padding: 0 6px;
+  background: var(--bg);
+  font-size: 13px;
+}
+/* The pane beside it starts level with its edge. */
+.split:has(.message-list > .decision-block) > .detail-pane {
+  margin-top: 10px;
+}

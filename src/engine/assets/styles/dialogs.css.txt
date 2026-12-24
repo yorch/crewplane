@@ -1,0 +1,367 @@
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+}
+/* Modal dialogs: the only surface that floats, and the only one with a shadow. */
+.modal {
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 12px 40px var(--shadow-pop);
+  color: var(--text);
+  overflow: hidden;
+}
+.modal[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.modal::backdrop {
+  background: var(--backdrop);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 8px 6px 20px;
+}
+.modal-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.modal-title:focus:not(:focus-visible) {
+  outline: none;
+}
+.modal-close {
+  color: var(--text);
+}
+.modal-body {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+  padding: 4px 20px 20px;
+  overflow: auto;
+}
+
+/* Command palette: a line to type on, one row per result, the keys below. */
+.palette {
+  width: min(680px, calc(100vw - 24px));
+  margin-top: 10vh;
+}
+.palette .modal-head {
+  display: none;
+}
+.palette[open] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.palette .modal-body {
+  padding: 0;
+  overflow: hidden;
+}
+.palette-box {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.palette-input {
+  min-height: 52px;
+  padding: 8px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  border-radius: 0;
+  background: transparent;
+  font-size: 18px;
+}
+/* It is the only field and always has the caret; the ink rule marks it. */
+.palette-input:focus-visible {
+  outline: none;
+}
+.palette-list {
+  max-height: min(56vh, 460px);
+  padding: 6px 0;
+  overflow-y: auto;
+}
+.palette-list:empty {
+  display: none;
+}
+.palette-option {
+  display: grid;
+  grid-template-columns: 76px minmax(0, auto) minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: baseline;
+  padding: 6px 20px;
+  cursor: pointer;
+}
+.palette-option:hover {
+  background: var(--surface-2);
+}
+.palette-option.is-active {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+.palette-kind,
+.palette-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+.palette-option.is-active :is(.palette-kind, .palette-sub) {
+  color: inherit;
+}
+/* Kept in the tree for a screen reader, which hears one option at a time. */
+.is-same-kind:not(.is-active) .palette-kind {
+  opacity: 0;
+}
+.palette-option:not(.is-same-kind, :first-child) {
+  margin-top: 6px;
+}
+.palette-title {
+  unicode-bidi: isolate;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.palette-sub {
+  unicode-bidi: isolate;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.palette-hint {
+  display: flex;
+  gap: 14px;
+}
+
+/* Shortcuts and preferences: one ruled list, the control at the right. */
+.shortcut-group h3,
+.pref-group legend {
+  width: 100%;
+  padding: 0 0 5px;
+  border-bottom: 1px solid var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.shortcut-group h3 .count {
+  font-weight: 400;
+}
+.shortcut-list > div,
+.pref-row {
+  border-bottom: 1px solid var(--border);
+}
+.shortcut-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+.shortcut-list dt {
+  order: 1;
+}
+.keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.keys-then {
+  color: var(--muted);
+  font-size: 11px;
+}
+.pref-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 0;
+}
+.pref-check {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.pref-row .note {
+  grid-column: 1 / -1;
+  max-width: 56ch;
+  margin-top: 1px;
+}
+.pref-row .note:empty {
+  display: none;
+}
+/* A theme is chosen by looking at it: name, sample, one line about it. */
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 0;
+}
+.theme-card {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.theme-card:hover {
+  border-color: var(--input-border);
+}
+.theme-card:has(:checked) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.theme-card:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* The whole card is the target, so the native circle covers it unseen. */
+.theme-card input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.theme-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg);
+  color: var(--text);
+}
+.theme-sample-text {
+  flex: 1;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+}
+.theme-sample-mark {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-strong);
+}
+.theme-sample-mark.is-success {
+  background: var(--success-edge);
+}
+.theme-sample-mark.is-warning {
+  background: var(--warn-edge);
+}
+.theme-sample-mark.is-danger {
+  background: var(--danger-edge);
+}
+.theme-card-words {
+  display: grid;
+  padding: 5px 10px 6px;
+  border-top: 1px solid var(--border);
+}
+.theme-card:has(:checked) .theme-name {
+  font-weight: 700;
+}
+.pref-radios {
+  display: flex;
+  gap: 16px;
+}
+.pref-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+:is(.pref-check, .pref-radio) input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent-solid);
+}
+@media (pointer: coarse) {
+  /* No Escape key here, so the palette shows its Close button instead of keys. */
+  .palette .modal-head {
+    display: flex;
+  }
+  .palette[open] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .palette-hint {
+    display: none;
+  }
+  :is(.pref-check, .pref-radio) input {
+    width: 22px;
+    height: 22px;
+  }
+}
+@media (max-width: 540px) {
+  .palette {
+    margin-top: 12px;
+  }
+  .palette-input {
+    padding-inline: 14px;
+  }
+  .palette-option {
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-content: center;
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+  .palette-sub {
+    grid-column: 2;
+    text-align: left;
+  }
+  .palette-foot {
+    padding-inline: 14px;
+  }
+  .modal-head {
+    padding-left: 14px;
+  }
+  .modal-body {
+    padding-inline: 14px;
+  }
+}
+@media (forced-colors: active) {
+  .theme-card:has(:checked) {
+    outline-color: Highlight;
+  }
+  .palette-option.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .modal,
+  kbd {
+    border: 1px solid CanvasText;
+  }
+}

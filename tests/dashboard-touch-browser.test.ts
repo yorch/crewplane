@@ -735,14 +735,14 @@ it("taps a task card's owner link to the agent and the rest of the card to the t
     ).toBe("builder");
     await go(page, `#/tasks?layout=${layout}`);
     await card.waitFor();
-    // The card body (a goal paragraph with no link of its own) opens the task.
+    // The card body (its line of text, with no link of its own) opens the task.
     // (a real touch at its centre: the stretched link intercepts it by design,
     // which Playwright's own actionability check would refuse).
     const goal = await page.evaluate(() => {
       const node = document.querySelector(
-        '.card[data-task-id="CP-101"] .card-goal',
+        '.card[data-task-id="CP-101"] .card-now',
       );
-      if (!node) throw new Error("the card goal is not rendered");
+      if (!node) throw new Error("the card text is not rendered");
       node.scrollIntoView({ block: "center" });
       const rect = node.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };

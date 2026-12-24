@@ -1,0 +1,151 @@
+/* Control log: one line per command that did its work, more for one that did not. */
+#view-audit .field {
+  white-space: nowrap;
+}
+.audit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-bottom: 8px;
+}
+.audit-summary .legend-link {
+  gap: 6px;
+}
+.audit-table td:not([data-label="Target"], [data-label="Reason"]) {
+  white-space: nowrap;
+}
+.audit-table td[data-label="Command"] {
+  font-weight: 700;
+}
+/* The tint reaches past the text on both sides, so that no word touches it. */
+.audit-table tr.is-attention {
+  --tint: var(--danger-row);
+  background: var(--tint);
+}
+.audit-table tr.is-attention:has(.tone-warning) {
+  --tint: var(--warn-soft-bg);
+}
+.audit-table tr.is-attention:not(.is-selected) td:first-child {
+  box-shadow: -8px 0 0 var(--tint);
+}
+.audit-table tr.is-attention:not(.is-selected) td:last-child {
+  box-shadow: 8px 0 0 var(--tint);
+}
+.audit-table .target-cell > .count {
+  white-space: nowrap;
+}
+.target-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-width: 0;
+}
+/* The open details say it in full; here it would be one word per line. */
+.split.has-detail .audit-table .reason-text {
+  display: none;
+}
+/* What a decision was about is read in its details, one click from the command. */
+.audit-table td[data-label="Command"] .cross-link {
+  font-weight: 400;
+}
+.split.has-detail .audit-table td[data-label="Command"] .cross-link {
+  white-space: normal;
+}
+.target-name {
+  overflow-wrap: anywhere;
+}
+.reason-code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.audit-answer {
+  margin: 6px 0 14px;
+  overflow-wrap: anywhere;
+}
+.audit-answer.tone-danger {
+  color: var(--tone-danger-text);
+  font-weight: 700;
+}
+.audit-answer.tone-warning {
+  color: var(--tone-warning-text);
+  font-weight: 700;
+}
+@media (min-width: 721px) {
+  /* The open command's pane gives its reason and who sent it. */
+  .split.has-detail
+    .audit-table
+    :is([data-label="Reason"], [data-label="Issued by"]),
+  .split.has-detail .audit-table :is(th:nth-child(3), th:nth-child(7)) {
+    display: none;
+  }
+  .split.has-detail .audit-table th:first-child {
+    width: 56px;
+  }
+}
+/* On a phone a command is two lines and its reason, not a list of labels. */
+@media (max-width: 720px) {
+  .audit-table tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    align-items: center;
+    padding: 6px 0;
+  }
+  .audit-table tr.is-attention {
+    margin: 0 -8px;
+    padding: 6px 8px;
+  }
+  .audit-table tr.is-attention td:is(:first-child, :last-child) {
+    box-shadow: none;
+  }
+  .audit-table td {
+    display: block;
+    grid-row: 1;
+    padding: 0;
+  }
+  .audit-table td::before {
+    content: none;
+  }
+  .audit-table td[data-label="Time"],
+  .audit-table td[data-label="Issued by"] {
+    grid-column: 4;
+    text-align: right;
+  }
+  .audit-table td[data-label="Outcome"] {
+    grid-column: 1 / 4;
+  }
+  .audit-table td:is([data-label="Outcome"], [data-label="Issued by"]) {
+    grid-row: 2;
+  }
+  .audit-table td[data-label="Issued by"] {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .audit-table td[data-label="Reason"] {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+  /* The command's own page gives the exact time. */
+  @media screen {
+    .audit-table .time-exact {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .audit-table tr.is-attention {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+/* What was decided, then the command's own record. */
+#audit-detail .fields + .fields {
+  margin-top: 12px;
+}

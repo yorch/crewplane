@@ -3,11 +3,13 @@ import { el } from "./dom.js";
 // A data table that stacks into labelled rows on narrow screens (the CSS turns
 // cells into blocks, so explicit ARIA roles keep the table semantics). Cells
 // are Nodes or plain strings (set with textContent); null is "Not recorded".
+// Columns named in `numeric` are aligned right.
 // `rows[i].key` makes row elements findable; `selected` marks the open row.
 export function dataTable({
   label,
   columns,
   rows,
+  numeric = [],
   className = "",
   scrollable = false,
 }) {
@@ -24,7 +26,7 @@ export function dataTable({
   const header = el("tr");
   header.setAttribute("role", "row");
   for (const column of columns) {
-    const th = el("th", column);
+    const th = el("th", column, numeric.includes(column) ? "is-number" : "");
     th.setAttribute("role", "columnheader");
     th.scope = "col";
     header.append(th);
@@ -38,7 +40,11 @@ export function dataTable({
     if (row.key !== undefined) tr.dataset.rowKey = row.key;
     if (row.className) tr.classList.add(row.className);
     row.cells.forEach((value, index) => {
-      const td = el("td");
+      const td = el(
+        "td",
+        undefined,
+        numeric.includes(columns[index]) ? "is-number" : "",
+      );
       td.setAttribute("role", "cell");
       td.dataset.label = columns[index] ?? "";
       if (value === null || value === undefined || value === "")

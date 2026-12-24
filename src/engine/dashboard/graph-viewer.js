@@ -6,6 +6,14 @@ import {
   NODE_CAP,
   projectGraph,
 } from "/app/graph-scale.js";
+import {
+  processLabels,
+  processTones,
+  progressLabels,
+  progressTones,
+  stateLabels,
+  stateTones,
+} from "/app/labels.js";
 import { renderGraph } from "/graph-renderer.js";
 
 const host = document.getElementById("graph-host");
@@ -14,6 +22,8 @@ const note = document.getElementById("graph-note");
 const scaleBar = document.getElementById("graph-scale");
 const groupSelect = document.getElementById("graph-group");
 const hopsSelect = document.getElementById("graph-hops");
+const focusBox = document.getElementById("graph-focus");
+const pager = document.getElementById("graph-pager");
 const focusState = document.getElementById("graph-focus-state");
 const focusClear = document.getElementById("graph-focus-clear");
 const prev = document.getElementById("graph-prev");
@@ -66,6 +76,37 @@ function fillGroups(group) {
   }
   if (groupSelect.value !== group) groupSelect.value = group;
 }
+const taskState = (status) => ({
+  text: progressLabels[status] ?? stateLabels[status] ?? status,
+  tone: progressTones[status] ?? stateTones[status] ?? "unknown",
+});
+/** A node's state in the words and marks of the other views. */
+function states(node) {
+  if (node.kind === "task")
+    return [
+      node.accepted
+        ? taskState("accepted")
+        : node.taskStatus
+          ? taskState(node.taskStatus)
+          : { text: "Not known", tone: "unknown" },
+    ];
+  const { processStatus: process } = node;
+  const own = process
+    ? {
+        text: processLabels[process] ?? process,
+        tone: processTones[process] ?? "unknown",
+      }
+    : { text: "No record", tone: "unknown" };
+  const task = node.accepted ? "accepted" : node.taskStatus;
+  return task ? [own, taskState(task)] : [own];
+}
+/** The count alone says it when everything is drawn on one page. */
+const worthSaying = ({ scale, truncated }) =>
+  scale.pages > 1 ||
+  scale.focusMissing ||
+  scale.internalEdges ||
+  truncated.nodes ||
+  truncated.edges;
 function snapshotFor(value, graph) {
   const model = value?.models?.[view.value];
   if (!model) return null;
@@ -112,7 +153,7 @@ function update(value) {
     drawn = projectGraph(expanded, { ...params, page, expanded: [...open] });
     // The page may have shrunk (data changed); keep it inside the range.
     page = drawn.scale.page;
-    scaleText = describeScale(drawn);
+    scaleText = worthSaying(drawn) ? describeScale(drawn) : "";
     scaleBar.hidden = false;
     fillGroups(params.group);
     hopsSelect.value = String(drawn.scale.focus?.hops ?? params.hops);
@@ -122,9 +163,11 @@ function update(value) {
       ? `Focused on ${label}`
       : drawn.scale.focusMissing
         ? "The focused node is not in this graph."
-        : "No node focused. Use Focus on a node in the list.";
+        : "";
     focusClear.hidden = !params.focus;
+    focusBox.hidden = !params.focus;
     const pages = drawn.scale.pages;
+    pager.hidden = pages <= 1;
     prev.disabled = page <= 0;
     next.disabled = page >= pages - 1;
     prev.textContent = `Previous ${NODE_CAP}`;
@@ -135,12 +178,13 @@ function update(value) {
   const noteText =
     value.coverage?.state === "unavailable"
       ? "The graph cannot be drawn from what the board holds. Tasks and Messages still list everything."
-      : `Lines are relationships recorded on the board. A running agent is not proof of progress.${scaleText ? ` ${scaleText}` : ""}`;
+      : `A running agent is not proof of progress.${scaleText ? ` ${scaleText}` : ""}`;
   if (note.textContent !== noteText) note.textContent = noteText;
   if (renderer) renderer.update(drawn);
   else
     renderer = renderGraph(document, host, drawn, {
       onSelect: select,
+      states,
       // Shared formatter from dashboard.js; raw value until it has loaded.
       formatTime: (at) => window.crewplane?.formatTime?.(at) ?? String(at),
       focusAction: {

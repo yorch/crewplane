@@ -1,7 +1,7 @@
 // Records the landing-page demo: the real compiled binary driving a throwaway Git project with the
 // repository's synthetic test harness (no real agent, provider or network). Output is committed:
 //   public/demo.cast       asciicast v2 of the commands and their captured output
-//   public/shots/*.png     dashboard screenshots of the same project
+// Dashboard screenshots come from scripts/dashboard-demo.ts (`bun run shots` in site/).
 // Usage: bun run build (repo root) && bun site/scripts/record-demo.ts
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "@playwright/test";
 
 const REPO = resolve(import.meta.dir, "../..");
 const OUT = resolve(import.meta.dir, "../public");
@@ -120,7 +119,7 @@ const emit = (text: string, gap = 0) => {
     text.replace(/\n/g, "\r\n"),
   ]);
 };
-const PROMPT = "\x1b[38;5;78m❯\x1b[0m ";
+const PROMPT = "\x1b[32m❯\x1b[0m ";
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const type = (cmd: string) => {
   emit(PROMPT, 0.2);
@@ -367,43 +366,6 @@ if (DEBUG)
       .replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), ""),
   );
 
-// --- dashboard screenshots ------------------------------------------------------------------
-mkdirSync(join(OUT, "shots"), { recursive: true });
-const dash = spawn(
-  join(tools, "crewplane"),
-  ["--project", root, "dashboard", "--port", "4399"],
-  { env, stdio: ["ignore", "pipe", "ignore"] },
-);
-// The dashboard prints its URL with a per-launch session in the fragment.
-let dashOutput = "";
-dash.stdout?.on("data", (chunk) => {
-  dashOutput += chunk.toString();
-});
-for (let i = 0; i < 100 && !/#token=/.test(dashOutput); i++)
-  await Bun.sleep(100);
-const dashToken = /#token=([A-Za-z0-9_-]+)/.exec(dashOutput)?.[1];
-if (!dashToken) throw new Error("dashboard did not print a session URL");
-const browser = await chromium.launch();
-try {
-  for (const [scheme, suffix] of [["light", ""]] as const) {
-    const page = await (
-      await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-        deviceScaleFactor: 2,
-        colorScheme: scheme,
-      })
-    ).newPage();
-    await page.goto(`http://127.0.0.1:4399/#token=${dashToken}`);
-    for (const view of ["overview", "tasks", "agents", "messages"]) {
-      await page.goto(`http://127.0.0.1:4399/#/${view}`);
-      await page.waitForTimeout(1200);
-      await page.screenshot({ path: join(OUT, `shots/${view}${suffix}.png`) });
-    }
-  }
-} finally {
-  await browser.close();
-  dash.kill("SIGTERM");
-}
 console.error(
   `recorded ${events.length} events (${clock.toFixed(1)}s) from ${root}`,
 );

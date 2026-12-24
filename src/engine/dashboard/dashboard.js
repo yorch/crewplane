@@ -40,7 +40,7 @@ import { showActiveView, wireShell } from "./app/shell.js";
 import { initShortcuts, openHelp } from "./app/shortcuts.js";
 import { $, compactLayout, hooks, stackedLayout, store } from "./app/store.js";
 import { storeLayout } from "./app/tasks.js";
-import { initTheme } from "./app/theme.js";
+import { initTheme, setPalette, setTheme } from "./app/theme.js";
 import { date } from "./app/time.js";
 
 // The fragment token is adopted when ./app/api.js loads (before this body runs).
@@ -87,7 +87,12 @@ initTheme();
 wireFilters();
 wireShell();
 initShortcuts();
-initPalette({ help: openHelp, preferences: openPreferences });
+initPalette({
+  help: openHelp,
+  preferences: openPreferences,
+  theme: setPalette,
+  brightness: setTheme,
+});
 initPreferences();
 initNotify();
 for (const [id, layout] of [
@@ -126,10 +131,11 @@ for (const [resource, views] of [
   });
 for (const query of [compactLayout, stackedLayout])
   query.addEventListener("change", render);
-$("refresh").addEventListener("click", () => {
-  configResource.load({ force: true });
-  return refresh();
-});
+for (const id of ["refresh", "error-retry"])
+  $(id).addEventListener("click", () => {
+    configResource.load({ force: true });
+    return refresh();
+  });
 window.history.scrollRestoration = "manual";
 
 if (!store.route.valid)

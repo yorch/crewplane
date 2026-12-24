@@ -9,6 +9,7 @@ import {
   holdPending,
   unsupervisedRun,
 } from "./attention-core.js";
+import { configResource } from "./aux.js";
 import { processBadge, progressBadge } from "./badges.js";
 import { controlsActive, laneControls } from "./controls.js";
 import { pendingDecisions, requestBlock, requestLabel } from "./decisions.js";
@@ -26,7 +27,7 @@ import { clearButton, syncClear } from "./filters.js";
 import { formatCount } from "./format.js";
 import { instanceHoldNotice, RESUME_ALL_COMMAND } from "./hold-notice.js";
 import { PROCESS_ORDER, progressLabels } from "./labels.js";
-import { taskLink } from "./links.js";
+import { taskLink, taskTitle } from "./links.js";
 import { hrefFor } from "./route.js";
 import { isQueued, scheduleText } from "./schedule-core.js";
 import { $, store } from "./store.js";
@@ -57,6 +58,15 @@ export function agentRecords() {
       rank(a.status) - rank(b.status) ||
       a.lane.localeCompare(b.lane, undefined, { numeric: true }),
   );
+}
+/** When its run started, or when its last one ended; null without a run. */
+export function lastRun(agent) {
+  const live = ["running", "stale"].includes(agent.status);
+  const at = live ? agent.startedAt : (agent.finishedAt ?? agent.startedAt);
+  if (!at) return null;
+  const node = el("span", undefined, "last-run");
+  node.append(live || !agent.finishedAt ? "Started " : "Ended ", timeEl(at));
+  return node;
 }
 const reportBadge = (agent) =>
   progressBadge(
@@ -93,6 +103,13 @@ function pairCell(label, configured, observed, prefix) {
   const wrap = el("div", undefined, "pair");
   wrap.setAttribute("role", "group");
   wrap.setAttribute("aria-label", label);
+  // What was asked for is what runs: one value says both.
+  if (configured && configured === observed) {
+    const line = el("div", configured, "pair-line pair-value");
+    line.dataset.field = `configured-${prefix}`;
+    wrap.append(line);
+    return wrap;
+  }
   wrap.append(
     pairLine("Configured", configured, `configured-${prefix}`),
     pairLine("Observed", observed, `observed-${prefix}`),
@@ -118,16 +135,21 @@ function agentRow(agent) {
   );
   name.dataset.focusKey = `agent:${agent.lane}`;
   if (selected) name.setAttribute("aria-current", "true");
+  const task = store.data.tasks.find((t) => t.id === agent.task);
   row.append(
     cell("Agent", name),
     cell("Process", processBadge(agent)),
     cell("Task progress", reportBadge(agent)),
     cell(
       "Task",
-      agent.task
-        ? taskLink(agent.task, "mono")
-        : el("span", "None", "is-unknown"),
+      ...(agent.task
+        ? [
+            taskLink(agent.task, "mono"),
+            ...(task ? [el("span", taskTitle(task), "agent-task-title")] : []),
+          ]
+        : [el("span", "None", "is-unknown")]),
     ),
+    cell("Last run", lastRun(agent) ?? el("span", "None", "is-unknown")),
     cell(
       "Model",
       pairCell("Model", agent.configuredModel, agent.observedModel, "model"),
@@ -153,14 +175,16 @@ export function renderAgents() {
   const headless = store.data.headless;
   const budgets = headless?.budgets;
   $("agents-supervisor").textContent = [
-    `Supervisor ${headless?.state ?? "unknown"}`,
-    ...[
-      ["concurrent agents", budgets?.maxParallel],
-      ["runs/agent/hour", budgets?.maxRunsPerHour],
-    ]
-      .filter(([, value]) => formatCount(value ?? null) !== null)
-      .map(([label, value]) => `${formatCount(value)} ${label}`),
-  ].join(" · ");
+    [budgets?.maxParallel, "at once"],
+    [
+      budgets?.maxRunsPerHour,
+      "runs per hour each, unless an agent has its own limit",
+    ],
+  ]
+    .filter(([value]) => formatCount(value ?? null) !== null)
+    .map(([value, label]) => `${formatCount(value)} ${label}`)
+    .map((text, index) => (index ? text : `Up to ${text}`))
+    .join(", ");
   $("agents-hold").replaceChildren(
     ...[instanceHoldNotice(headless)].filter(Boolean),
   );
@@ -189,6 +213,7 @@ export function renderAgents() {
       "Process",
       "Task progress",
       "Task",
+      "Last run",
       "Model",
       "Harness",
     ]) {
@@ -403,9 +428,18 @@ function renderAgentDetail(all) {
       : agent.processAlive
         ? "observed alive"
         : "not alive";
+  const mono = (value) => (value ? el("span", String(value), "mono") : null);
   const usage = agent.usage ?? {};
+  const limits = configResource.state.data?.lanes?.find(
+    (lane) => lane.id === agent.lane,
+  )?.budgets;
+  const runs = formatCount(limits?.effectiveMaxRunsPerHour ?? null);
+  const minutes = formatCount(limits?.effectiveMaxRunMinutes ?? null);
+  const others = (agent.assignments ?? []).filter(
+    (assignment) => assignment.task !== agent.task,
+  );
   const assignments = el("ul", undefined, "link-list");
-  for (const assignment of agent.assignments ?? []) {
+  for (const assignment of others) {
     const row = el("li");
     row.append(
       taskLink(assignment.task, "mono"),
@@ -413,16 +447,16 @@ function renderAgentDetail(all) {
     );
     assignments.append(row);
   }
+  const task = store.data.tasks.find((t) => t.id === agent.task);
   const header = el("div", undefined, "detail-header");
   const tags = el("div", undefined, "detail-tags");
   tags.append(processBadge(agent), reportBadge(agent));
-  header.append(tags, detailHeading(agent.lane, "agent-detail-title"));
+  header.append(detailHeading(agent.lane, "agent-detail-title"), tags, links);
   const callout = attentionCallout(agent);
   pane.replaceChildren(
     closeLink(closeHref, "Close agent details"),
     header,
     ...(callout ? [callout] : []),
-    section("Quick links", links),
     ...[laneControls(agent.lane)].filter(Boolean),
     ...(agent.waitingNotes?.count
       ? [
@@ -441,40 +475,103 @@ function renderAgentDetail(all) {
         ]
       : []),
     section(
-      "Current task",
+      "Work",
       fields([
         [
           "Task",
-          agent.task ? taskLink(agent.task, "mono") : null,
+          agent.task
+            ? taskLink(
+                agent.task,
+                undefined,
+                task ? `${agent.task} · ${taskTitle(task)}` : agent.task,
+              )
+            : null,
           "No task / coordination",
         ],
-        [
-          "Task report",
-          agent.taskStatus
-            ? (progressLabels[agent.taskStatus] ?? agent.taskStatus)
-            : null,
-          "No report",
-        ],
-        [
-          "Verified acceptance",
-          agent.acceptedCommit,
-          "None recorded for this task",
-        ],
+        ...(agent.task
+          ? [
+              [
+                "Task report",
+                agent.taskStatus
+                  ? (progressLabels[agent.taskStatus] ?? agent.taskStatus)
+                  : null,
+                "No report",
+              ],
+              [
+                "Accepted commit",
+                agent.acceptedCommit
+                  ? el("span", agent.acceptedCommit, "mono")
+                  : null,
+                "None recorded for this task",
+              ],
+            ]
+          : []),
+        ["Last start", agent.startedAt ? timeEl(agent.startedAt) : null],
+        ...(agent.status === "running" && !agent.finishedAt
+          ? []
+          : [
+              [
+                "Last finish",
+                agent.finishedAt ? timeEl(agent.finishedAt) : null,
+              ],
+            ]),
+        // The badge says that it runs, and the notice above why it is queued.
+        ...(agent.status === "running" || agent.queued
+          ? []
+          : [["Next run", scheduleText(agent)]]),
+        ...(others.length ? [["Also assigned", assignments]] : []),
       ]),
-      agent.assignments?.length
-        ? assignments
-        : el("p", "No open assignments.", "note"),
+      ...(agent.assignments?.length
+        ? []
+        : [el("p", "No open assignments.", "note")]),
     ),
     section(
-      "Model & harness",
-      pairCell("Model", agent.configuredModel, agent.observedModel, "model"),
-      pairCell(
-        "Harness",
-        agent.configuredHarness,
-        agent.observedHarness,
-        "harness",
+      "Limits and recorded usage",
+      fields([
+        ["Runs in last hour", formatCount(usage.runsLastHour), "unknown"],
+        ...[
+          ["Most per hour", runs, "runs"],
+          ["Longest run", minutes, "minutes"],
+        ]
+          .filter(([, value]) => value !== null)
+          .map(([label, value, unit]) => [label, `${value} ${unit}`]),
+        ...(agent.scheduling?.nextEligibleAt
+          ? [["Next free run", timeEl(agent.scheduling.nextEligibleAt)]]
+          : []),
+        ["Input tokens", formatCount(usage.inputTokens), "unknown"],
+        ["Output tokens", formatCount(usage.outputTokens), "unknown"],
+      ]),
+      el(
+        "p",
+        `${runs || minutes ? "Limits are those of the installed configuration. " : ""}Tokens are counted for this session; they are not billing totals.`,
+        "note",
       ),
-      el("p", agent.harness, "note"),
+    ),
+    section(
+      "Identity",
+      fields([
+        [
+          "Model",
+          pairCell(
+            "Model",
+            agent.configuredModel,
+            agent.observedModel,
+            "model",
+          ),
+        ],
+        [
+          "Harness",
+          pairCell(
+            "Harness",
+            agent.configuredHarness,
+            agent.observedHarness,
+            "harness",
+          ),
+        ],
+        ["Worktree", mono(agent.worktree), "No run recorded"],
+        ["Branch", mono(agent.branch), "Unknown"],
+        ["Native session", mono(agent.sessionId)],
+      ]),
     ),
     section(
       "Process",
@@ -482,8 +579,6 @@ function renderAgentDetail(all) {
         ["PID", agent.pid, "unknown"],
         ["Liveness", alive],
         ["Reported status", agent.reportedProcessStatus, "none"],
-        ["Last start", agent.startedAt ? timeEl(agent.startedAt) : null],
-        ["Last finish", agent.finishedAt ? timeEl(agent.finishedAt) : null],
         [
           "Last exit",
           agent.lastExit
@@ -492,47 +587,20 @@ function renderAgentDetail(all) {
               : `Exit code ${agent.lastExit.code}`
             : null,
         ],
+        ...(["paused", "stale"].includes(agent.status)
+          ? []
+          : [["Reason", agent.reason]]),
+        ["Scheduler code", mono(agent.scheduling?.code), "Unknown"],
+        ...(agent.scheduling?.position
+          ? [["Queue position", agent.scheduling.position]]
+          : []),
         [
           "Supervisor heartbeat",
           agent.heartbeatAt
             ? heartbeatNode(timeEl(agent.heartbeatAt), "checkedAt")
             : null,
         ],
-        ...(["paused", "stale"].includes(agent.status)
-          ? []
-          : [["Reason", agent.reason]]),
       ]),
-    ),
-    section(
-      "Scheduling",
-      el("p", scheduleText(agent)),
-      fields([
-        ["Queue position", agent.scheduling?.position],
-        [
-          "Next slot",
-          agent.scheduling?.nextEligibleAt
-            ? timeEl(agent.scheduling.nextEligibleAt)
-            : null,
-        ],
-        ["Code", agent.scheduling?.code, "Unknown"],
-      ]),
-    ),
-    section(
-      "Workspace",
-      fields([
-        ["Worktree", agent.worktree, "No run recorded"],
-        ["Branch", agent.branch, "Unknown"],
-        ["Native session", agent.sessionId],
-      ]),
-    ),
-    section(
-      "Recorded usage (this session)",
-      fields([
-        ["Input tokens", formatCount(usage.inputTokens), "unknown"],
-        ["Output tokens", formatCount(usage.outputTokens), "unknown"],
-        ["Runs in last hour", formatCount(usage.runsLastHour), "unknown"],
-      ]),
-      el("p", "Retained counters; these are not billing totals.", "note"),
     ),
   );
 }

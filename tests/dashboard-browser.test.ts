@@ -563,9 +563,13 @@ it("preserves filters, focus and disclosure across polls and reports staleness",
   await banner.filter({ hasText: "Showing the last snapshot" }).waitFor();
   expect(await hostile.isVisible()).toBe(true);
   await page.unroute("**/api/snapshot");
-  await page.locator("#refresh").click();
+  // The banner's own action; focus is not lost when the banner goes.
+  await page.getByRole("button", { name: "Retry now" }).click();
   await page.locator("#connection").filter({ hasText: "Live" }).waitFor();
   expect(await banner.isVisible()).toBe(false);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    "view-title",
+  );
   expect(withoutInjectedFailures(errors)).toEqual([]); // the aborts are this test's own
   await page.close();
 }, 45000);
@@ -665,12 +669,19 @@ it("pages retained runs beyond two pages and keeps incremental events unique dur
   expect(await page.locator("#run-events").textContent()).toContain(
     "Synthetic run completed",
   );
-  // Timeline times come from the shared formatter and carry a machine value.
-  const shared = (await page.evaluate(
-    "window.crewplane.formatTime('2026-11-08T00:00:01Z')",
-  )) as string;
+  // Timeline times are the local day and clock to the second, with a machine
+  // value; the run's own start is written by the shared formatter.
+  const local = (await page.evaluate(`(() => {
+    const at = new Date("2026-11-08T00:00:01Z");
+    const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return day + " " + at.toTimeString().slice(0, 8);
+  })()`)) as string;
   const stamp = page.locator("#run-events time").first();
-  expect(await stamp.textContent()).toBe(shared);
+  expect(await stamp.textContent()).toBe(local);
+  const started = (await page.evaluate(
+    `window.crewplane.formatTime(document.querySelector("#run-history time").dateTime)`,
+  )) as string;
+  expect(await page.locator("#run-summary").textContent()).toContain(started);
   expect(await stamp.getAttribute("datetime")).toBe("2026-11-08T00:00:01.000Z");
   expect(errors).toEqual([]);
   await page.close();
@@ -720,9 +731,11 @@ it("uses plain status labels with stable filter values and readable exact times"
   expect(JSON.stringify(options)).not.toMatch(/Needs decision|disposition/);
   await page.goto(`${base}#/overview`);
   await title(page, "Overview");
-  expect(await page.locator("#view-overview").textContent()).toContain(
-    "Blocked or awaiting review",
-  );
+  // The Overview counts each state by itself, in the same plain words.
+  const counts = await page.locator("#metrics").textContent();
+  expect(counts).toContain("Blocked");
+  expect(counts).toContain("Awaiting review");
+  expect(counts).not.toMatch(/Needs decision|disposition/);
   // Exact time is real text, not only a tooltip.
   await page.goto(`${base}#/tasks?task=WEB-1`);
   await page.locator("#task-detail time .time-exact").first().waitFor({

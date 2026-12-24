@@ -1,0 +1,95 @@
+.agent-name {
+  font-weight: 700;
+}
+.agent-task-title {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* The pane repeats these, so the list beside it keeps to one line per agent. */
+.split.has-detail .agents-table [data-label="Last run"],
+.split.has-detail .agent-task-title {
+  display: none;
+}
+/* One line per name in the table; the cards of a narrow screen wrap instead. */
+@media (min-width: 721px) {
+  .agents-table .agent-name {
+    display: inline-block;
+    white-space: nowrap;
+    max-width: min(24ch, 13vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+  .split.has-detail .agents-table .agent-name {
+    max-width: 100%;
+  }
+}
+@media (max-width: 720px) {
+  /* The name heads its rows; it needs no label. */
+  .agents-table td[data-label="Agent"]:first-child {
+    display: block;
+    font-size: 15px;
+  }
+  .agents-table td[data-label="Agent"]:first-child::before {
+    content: none;
+  }
+  .agents-table td > .agent-task-title {
+    grid-column: 2;
+  }
+}
+.pair {
+  display: grid;
+  gap: 2px;
+}
+.pair-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.pair-label {
+  min-width: 66px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pair-value {
+  min-width: 0;
+}
+/* The one framed thing in a pane: why the agent does not work, and what helps. */
+.agent-callout {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-soft-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft-bg);
+}
+.agent-callout > * + * {
+  margin-top: 6px;
+}
+.agent-callout-reason {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* A link styled like the buttons beside it (Close, Download file). */
+a.control-button {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+a.control-button:hover {
+  background: var(--accent-weak);
+  text-decoration: none;
+}
+@media (pointer: coarse) {
+  a.agent-name {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  a.control-button {
+    min-height: 44px;
+  }
+}

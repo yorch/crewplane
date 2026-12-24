@@ -601,7 +601,7 @@ try {
   const pagePolicy = (await dget("/")).headers.get("content-security-policy");
   assert.equal(
     pagePolicy,
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   );
   for (const directive of pagePolicy?.split("; ") ?? [])
     assert.equal(

@@ -1,0 +1,290 @@
+/* Overview: one line of counts, then what needs the operator beside the crew. */
+.progress {
+  margin-bottom: 20px;
+}
+.stack {
+  display: flex;
+  gap: 1px;
+  height: 10px;
+  margin-bottom: 8px;
+}
+.stack-segment {
+  display: block;
+  min-width: 4px;
+}
+.stack-segment.tone-neutral {
+  border: 1px solid var(--seg-neutral-edge);
+  background: var(--seg-neutral);
+}
+.stack-segment.tone-info {
+  background: var(--seg-info);
+}
+.stack-segment.tone-success {
+  background: var(--seg-success);
+}
+.stack-segment.tone-warning {
+  background: var(--seg-warning);
+}
+.stack-segment.tone-danger {
+  background: var(--seg-danger);
+}
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  font-size: 12px;
+}
+.metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.metric.is-zero,
+.metric.is-zero .metric-mark {
+  color: var(--muted);
+}
+.metric.is-zero strong {
+  font-weight: 400;
+}
+@media (min-width: 1240px) {
+  .metric-other {
+    margin-left: auto;
+  }
+}
+.overview-grid {
+  display: grid;
+  grid-template: "attention crew" auto "attention health" 1fr / minmax(0, 1fr) minmax(
+      320px,
+      380px
+    );
+  gap: 16px 20px;
+  align-items: start;
+}
+.overview-attention {
+  grid-area: attention;
+}
+.overview-crew {
+  grid-area: crew;
+  container-type: inline-size;
+}
+.overview-health {
+  grid-area: health;
+}
+/* Nothing waits: the message is one line, so the crew gets the width. */
+.overview-grid.is-calm {
+  grid-template: "attention attention" auto "crew health" auto / minmax(0, 1fr) minmax(
+      240px,
+      300px
+    );
+}
+.is-calm .overview-attention .empty-state {
+  padding: 6px 0 4px;
+}
+
+/* A waiting decision takes over the frame that it stands in. */
+.overview-attention:has(.decision-block) {
+  border-color: var(--warn-edge);
+}
+#attention .decision-block {
+  margin: 0;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--warn-edge);
+  background: none;
+}
+/* Attention strips: the state column is fixed, so every title starts level. */
+.attention-link {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.attention-link:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.attention-body {
+  display: grid;
+  min-width: 0;
+}
+.attention-title {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.attention-link:hover .attention-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.attention-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 861px) {
+  .attention-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 560px) {
+  .attention-link {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Crew: a two-line strip per agent, one line where there is room. */
+.agent-glance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+.agent-glance li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.agent-glance-name,
+.agent-glance-task {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-glance-name {
+  font-weight: 700;
+}
+.agent-glance-task {
+  color: var(--text);
+  font-size: 12px;
+}
+.agent-glance-task.is-unknown {
+  color: var(--muted);
+}
+@container (min-width: 560px) {
+  .agent-glance {
+    grid-template-columns: minmax(80px, auto) auto minmax(0, 1fr) auto;
+    column-gap: 24px;
+  }
+}
+.last-run {
+  color: var(--muted);
+  font-size: 12px;
+}
+.health-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+.health-list li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+/* The frame closes the list. */
+.attention-list > :last-child .attention-link,
+.agent-glance > :last-child,
+.health-list > :last-child {
+  border-bottom: 0;
+}
+@media (max-width: 1100px) {
+  .overview-grid,
+  .overview-grid.is-calm {
+    grid-template: "attention" auto "crew" auto "health" auto / minmax(0, 1fr);
+  }
+}
+/* On a phone the counts take several touch rows: what needs a person is first. */
+@media (max-width: 560px) {
+  #view-overview:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .progress {
+    display: contents;
+  }
+  .stack {
+    margin-bottom: 20px;
+  }
+  .metrics {
+    order: 1;
+    margin-top: 20px;
+    padding-top: 8px;
+    border-top: 1px solid var(--text);
+  }
+}
+/* A count beside its state, as the control log's summary uses it. */
+.legend-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 2px;
+  color: var(--text);
+}
+.legend-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 3px;
+}
+@media (pointer: coarse) {
+  /*
+   * A link that truncates with an ellipsis keeps a block box (text-overflow
+   * paints nothing inside a flex container) and gets its height from the line
+   * box instead, which also centres the single line. The extra class beats
+   * the shared link rules.
+   */
+  .agent-glance a.agent-glance-name,
+  .agent-glance a.agent-glance-task {
+    display: block;
+    line-height: 44px;
+  }
+  .agent-glance li {
+    padding: 0;
+  }
+  .attention-link {
+    display: grid;
+  }
+  .legend-link {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (hover: none) {
+  .last-run .time-exact {
+    display: inline;
+  }
+  /* The exact time needs the width that the task's title has elsewhere. */
+  @container (max-width: 559.98px) {
+    .agent-glance-task,
+    .agent-glance .last-run {
+      grid-column: 1 / -1;
+    }
+    .agent-glance .last-run {
+      padding-bottom: 8px;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .stack .stack-segment {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+  .metric-mark {
+    border: 0;
+  }
+  .legend-swatch {
+    border-color: CanvasText;
+  }
+}

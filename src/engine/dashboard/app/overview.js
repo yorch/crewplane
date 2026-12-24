@@ -1,4 +1,4 @@
-import { agentRecords } from "./agents.js";
+import { agentRecords, lastRun } from "./agents.js";
 import {
   atHourlyLimit,
   currentMonitorAlerts,
@@ -12,14 +12,14 @@ import {
 } from "./attention-core.js";
 import { needsAttention } from "./audit-core.js";
 import { configResource, logResource } from "./aux.js";
-import { badge, healthBadge, processBadge, taskBadge } from "./badges.js";
+import { badge, healthBadge, processBadge } from "./badges.js";
 import {
   describeProblem,
   supervisorIdle,
   unsupervisedText,
 } from "./config-core.js";
-import { decisionBlock } from "./controls.js";
-import { pendingDecisions } from "./decisions.js";
+import { decisionBlock, shownDecisions } from "./controls.js";
+import { decisionFor, pendingDecisions } from "./decisions.js";
 import { el, emptyState, firstLine, link } from "./dom.js";
 import { instanceHoldNotice } from "./hold-notice.js";
 import { stateLabels, stateTones, watchdogMessage } from "./labels.js";
@@ -55,7 +55,17 @@ function problemSummary(problems) {
   const { title, code, lane } = describeProblem(problems[0]);
   return `${title}${lane ? ` on ${lane}` : ""} (${code})${problems.length > 1 ? " and more" : ""}`;
 }
-function attentionItems() {
+/** Whether the first text says all of the second, word for word. */
+const saysAll = (whole, part) => {
+  const words = (text) =>
+    ` ${String(text ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ")} `;
+  return words(part).trim() !== "" && words(whole).includes(words(part));
+};
+/** `decisions` are the ones the block above the list shows. */
+function attentionItems(decisions) {
   const items = [];
   const add = (weight, tone, type, title, note, href) => {
     const item = { weight, tone, type, title, note, href, count: 1 };
@@ -183,7 +193,7 @@ function attentionItems() {
       alert.task ? hrefFor("tasks", { task: alert.task }) : system,
     );
   // The decision block above the list asks these already.
-  const deciding = new Set(pendingDecisions().map((d) => d.lane));
+  const deciding = new Set(decisions.map((d) => d.lane));
   for (const lane of headless?.lanes ?? []) {
     // Listed above, with its PID, as an agent without a supervisor.
     if (unsupervisedRun(headless, lane.lane)) continue;
@@ -251,7 +261,13 @@ function attentionItems() {
   }
   for (const task of store.data.tasks) {
     const checkpoint = isCheckpointed(task);
-    if (task.state === "blocked")
+    // Its owner reported the block to ask what the card above asks.
+    const asked =
+      !checkpoint &&
+      decisions.some(
+        (d) => !d.advisory && d.task === task.id && d.lane === task.owner,
+      );
+    if (task.state === "blocked" && !asked)
       add(
         3,
         checkpoint ? "warning" : "danger",
@@ -283,12 +299,23 @@ function attentionItems() {
   for (const message of store.data.unanswered) {
     // Nobody is going to answer it, and nobody needs to.
     if (settledRequest(store.data, message.id)) continue;
+    // The card above shows every word of it.
+    if (
+      decisions.some(
+        (d) =>
+          d.lane === message.from &&
+          d.task === (message.task ?? null) &&
+          message.kind === "question" &&
+          saysAll(d.question, message.text),
+      )
+    )
+      continue;
     add(
       4,
       "warning",
       message.kind === "request" ? "Request" : "Question",
-      `${message.from} → ${message.to}: ${firstLine(message.text, 120)}`,
-      reviewNote(store.data, message.id) ?? message.task ?? "General",
+      firstLine(message.text, 160),
+      `${message.from} → ${message.to} · ${reviewNote(store.data, message.id) ?? message.task ?? "General"}`,
       hrefFor("messages", { filter: "open", thread: message.id }),
     );
   }
@@ -306,7 +333,7 @@ function attentionItems() {
     if (task.state === "review")
       add(
         5,
-        "info",
+        "warning",
         "Awaiting review",
         `${task.id} · ${taskTitle(task)}`,
         task.scheduling?.label ?? "Waiting for the coordinator's decision",
@@ -369,14 +396,15 @@ function attentionRow(item) {
   return row;
 }
 function renderAttention() {
-  const items = attentionItems();
-  const total = items.reduce(
-    (sum, item) => sum + item.count,
-    pendingDecisions().length,
+  const shown = shownDecisions();
+  const items = attentionItems(
+    shown.map(([lane, entry]) => decisionFor(lane, entry) ?? { lane }),
   );
+  const total = items.reduce((sum, item) => sum + item.count, shown.length);
   $("attention-count").textContent = total ? String(total) : "";
   const host = $("attention");
   const decisions = decisionBlock();
+  $("overview-grid").classList.toggle("is-calm", !total);
   if (!items.length) {
     host.replaceChildren(
       decisions ??
@@ -405,46 +433,58 @@ function renderAttention() {
 }
 /** A count from the board, or a dash while the board has not been read. */
 const known = (count) => (store.partial ? "–" : count);
+// Finished work first, so that the strip fills from the left as work is done.
+const LEDGER = [
+  "completed",
+  "review",
+  "working",
+  "blocked",
+  "assigned",
+  "todo",
+  "cancelled",
+];
+function taskCounts() {
+  return LEDGER.map((state) => [
+    state,
+    store.data.tasks.filter((task) => task.state === state).length,
+  ]).filter(([state, count]) => count || state !== "cancelled");
+}
+/** Every count the page has, in one line; the strip above draws the tasks. */
 function renderMetrics() {
-  const states = (...names) =>
-    store.data.tasks.filter((t) => names.includes(t.state)).length;
   const processes = runningProcesses(store.data.headless);
   const doubt = runningNote(processes);
-  // A zero read from a board that cannot be read would be a claim.
+  const total = store.data.tasks.length;
+  const metric = (count, label, href, { tone, className } = {}) => {
+    const node = link(href, undefined, `metric ${className ?? ""}`.trim());
+    if (tone) {
+      const mark = el("span", undefined, `metric-mark badge tone-${tone}`);
+      mark.append(el("span", undefined, "badge-dot"));
+      node.append(mark);
+    }
+    node.append(el("strong", String(count)), el("span", label));
+    if (count === 0) node.classList.add("is-zero");
+    return node;
+  };
   $("metrics").replaceChildren(
-    ...[
-      [known(store.data.tasks.length), "Tracked tasks", hrefFor("tasks")],
-      [
-        known(states("working", "assigned")),
-        "Assigned or in progress",
-        hrefFor("tasks", { state: "active" }),
-      ],
-      [
-        known(states("blocked", "review")),
-        "Blocked or awaiting review",
-        hrefFor("tasks", { state: "attention" }),
-      ],
-      [
-        known(states("completed")),
-        "Completed",
-        hrefFor("tasks", { state: "completed" }),
-      ],
-      [
-        known(waitingCount(store.data)),
-        "Open questions / requests",
-        hrefFor("messages", { filter: "open" }),
-      ],
-      [
-        // Nor can a state that cannot be read say that nothing runs.
-        processes.count ?? "–",
-        doubt ? `Running processes (${doubt})` : "Running processes",
-        doubt ? hrefFor("system") : hrefFor("agents", { status: "running" }),
-      ],
-    ].map(([count, label, href]) => {
-      const tile = link(href, undefined, "metric");
-      tile.append(el("strong", String(count)), el("span", label));
-      return tile;
-    }),
+    // A zero read from a board that cannot be read would be a claim.
+    metric(known(total), "Tracked tasks", hrefFor("tasks")),
+    ...(total ? taskCounts() : []).map(([state, count]) =>
+      metric(count, stateLabels[state], hrefFor("tasks", { state }), {
+        tone: stateTones[state],
+      }),
+    ),
+    metric(
+      known(waitingCount(store.data)),
+      "Open questions / requests",
+      hrefFor("messages", { filter: "open" }),
+      { className: "metric-other" },
+    ),
+    metric(
+      // Nor can a state that cannot be read say that nothing runs.
+      processes.count ?? "–",
+      doubt ? `Running processes (${doubt})` : "Running processes",
+      doubt ? hrefFor("system") : hrefFor("agents", { status: "running" }),
+    ),
   );
 }
 function renderHealthSummary() {
@@ -465,8 +505,6 @@ function renderHealthSummary() {
     : (headless?.held ?? []);
   const nodes = [list];
   if (held.length) nodes.push(el("p", `Held: ${held.join(", ")}`, "note"));
-  const notice = instanceHoldNotice(headless);
-  if (notice) nodes.push(notice);
   $("health-summary").replaceChildren(...nodes);
 }
 function renderTaskSummary() {
@@ -476,12 +514,7 @@ function renderTaskSummary() {
     host.replaceChildren(emptyState(...noTasksText(store.data, store.partial)));
     return;
   }
-  const counts = Object.keys(stateLabels)
-    .map((state) => [
-      state,
-      store.data.tasks.filter((t) => t.state === state).length,
-    ])
-    .filter(([state, count]) => count || state !== "cancelled");
+  const counts = taskCounts();
   const bar = el("div", undefined, "stack");
   bar.setAttribute("role", "img");
   bar.setAttribute(
@@ -498,15 +531,7 @@ function renderTaskSummary() {
     segment.style.flexGrow = String(count);
     bar.append(segment);
   }
-  const legend = el("ul", undefined, "legend");
-  for (const [state, count] of counts) {
-    const row = el("li");
-    const anchor = link(hrefFor("tasks", { state }), undefined, "legend-link");
-    anchor.append(taskBadge(state), el("strong", String(count)));
-    row.append(anchor);
-    legend.append(row);
-  }
-  host.replaceChildren(bar, legend);
+  host.replaceChildren(bar);
 }
 function renderAgentSummary() {
   const agents = agentRecords();
@@ -524,12 +549,19 @@ function renderAgentSummary() {
   for (const agent of agents.slice(0, 8)) {
     const row = el("li");
     row.dataset.lane = agent.lane;
+    const task = store.data.tasks.find((t) => t.id === agent.task);
+    const time = lastRun(agent);
     row.append(
       agentLink(agent.lane, "agent-glance-name"),
       processBadge(agent),
       agent.task
-        ? taskLink(agent.task, "mono agent-glance-task")
+        ? taskLink(
+            agent.task,
+            "agent-glance-task",
+            task ? `${agent.task} · ${taskTitle(task)}` : agent.task,
+          )
         : el("span", "No task", "agent-glance-task is-unknown"),
+      ...(time ? [time] : []),
     );
     list.append(row);
   }
@@ -540,53 +572,13 @@ function renderAgentSummary() {
     );
   host.replaceChildren(...nodes);
 }
-function renderShortcuts() {
-  const count = (...names) =>
-    store.data.tasks.filter((t) => names.includes(t.state)).length;
-  const links = [
-    [
-      "Open questions",
-      known(waitingCount(store.data)),
-      hrefFor("messages", { filter: "open" }),
-    ],
-    [
-      "Blocked tasks",
-      known(count("blocked")),
-      hrefFor("tasks", { state: "blocked" }),
-    ],
-    [
-      "Awaiting review",
-      known(count("review")),
-      hrefFor("tasks", { state: "review" }),
-    ],
-    ["Run history", null, hrefFor("runs")],
-    ["Relationships", null, hrefFor("relationships")],
-    ["Project notes", null, hrefFor("system")],
-    [
-      "Setup & config",
-      configResource.state.data?.problems.length || null,
-      hrefFor("setup"),
-    ],
-    ["Usage & cost", null, hrefFor("usage")],
-    ["Evidence", null, hrefFor("evidence")],
-    ["Control log", null, hrefFor("audit")],
-  ];
-  $("shortcuts").replaceChildren(
-    ...links.map(([label, value, href]) => {
-      const row = el("li");
-      const anchor = link(href, undefined, "shortcut");
-      anchor.append(el("span", label));
-      if (value !== null) anchor.append(el("strong", String(value)));
-      row.append(anchor);
-      return row;
-    }),
-  );
-}
 export function renderOverview() {
+  $("overview-hold").replaceChildren(
+    ...[instanceHoldNotice(store.data.headless)].filter(Boolean),
+  );
   renderMetrics();
   renderAttention();
   renderHealthSummary();
   renderTaskSummary();
   renderAgentSummary();
-  renderShortcuts();
 }

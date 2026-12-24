@@ -1,0 +1,31 @@
+/* Commit Mono and Spline Sans, the files the dashboard embeds
+   (src/engine/dashboard/fonts.css), served from this site. SIL Open Font
+   License 1.1, see public/fonts/*-OFL.txt. */
+@font-face {
+  font-family: "Commit Mono";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/commit-mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Commit Mono";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/commit-mono-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/spline-sans-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/spline-sans-700.woff2") format("woff2");
+}

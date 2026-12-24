@@ -369,10 +369,7 @@ function paintMedia(artifact, host) {
     content = el("div", undefined, "media-note");
     content.append(
       el("strong", "Not previewed"),
-      el(
-        "span",
-        "This file type is not one the dashboard previews. It can only be downloaded, from the larger view.",
-      ),
+      el("span", "Unfamiliar file type. Download it from the larger view."),
     );
   } else if (policy === "blocked") {
     content = el(
@@ -429,7 +426,7 @@ function paintMedia(artifact, host) {
   else if (policy === "auto") {
     content = el(
       "p",
-      "Preview loads when this card is visible.",
+      "Preview loads when this row is visible.",
       "media-note is-unknown",
     );
     content.dataset.autoLoad = artifact.id;
@@ -455,66 +452,82 @@ function paintMedia(artifact, host) {
       ?.focus({ preventScroll: true });
 }
 
+/** A column of the list; its name is said to whoever cannot see the heading. */
+function column(name, value, className) {
+  const cell = el("div", undefined, className);
+  cell.append(
+    el("span", `${name}: `, "sr-only"),
+    value ?? el("span", "Not recorded", "is-unknown"),
+  );
+  return cell;
+}
+const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 function buildCard(artifact) {
   const card = el("li", undefined, "evidence-card");
   card.dataset.artifactId = artifact.id;
   const media = el("div", undefined, "evidence-media");
-  const meta = el("div", undefined, "evidence-meta");
-  const tags = el("div", undefined, "detail-tags");
-  tags.append(
-    badge(kindName(artifact), "neutral"),
-    badge(artifact.outcome ?? "unknown", outcomeTone(artifact.outcome)),
-    el("span", artifact.mime ?? "unknown type", "mono count"),
-  );
   const title = el(
     "h2",
     [artifact.scenario, artifact.route].filter(Boolean).join(" · ") ||
       "Artifact",
     "evidence-title",
   );
-  const hash = shortHash(artifact.sha256);
-  const hashCell = hash
-    ? (() => {
-        const wrap = el("span", undefined, "digest-line");
-        wrap.append(
-          el("code", hash, "mono"),
-          copyButton(artifact.sha256, {
-            key: `sha:${artifact.id}`,
-            what: "SHA-256 digest",
-          }),
-        );
-        return wrap;
-      })()
-    : null;
-  const facts = fields(
-    [
-      [
-        "Task",
-        artifact.task
-          ? link(
-              hrefFor("tasks", { task: artifact.task }),
-              artifact.task,
-              "mono",
-            )
-          : null,
-      ],
-      ["Captured", artifact.createdAt ? timeEl(artifact.createdAt) : null],
-      ["Size", formatBytes(artifact.size)],
-      ["Viewport", viewportText(artifact)],
-      ["Tested commit", shortHash(artifact.testedCommit, 12)],
-      [
-        "Run",
-        artifact.run ? shortHash(artifact.run.replace(/^qa_/, ""), 8) : null,
-      ],
-      ["SHA-256", hashCell],
-    ],
-    "fields-inline",
+  const what = el("div", undefined, "evidence-what");
+  what.append(
+    title,
+    el(
+      "p",
+      [kindName(artifact), viewportText(artifact)].filter(Boolean).join(", "),
+      "inline-note",
+    ),
   );
-  const actions = el("div", undefined, "detail-actions");
   const view = link(openHref(artifact.id), "View larger", "evidence-open");
   view.dataset.focusKey = `artifact:${artifact.id}`;
   view.setAttribute("aria-label", `View larger: ${altText(artifact)}`);
-  actions.append(view);
+  card.append(
+    media,
+    what,
+    column(
+      "Outcome",
+      badge(
+        sentence(artifact.outcome ?? "unknown"),
+        outcomeTone(artifact.outcome),
+      ),
+    ),
+    column(
+      "Task",
+      artifact.task &&
+        link(hrefFor("tasks", { task: artifact.task }), artifact.task, "mono"),
+    ),
+    column(
+      "By",
+      artifact.lane &&
+        link(hrefFor("agents", { agent: artifact.lane }), artifact.lane),
+    ),
+    column("Captured", artifact.createdAt && timeEl(artifact.createdAt)),
+    view,
+    metadata(artifact),
+  );
+  return card;
+}
+
+/** What proves which file this is and what it was taken of, on request. */
+function metadata(artifact) {
+  const node = el("details", undefined, "disclosure evidence-meta");
+  node.dataset.key = `evidence-meta:${artifact.id}`;
+  const hash = shortHash(artifact.sha256);
+  const digest = el("span", undefined, "digest-line");
+  if (hash)
+    digest.append(
+      el("code", hash, "mono"),
+      copyButton(artifact.sha256, {
+        key: `sha:${artifact.id}`,
+        what: "SHA-256 digest",
+      }),
+    );
+  const mono = (text) => (text ? el("code", text, "mono") : null);
+  const actions = el("div", undefined, "detail-actions");
   if (artifact.run)
     actions.append(
       link(hrefFor("evidence", { run: artifact.run }), "Only this run"),
@@ -523,9 +536,24 @@ function buildCard(artifact) {
     actions.append(
       link(hrefFor("runs", { task: artifact.task }), "Runs for this task"),
     );
-  meta.append(tags, title, facts, actions);
-  card.append(media, meta);
-  return card;
+  node.append(
+    el("summary", "Commit, digest and file"),
+    fields(
+      [
+        ["Tested commit", mono(shortHash(artifact.testedCommit, 12))],
+        ["SHA-256", hash ? digest : null],
+        ["File", mono(artifact.mime ?? "unknown type")],
+        ["Size", formatBytes(artifact.size)],
+        [
+          "Evidence run",
+          mono(artifact.run && shortHash(artifact.run.replace(/^qa_/, ""), 8)),
+        ],
+      ],
+      "fields-inline",
+    ),
+    actions,
+  );
+  return node;
 }
 function paintCard(id) {
   const card = cards.get(id);
@@ -967,6 +995,15 @@ function renderGrid() {
     cards.clear();
     return;
   }
+  // Each row names its own cells, so the printed heading is for the eye only.
+  const head = el("div", undefined, "evidence-head");
+  head.setAttribute("aria-hidden", "true");
+  head.append(
+    ...["What", "Outcome", "Task", "By", "Captured"].map((name) =>
+      el("span", name),
+    ),
+  );
+  nodes.push(head);
   const grid = el("ul", undefined, "evidence-grid");
   const next = new Map();
   for (const artifact of gallery.artifacts) {

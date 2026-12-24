@@ -1,7 +1,9 @@
 // Usage & cost (#/usage), from /api/usage. Figures are retained counters and
 // observations, never billing totals, and anything the retained history does
-// not cover is shown as Not recorded (dashed), never as zero. The 24-hour chart
-// is inline SVG with a data table beside it as the accessible alternative.
+// not cover is shown as Not recorded (dashed), never as zero. The page reads
+// top down: the totals with what each one covers, the last 24 hours as inline
+// SVG (with a data table as the accessible alternative), then agents, runs and
+// costs in one table each, so that they can be compared down a column.
 
 import { usageResource } from "./aux.js";
 import { badge } from "./badges.js";
@@ -25,11 +27,14 @@ import {
   coverageNotes,
   durationRows,
   harnessName,
+  highestCost,
   laneMeter,
   modelName,
   retiredCostNote,
   seriesRows,
+  tokenCoverage,
   tokenFacts,
+  totalCoverage,
   totalsNote,
 } from "./usage-core.js";
 import {
@@ -66,12 +71,13 @@ const levelText = {
   unknown: ["Unknown", "unknown"],
 };
 
-/** The chart is drawn at the width it is shown at (in steps, up to 720). */
-const chartWidth = () =>
-  Math.min(
-    720,
-    Math.max(280, Math.floor(($("usage-body").clientWidth - 30) / 20) * 20),
-  );
+const capSource = { lane: "own cap", default: "default cap" };
+
+/** The chart is drawn at the width it is shown at, in steps. */
+const chartWidth = () => {
+  const space = document.querySelector(".chart-frame")?.clientWidth || 720;
+  return Math.min(860, Math.max(280, Math.floor(space / 20) * 20));
+};
 
 function chartElement(series, bucketStarts, title) {
   const model = chartModel(series, bucketStarts, { width: chartWidth() });
@@ -80,7 +86,7 @@ function chartElement(series, bucketStarts, title) {
     viewBox: `0 0 ${model.width} ${model.height}`,
     role: "img",
     "aria-label": chartLabel(model, title),
-    preserveAspectRatio: "xMidYMid meet",
+    preserveAspectRatio: "xMinYMid meet",
   });
   for (const tick of model.ticks) {
     root.append(
@@ -104,43 +110,49 @@ function chartElement(series, bucketStarts, title) {
     );
   }
   for (const bar of model.bars) {
-    const hourText = bar.label || "this hour";
-    if (!bar.known) {
-      const unknown = svg("rect", {
-        class: "chart-unknown",
-        x: bar.x,
+    // The whole slot answers to the pointer, not only a thin or missing bar.
+    const slot = svg("g", { class: "chart-slot" });
+    const runs = `${bar.value} ${bar.value === 1 ? "run" : "runs"}`;
+    slot.append(
+      svg(
+        "title",
+        {},
+        `${bar.label || "this hour"}: ${bar.known ? runs : "not recorded"}`,
+      ),
+      svg("rect", {
+        class: "chart-hit",
+        x: bar.slotX,
         y: model.top,
-        width: bar.width,
+        width: bar.slotWidth,
         height: model.plotH,
-        rx: 3,
-      });
-      unknown.append(svg("title", {}, `${hourText}: not recorded`));
-      root.append(unknown);
-    } else if (bar.value > 0) {
-      const column = svg("path", {
-        class: "chart-bar",
-        d: barPath(bar, model.baseline),
-      });
-      column.append(
-        svg(
-          "title",
-          {},
-          `${hourText}: ${bar.value} ${bar.value === 1 ? "run" : "runs"}`,
-        ),
+      }),
+    );
+    root.append(slot);
+    if (!bar.known)
+      slot.append(
+        svg("rect", {
+          class: "chart-unknown",
+          x: bar.x,
+          y: model.top,
+          width: bar.width,
+          height: model.plotH,
+        }),
       );
-      root.append(column);
-    } else {
-      // A measured zero is a short tick on the baseline, distinct from the dashed unknown.
-      const zero = svg("rect", {
-        class: "chart-zero",
-        x: bar.x,
-        y: model.baseline - 2,
-        width: bar.width,
-        height: 2,
-      });
-      zero.append(svg("title", {}, `${hourText}: 0 runs`));
-      root.append(zero);
-    }
+    else if (bar.value > 0)
+      slot.append(
+        svg("path", { class: "chart-bar", d: barPath(bar, model.baseline) }),
+      );
+    // A measured zero is a short tick on the baseline, distinct from the dashed unknown.
+    else
+      slot.append(
+        svg("rect", {
+          class: "chart-zero",
+          x: bar.x,
+          y: model.baseline - 2,
+          width: bar.width,
+          height: 2,
+        }),
+      );
     if (bar.index % model.labelEvery === 0)
       root.append(
         svg(
@@ -177,9 +189,10 @@ function chartElement(series, bucketStarts, title) {
       y2: model.baseline,
     }),
   );
-  return { svg: root, model };
+  return root;
 }
 
+let drawChart = null;
 function chartPanel(data, laneId) {
   const lane = laneId
     ? (data.lanes ?? []).find((candidate) => candidate.lane === laneId)
@@ -205,13 +218,13 @@ function chartPanel(data, laneId) {
     );
     return panel("usage-chart-heading", title, nodes);
   }
-  const { svg: chart, model } = chartElement(
-    series,
-    data.window?.bucketStarts,
-    title,
-  );
+  const model = chartModel(series, data.window?.bucketStarts);
   const frame = el("div", undefined, "chart-frame");
-  frame.append(chart);
+  // Drawn once the frame is on the page and has a width.
+  drawChart = () =>
+    frame.replaceChildren(
+      chartElement(series, data.window?.bucketStarts, title),
+    );
   nodes.push(frame);
   if (model.unknown > 0) {
     const legend = el("p", undefined, "chart-legend");
@@ -242,6 +255,7 @@ function chartPanel(data, laneId) {
     dataTable({
       label: `${title}, as a table`,
       columns: ["Hour starting", "Runs started"],
+      numeric: ["Runs started"],
       rows: rows.map((row) => ({
         key: row.start ?? "",
         cells: [
@@ -252,102 +266,12 @@ function chartPanel(data, laneId) {
     }),
   );
   nodes.push(table);
-  return panel("usage-chart-heading", title, nodes);
-}
-
-function meterBlock(lane, meter) {
-  const [text, tone] = levelText[meter.level];
-  const wrap = el("div", undefined, "meter-block");
-  const line = el("div", undefined, "meter-line");
-  if (meter.meter) {
-    const node = document.createElement("meter");
-    node.className = `meter meter-${meter.level}`;
-    node.min = meter.meter.min;
-    node.max = meter.meter.max;
-    node.low = meter.meter.low;
-    node.high = meter.meter.high;
-    node.optimum = meter.meter.optimum;
-    node.value = meter.meter.value;
-    node.setAttribute("aria-label", `Runs this hour for ${lane.lane}`);
-    node.setAttribute("aria-valuetext", meter.text);
-    node.textContent = `${meter.used} of ${meter.cap}`;
-    line.append(node);
-  } else line.append(el("span", undefined, "meter meter-unknown"));
-  line.append(badge(text, tone));
-  wrap.append(line, el("p", meter.text, "meter-text"));
-  const detail = [];
-  if (meter.remaining !== null)
-    detail.push(`${formatCount(meter.remaining)} left this hour`);
-  if (meter.source) detail.push(`using ${meter.source}`);
-  if (detail.length) wrap.append(el("p", detail.join(" · "), "note"));
-  return wrap;
-}
-
-function durationsBlock(lane) {
-  const rows = durationRows(lane);
-  const limit = lane.durations?.maxRunMinutes;
-  const block = el("div", undefined, "usage-block");
-  block.append(el("h4", "Recent run durations"));
-  if (!rows.length) {
-    block.append(
-      el("p", "No finished run is retained for this agent.", "note"),
-    );
-    return block;
-  }
-  block.append(
-    dataTable({
-      label: `Recent run durations for ${lane.lane}`,
-      columns: ["Task", "Finished", "Duration", "Against the limit"],
-      rows: rows.map((row, index) => ({
-        key: String(index),
-        cells: [
-          row.task
-            ? link(hrefFor("tasks", { task: row.task }), row.task, "mono")
-            : el("span", "Coordination", "is-unknown"),
-          row.finishedAt ? timeEl(row.finishedAt) : null,
-          row.duration,
-          row.overLimit === null
-            ? unknownValue("No limit known")
-            : row.overLimit
-              ? badge("Over the limit", "danger")
-              : badge("Within the limit", "success"),
-        ],
-      })),
-    }),
+  return panel(
+    "usage-chart-heading",
+    title,
+    nodes,
+    el("span", "last 24 hours, local time", "count"),
   );
-  if (limit)
-    block.append(
-      el(
-        "p",
-        `Run limit: ${formatCount(limit)} ${limit === 1 ? "minute" : "minutes"}.`,
-        "note",
-      ),
-    );
-  return block;
-}
-
-function tokensBlock(lane) {
-  const facts = tokenFacts(lane.tokens);
-  const block = el("div", undefined, "usage-block");
-  block.append(
-    el("h4", "Reported token counters"),
-    fields([
-      [
-        "Input tokens",
-        facts.input.value === null ? null : facts.input.value,
-        "Not recorded",
-      ],
-      ["Input coverage", facts.input.coverage, "Not recorded"],
-      ["Output tokens", facts.output.value, "Not recorded"],
-      ["Output coverage", facts.output.coverage, "Not recorded"],
-    ]),
-    el(
-      "p",
-      "Reported counters, not billing totals. Only records whose provider reported the value are counted.",
-      "note",
-    ),
-  );
-  return block;
 }
 
 const amountCell = (tally) =>
@@ -405,12 +329,13 @@ function costPanel(data) {
   button.addEventListener("click", () => downloadCosts(data, status));
   const actions = el("div", undefined, "usage-cost-actions");
   actions.append(button, status);
-  const byAgent = el("div", undefined, "usage-block");
+  const byAgent = el("div", undefined, "usage-cost-table");
   byAgent.append(
     el("h3", "By agent"),
     dataTable({
       label: "Reported cost by agent",
       columns: ["Agent", "Reported cost", "Coverage"],
+      numeric: ["Reported cost"],
       rows: costs.agents.map((agent) => ({
         key: agent.lane ?? "",
         cells: [
@@ -422,12 +347,13 @@ function costPanel(data) {
       })),
     }),
   );
-  const byModel = el("div", undefined, "usage-block");
+  const byModel = el("div", undefined, "usage-cost-table");
   byModel.append(
     el("h3", "By model"),
     dataTable({
       label: "Reported cost by model",
       columns: ["Model", "Tool", "Reported cost", "Coverage"],
+      numeric: ["Reported cost"],
       rows: costs.models.map((row, index) => {
         const name = el("span");
         name.append(
@@ -451,125 +377,267 @@ function costPanel(data) {
       "note",
     ),
   );
-  return panel(id, title, [
-    facts,
-    noteList(costNotes(costs)),
-    byAgent,
-    byModel,
-    actions,
-  ]);
+  const tables = el("div", undefined, "usage-cost-tables");
+  tables.append(byAgent, byModel);
+  return panel(id, title, [facts, noteList(costNotes(costs)), tables, actions]);
 }
 
-function costBlock(lane, total) {
-  const facts = costFacts(lane.cost);
-  const retired = retiredCostNote(lane.cost);
-  const block = el("div", undefined, "usage-block");
-  block.append(el("h4", "Cost of the latest runs"));
-  if (retired) block.append(el("p", retired, "note"));
-  if (!facts.hasData && facts.cap === null && !retired) {
-    block.append(
-      el(
-        "p",
-        `No cost cap is configured and no cost was reported.${total?.reportedRuns ? " Earlier runs did report one; see the total above." : " Not every tool reports one."}`,
-        "note",
-      ),
-    );
-    return block;
-  }
-  const status =
-    facts.anyOverCap === true
-      ? badge("Over cap", "danger")
-      : facts.anyOverCap === false
-        ? badge("Within cap", "success")
-        : null;
-  block.append(
-    fields([
-      ["Cap per run", facts.cap, "No cap configured"],
-      ["Highest observed", facts.maxObserved, "Not recorded"],
-      ["Against the cap", status, "Cannot compare: no cap or no observation"],
-    ]),
+/** A value with a quieter line below it. */
+function twoLines(value, below) {
+  const cell = el("div", undefined, "usage-cell");
+  cell.append(value instanceof Node ? value : el("span", value));
+  if (below instanceof Node) cell.append(below);
+  else if (below) cell.append(el("span", below, "inline-note"));
+  return cell;
+}
+const agentLink = (lane) =>
+  link(hrefFor("agents", { agent: lane }), lane, "agent-name");
+const taskLink = (task) =>
+  task
+    ? link(hrefFor("tasks", { task }), task, "mono")
+    : el("span", "Coordination", "is-unknown");
+
+function meterCell(lane, meter) {
+  if (!meter.meter)
+    return el("span", meter.text, meter.used === null ? "is-unknown" : "");
+  const cell = el("div", undefined, "meter-line");
+  const node = document.createElement("meter");
+  node.className = `meter meter-${meter.level}`;
+  node.min = meter.meter.min;
+  node.max = meter.meter.max;
+  node.low = meter.meter.low;
+  node.high = meter.meter.high;
+  node.optimum = meter.meter.optimum;
+  node.value = meter.meter.value;
+  node.setAttribute("aria-label", `Runs this hour for ${lane.lane}`);
+  node.setAttribute("aria-valuetext", meter.text);
+  node.textContent = `${meter.used} of ${meter.cap}`;
+  cell.append(
+    el(
+      "span",
+      `${formatCount(meter.used)} of ${formatCount(meter.cap)}`,
+      "meter-text",
+    ),
+    node,
   );
-  if (facts.rows.length)
-    block.append(
+  return cell;
+}
+
+function agentRow(lane) {
+  const meter = laneMeter(lane);
+  const tokens = tokenFacts(lane.tokens);
+  const cost = costFacts(lane.cost);
+  const [text, tone] = levelText[meter.level];
+  const left =
+    meter.remaining === null ? null : `${formatCount(meter.remaining)} left`;
+  return {
+    key: lane.lane,
+    className: "lane-usage",
+    cells: [
+      twoLines(
+        agentLink(lane.lane),
+        lane.enabled === false ? "Disabled" : undefined,
+      ),
+      meterCell(lane, meter),
+      twoLines(
+        badge(text, tone),
+        [left, capSource[lane.runs?.capSource]].filter(Boolean).join(", "),
+      ),
+      tokens.input.value,
+      tokens.output.value,
+      tokenCoverage(lane.tokens),
+      cost.anyOverCap === true
+        ? twoLines(cost.maxObserved, badge("Over cap", "danger"))
+        : cost.maxObserved,
+      cost.cap ?? unknownValue("No cap"),
+    ],
+  };
+}
+function agentsPanel(lanes) {
+  const nodes = [
+    dataTable({
+      label: "Usage by agent",
+      className: "usage-table",
+      columns: [
+        "Agent",
+        "Runs this hour",
+        "Hourly cap",
+        "Input tokens",
+        "Output tokens",
+        "Reported by",
+        "Highest run cost",
+        "Run cost cap",
+      ],
+      numeric: [
+        "Input tokens",
+        "Output tokens",
+        "Highest run cost",
+        "Run cost cap",
+      ],
+      rows: lanes.map(agentRow),
+    }),
+    el(
+      "p",
+      "Tokens are reported counters, not billing totals. A cost is one run's figure as its harness reported it, not an invoice; not every harness reports one.",
+      "note",
+    ),
+  ];
+  for (const lane of lanes) {
+    const retired = retiredCostNote(lane.cost);
+    if (retired) nodes.push(el("p", `${lane.lane}: ${retired}`, "note"));
+  }
+  return panel("usage-agents-heading", "By agent", nodes);
+}
+
+const newestFirst = (key) => (a, b) =>
+  String(b[key] ?? "").localeCompare(String(a[key] ?? ""));
+function runsPanel(lanes) {
+  const rows = lanes
+    .flatMap((lane) =>
+      durationRows(lane).map((row) => ({
+        ...row,
+        lane: lane.lane,
+        limit: lane.durations?.maxRunMinutes,
+      })),
+    )
+    .sort(newestFirst("finishedAt"));
+  const without = lanes
+    .filter((lane) => !durationRows(lane).length)
+    .map((lane) => lane.lane);
+  const nodes = [];
+  if (rows.length)
+    nodes.push(
       dataTable({
-        label: `Recent reported costs for ${lane.lane}`,
-        columns: ["Task", "When", "Reported cost", "Against the cap"],
-        rows: facts.rows.map((row, index) => ({
+        label: "Recent run durations",
+        className: "usage-table",
+        columns: [
+          "Agent",
+          "Task",
+          "Finished",
+          "Duration",
+          "Run limit",
+          "Against the limit",
+        ],
+        numeric: ["Duration", "Run limit"],
+        rows: rows.map((row, index) => ({
           key: String(index),
           cells: [
-            row.task
-              ? link(hrefFor("tasks", { task: row.task }), row.task, "mono")
-              : el("span", "Coordination", "is-unknown"),
-            row.at ? timeEl(row.at) : null,
-            row.cost,
-            row.overCap === null
-              ? unknownValue("No cap")
-              : row.overCap
-                ? badge("Over cap", "danger")
-                : badge("Within cap", "success"),
+            row.lane,
+            taskLink(row.task),
+            row.finishedAt ? timeEl(row.finishedAt) : null,
+            row.duration,
+            row.limit ? `${formatCount(row.limit)} min` : null,
+            row.overLimit === null
+              ? unknownValue("No limit known")
+              : row.overLimit
+                ? badge("Over the limit", "danger")
+                : badge("Within the limit", "success"),
           ],
         })),
       }),
     );
-  block.append(
-    el(
-      "p",
-      "The latest run of each task, as its tool reported it; not an invoice.",
-      "note",
-    ),
-  );
-  return block;
-}
-
-function laneCard(lane, total) {
-  const meter = laneMeter(lane);
-  const card = el("article", undefined, "panel lane-usage");
-  card.dataset.lane = lane.lane;
-  const head = el("div", undefined, "lane-usage-head");
-  const heading = el("h3");
-  heading.append(
-    link(hrefFor("agents", { agent: lane.lane }), lane.lane, "agent-name"),
-  );
-  head.append(heading);
-  if (lane.enabled !== null)
-    head.append(
-      badge(
-        lane.enabled ? "Enabled" : "Disabled",
-        lane.enabled ? "success" : "neutral",
-      ),
+  if (without.length)
+    nodes.push(
+      el("p", `No finished run is retained for ${without.join(", ")}.`, "note"),
     );
-  card.append(
-    head,
-    meterBlock(lane, meter),
-    durationsBlock(lane),
-    tokensBlock(lane),
-    costBlock(lane, total),
-  );
-  return card;
+  return panel("usage-runs-heading", "Recent run durations", nodes);
 }
 
+function costsPanel(lanes, total) {
+  const rows = lanes
+    .flatMap((lane) => {
+      const facts = costFacts(lane.cost);
+      return facts.rows.map((row) => ({
+        ...row,
+        lane: lane.lane,
+        cap: facts.cap,
+      }));
+    })
+    .sort(newestFirst("at"));
+  const nodes = rows.length
+    ? [
+        dataTable({
+          label: "Recent reported costs",
+          className: "usage-table",
+          columns: [
+            "Agent",
+            "Task",
+            "When",
+            "Reported cost",
+            "Cap",
+            "Against the cap",
+          ],
+          numeric: ["Reported cost", "Cap"],
+          rows: rows.map((row, index) => ({
+            key: String(index),
+            cells: [
+              row.lane,
+              taskLink(row.task),
+              row.at ? timeEl(row.at) : null,
+              row.cost,
+              row.cap ?? unknownValue("No cap"),
+              row.overCap === null
+                ? unknownValue("Not compared")
+                : row.overCap
+                  ? badge("Over cap", "danger")
+                  : badge("Within cap", "success"),
+            ],
+          })),
+        }),
+      ]
+    : [
+        el(
+          "p",
+          `No cost was reported by the latest runs.${total?.reportedRuns ? " Earlier runs did report one; see the total above." : " Not every tool reports one."}`,
+          "note",
+        ),
+      ];
+  return panel("usage-costs-heading", "Recent reported costs", nodes);
+}
+
+/** One line of the totals: what it is, the figure, and what it covers. */
+function ledger(rows) {
+  const list = el("dl", undefined, "usage-ledger");
+  for (const [label, value, covers, unknownText] of rows) {
+    const line = el("div");
+    line.append(
+      el("dt", label),
+      value === null || value === undefined
+        ? el("dd", unknownText ?? "Not recorded", "is-unknown")
+        : el("dd", value),
+      el("dd", covers ?? "", "inline-note"),
+    );
+    list.append(line);
+  }
+  return list;
+}
 function summaryPanel(data) {
   const total = data.total ?? {};
-  return panel("usage-summary-heading", "This hour and recorded so far", [
-    fields([
+  const top = highestCost(data.lanes);
+  return panel("usage-summary-heading", "Recorded so far", [
+    ledger([
       [
-        "Runs started in the last hour",
-        total.runsLastHour === null || total.runsLastHour === undefined
-          ? null
-          : formatCount(total.runsLastHour),
+        "Runs in the last hour",
+        formatCount(total.runsLastHour),
+        "all agents",
         data.coverage?.counters?.state === "missing"
           ? "None yet: the supervisor has not run"
           : "Not recorded (supervisor state unreadable)",
       ],
       [
-        "Input tokens (reported counters)",
+        "Input tokens",
         formatCount(total.tokens?.input),
-        "Not recorded",
+        totalCoverage(data.lanes, "input"),
       ],
       [
-        "Output tokens (reported counters)",
+        "Output tokens",
         formatCount(total.tokens?.output),
-        "Not recorded",
+        totalCoverage(data.lanes, "output"),
+      ],
+      [
+        "Highest cost of one run",
+        top?.cost,
+        top ? `reported for ${top.lane}` : "no harness reported one",
       ],
     ]),
     el("p", totalsNote(data.coverage?.counters), "note"),
@@ -577,6 +645,7 @@ function summaryPanel(data) {
     ...(data.caps?.configMissing
       ? [link(hrefFor("setup"), "Set up a configuration")]
       : []),
+    coveragePanel(data),
   ]);
 }
 
@@ -613,12 +682,10 @@ export function renderUsage() {
   if ($("usage-lane").value !== laneId) $("usage-lane").value = laneId;
   const nodes = [];
   if (status === "error") nodes.push(staleNote(error, loadedAt, retry));
-  nodes.push(
-    summaryPanel(data),
-    costPanel(data),
-    chartPanel(data, laneId),
-    coveragePanel(data),
-  );
+  drawChart = null;
+  const top = el("div", undefined, "usage-top");
+  top.append(summaryPanel(data), chartPanel(data, laneId));
+  nodes.push(top, costPanel(data));
   const lanes = data.lanes ?? [];
   if (!lanes.length)
     nodes.push(
@@ -628,22 +695,18 @@ export function renderUsage() {
       ),
     );
   else {
-    const grid = el("div", undefined, "usage-grid");
-    grid.append(
-      ...lanes
-        .filter((lane) => !laneId || lane.lane === laneId)
-        .map((lane) =>
-          laneCard(
-            lane,
-            data.costs?.agents.find((agent) => agent.lane === lane.lane),
-          ),
-        ),
-    );
-    nodes.push(grid);
+    const shown = lanes.filter((lane) => !laneId || lane.lane === laneId);
+    if (shown.length)
+      nodes.push(
+        agentsPanel(shown),
+        runsPanel(shown),
+        costsPanel(shown, data.costs?.total),
+      );
   }
   const stamp = el("p", `Generated ${date(data.generatedAt)}.`, "note");
   nodes.push(stamp);
   host.replaceChildren(...nodes);
+  drawChart?.();
 }
 
 let watchedWidth = null;

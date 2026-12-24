@@ -6,9 +6,22 @@
     <meta name="color-scheme" content="light dark" />
     <title>Crewplane · Coordination</title>
     <script src="/theme-boot.js"></script>
+    <link rel="stylesheet" href="/fonts.css" />
     <link rel="stylesheet" href="/theme.css" />
     <link rel="stylesheet" href="/dashboard.css" />
+    <link rel="stylesheet" href="/styles/overview.css" />
+    <link rel="stylesheet" href="/styles/tasks.css" />
+    <link rel="stylesheet" href="/styles/agents.css" />
+    <link rel="stylesheet" href="/styles/messages.css" />
+    <link rel="stylesheet" href="/styles/controls.css" />
+    <link rel="stylesheet" href="/styles/runs.css" />
+    <link rel="stylesheet" href="/styles/usage.css" />
+    <link rel="stylesheet" href="/styles/evidence.css" />
+    <link rel="stylesheet" href="/styles/audit.css" />
+    <link rel="stylesheet" href="/styles/setup.css" />
+    <link rel="stylesheet" href="/styles/dialogs.css" />
     <link rel="stylesheet" href="/graph-renderer.css" />
+    <link rel="stylesheet" href="/styles/print.css" />
     <script type="module" src="/graph-viewer.js"></script>
     <script type="module" src="/dashboard.js"></script>
     <script type="module" src="/runs.js"></script>
@@ -18,7 +31,7 @@
     <div class="app">
       <div id="sidebar" class="sidebar">
         <a class="brand" href="#/overview">
-          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M4.5 7.7L12 12l7.5-4.3M12 12v8.5" /></svg>
+          <svg class="brand-mark" viewBox="0 0 22 22" aria-hidden="true" fill="currentColor"><rect x="1" y="3" width="15" height="4" /><rect class="strip-lead" x="6" y="9" width="15" height="4" /><rect x="1" y="15" width="15" height="4" /></svg>
           <span class="brand-text">Crewplane</span>
         </a>
         <button id="palette-open" class="search-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /">
@@ -41,27 +54,31 @@
         </button>
         <nav id="primary-nav" class="primary-nav" aria-label="Primary">
           <ul>
-            <li><a data-nav="overview" href="#/overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg><span class="nav-label">Overview</span></a></li>
-            <li><a data-nav="tasks" href="#/tasks"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" /></svg><span class="nav-label">Tasks</span><span class="nav-count" data-count="tasks" hidden></span></a></li>
-            <li><a data-nav="agents" href="#/agents"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="8" r="3.5" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M17.5 14.6c2 .8 3.5 2.9 3.5 5.4" /></svg><span class="nav-label">Agents</span><span class="nav-count" data-count="agents" hidden></span></a></li>
-            <li><a data-nav="messages" href="#/messages"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z" /></svg><span class="nav-label">Messages</span><span class="nav-count" data-count="messages" hidden></span></a></li>
-            <li><a data-nav="runs" href="#/runs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg><span class="nav-label">Runs</span></a></li>
-            <li><a data-nav="relationships" href="#/relationships"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="12" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="M8.2 7.2l7.6 3.6M8.2 16.8l7.6-3.6" /></svg><span class="nav-label">Relationships</span></a></li>
-            <li><a data-nav="usage" href="#/usage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span class="nav-label">Usage &amp; cost</span></a></li>
-            <li><a data-nav="evidence" href="#/evidence"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10.5" r="1.7" /><path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4" /></svg><span class="nav-label">Evidence</span></a></li>
-            <li><a data-nav="audit" href="#/audit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9l3 3V20.5H6zM9 11h6M9 14.5h6M9 18h4" /></svg><span class="nav-label">Control log</span></a></li>
-            <li><a data-nav="setup" href="#/setup"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" /></svg><span class="nav-label">Setup &amp; config</span><span class="nav-count" data-count="setup" hidden></span></a></li>
-            <li><a data-nav="system" href="#/system"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg><span class="nav-label">System &amp; notes</span></a></li>
+            <li><a data-nav="overview" href="#/overview"><span class="nav-label">Overview</span></a></li>
+            <li><a data-nav="tasks" href="#/tasks"><span class="nav-label">Tasks</span><span class="nav-count" data-count="tasks" hidden></span></a></li>
+            <li><a data-nav="agents" href="#/agents"><span class="nav-label">Agents</span><span class="nav-count" data-count="agents" hidden></span></a></li>
+            <li><a data-nav="messages" href="#/messages"><span class="nav-label">Messages</span><span class="nav-count" data-count="messages" hidden></span></a></li>
+          </ul>
+          <h2 id="nav-history" class="nav-heading">History</h2>
+          <ul aria-labelledby="nav-history">
+            <li><a data-nav="runs" href="#/runs"><span class="nav-label">Runs</span></a></li>
+            <li><a data-nav="evidence" href="#/evidence"><span class="nav-label">Evidence</span></a></li>
+            <li><a data-nav="usage" href="#/usage"><span class="nav-label">Usage &amp; cost</span></a></li>
+            <li><a data-nav="audit" href="#/audit"><span class="nav-label">Control log</span></a></li>
+          </ul>
+          <h2 id="nav-project" class="nav-heading">Project</h2>
+          <ul aria-labelledby="nav-project">
+            <li><a data-nav="relationships" href="#/relationships"><span class="nav-label">Relationships</span></a></li>
+            <li><a data-nav="setup" href="#/setup"><span class="nav-label">Setup &amp; config</span><span class="nav-count" data-count="setup" hidden></span></a></li>
+            <li><a data-nav="system" href="#/system"><span class="nav-label">System &amp; notes</span></a></li>
           </ul>
           <div class="nav-tools">
-            <fieldset class="theme-switch" aria-label="Theme">
+            <fieldset class="theme-switch" aria-label="Brightness">
               <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
               <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
               <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
             </fieldset>
-            <button id="prefs-open" class="nav-tool-button" type="button" aria-haspopup="dialog">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" /></svg>
-              <span>Preferences</span>
+            <button id="prefs-open" class="nav-tool-button" type="button" aria-haspopup="dialog"><span>Preferences</span>
             </button>
           </div>
         </nav>
@@ -72,49 +89,45 @@
         <header class="view-header">
           <h1 id="view-title" tabindex="-1">Overview</h1>
           <p id="view-subtitle" class="view-subtitle"></p>
+          <section id="fleet" class="fleet" aria-label="Crew status"></section>
         </header>
-        <div id="error" class="banner" role="alert" hidden></div>
+        <div id="error-banner" class="banner" hidden>
+          <div id="error" role="alert" hidden></div>
+          <button id="error-retry" type="button">Retry now</button>
+        </div>
         <p id="copy-status" class="sr-only" role="status"></p>
         <p id="arrival-status" class="sr-only" role="status"></p>
         <main id="main" tabindex="-1">
           <div id="loading" class="loading" role="status">Loading the coordination snapshot…</div>
 
           <section id="view-overview" class="view" aria-labelledby="view-title" hidden>
-            <div id="metrics" class="metrics"></div>
-            <div class="overview-grid">
-              <section class="panel" aria-labelledby="attention-heading">
+            <section class="progress" aria-labelledby="progress-heading">
+              <h2 id="progress-heading" class="sr-only">Task progress</h2>
+              <div id="task-summary"></div>
+              <div id="metrics" class="metrics"></div>
+            </section>
+            <div id="overview-hold"></div>
+            <div id="overview-grid" class="overview-grid">
+              <section class="panel overview-attention" aria-labelledby="attention-heading">
                 <div class="panel-head">
                   <h2 id="attention-heading">Needs attention</h2>
                   <span id="attention-count" class="count"></span>
                 </div>
                 <div id="attention"></div>
               </section>
-              <div class="overview-side">
-                <section class="panel" aria-labelledby="health-heading">
-                  <div class="panel-head">
-                    <h2 id="health-heading">System health</h2>
-                    <a class="panel-link" href="#/system">Details</a>
-                  </div>
-                  <div id="health-summary"></div>
-                </section>
-                <section class="panel shortcuts-panel" aria-labelledby="shortcuts-heading">
-                  <div class="panel-head"><h2 id="shortcuts-heading">Shortcuts</h2></div>
-                  <ul id="shortcuts" class="shortcuts"></ul>
-                </section>
-              </div>
-              <section class="panel" aria-labelledby="progress-heading">
+              <section class="panel overview-crew" aria-labelledby="agents-glance-heading">
                 <div class="panel-head">
-                  <h2 id="progress-heading">Task progress</h2>
-                  <a class="panel-link" href="#/tasks">All tasks</a>
-                </div>
-                <div id="task-summary"></div>
-              </section>
-              <section class="panel" aria-labelledby="agents-glance-heading">
-                <div class="panel-head">
-                  <h2 id="agents-glance-heading">Agents</h2>
+                  <h2 id="agents-glance-heading">Crew</h2>
                   <a class="panel-link" href="#/agents">All agents</a>
                 </div>
                 <div id="agent-summary"></div>
+              </section>
+              <section class="panel overview-health" aria-labelledby="health-heading">
+                <div class="panel-head">
+                  <h2 id="health-heading">System health</h2>
+                  <a class="panel-link" href="#/system">Details</a>
+                </div>
+                <div id="health-summary"></div>
               </section>
             </div>
           </section>
@@ -203,7 +216,7 @@
                 <button id="messages-all" type="button" aria-pressed="false">All <span id="message-count" class="segmented-count"></span></button>
               </fieldset>
               <label class="field field-grow">Search<input id="message-search" type="search" placeholder="Message, task or agent…" autocomplete="off" /></label>
-              <label class="field">Agent<select id="message-agent" aria-describedby="message-agent-help"><option value="">All agents</option></select><span id="message-agent-help" class="field-help" aria-hidden="true">Also shows messages sent to everyone</span></label>
+              <label class="field">Agent<select id="message-agent" aria-describedby="message-agent-help"><option value="">All agents</option></select></label>
               <label class="field">Phase<select id="message-phase"><option value="">All phases</option></select></label>
               <div class="toolbar-actions">
                 <button id="messages-clear" class="text-button" type="button" hidden>Clear filters</button>
@@ -211,6 +224,7 @@
             </fieldset>
             <div class="view-meta">
               <span id="message-result" class="count" role="status"></span>
+              <span id="message-agent-help" class="inline-note" aria-hidden="true" hidden>Also shows messages sent to everyone</span>
             </div>
             <p id="messages-note" class="note messages-note" hidden></p>
             <p id="messages-notice" class="note messages-note" role="status"></p>
@@ -239,32 +253,32 @@
                   <span id="runs-status" class="count" role="status">Checking…</span>
                 </div>
                 <fieldset id="run-history" class="run-history" aria-label="Run history" data-scroll-key="run-history"></fieldset>
-                <button id="run-more" type="button" disabled>Older runs</button>
+                <button id="run-more" class="text-button" type="button" disabled>Older runs</button>
               </section>
               <section class="panel runs-timeline" aria-labelledby="timeline-heading">
                 <div class="panel-head">
                   <h2 id="timeline-heading" tabindex="-1">Timeline</h2>
-                  <div class="run-controls">
-                    <label class="check"><input id="run-follow" type="checkbox" checked /> Follow latest events</label>
-                    <button id="run-copy" type="button">Copy safe excerpt</button>
-                    <span id="run-copy-status" class="count" role="status"></span>
-                  </div>
+                  <label class="check"><input id="run-follow" type="checkbox" checked /> Follow latest events</label>
                 </div>
-                <div id="run-summary" class="run-summary"></div>
-                <div id="run-actions" class="run-actions"></div>
-                <fieldset id="run-tools" class="toolbar run-tools" aria-label="Timeline tools">
-                  <label class="field field-grow">Search loaded events<input id="run-search" type="search" maxlength="100" placeholder="Message, tool or status…" autocomplete="off" disabled /></label>
-                  <div class="toolbar-actions">
-                    <button id="run-first-error" type="button" disabled>Jump to first error</button>
-                    <button id="run-copy-json" type="button" disabled>Copy as JSON</button>
-                    <button id="run-download-json" type="button" disabled>Download JSON</button>
-                    <button id="run-compare-toggle" type="button" aria-expanded="false" aria-controls="run-compare" disabled>Compare with another run</button>
-                  </div>
+                <div class="run-head">
+                  <div id="run-summary" class="run-summary"></div>
+                  <div id="run-actions" class="run-actions"></div>
+                </div>
+                <fieldset id="run-tools" class="toolbar run-tools" aria-label="Find in this timeline">
+                  <label class="field field-grow">Search<input id="run-search" type="search" maxlength="100" placeholder="Message, tool or status" autocomplete="off" disabled /></label>
+                  <button id="run-first-error" type="button" disabled>Jump to first error</button>
+                  <p id="run-filter-status" class="count" role="status"></p>
                 </fieldset>
                 <fieldset id="run-kinds" class="chips" aria-label="Filter events by type"></fieldset>
-                <p id="run-filter-status" class="count" role="status"></p>
                 <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: the scrollable timeline must be keyboard scrollable. -->
                 <ol id="run-events" class="timeline" tabindex="0" aria-label="Sanitized chronological run timeline" data-scroll-key="run-events"></ol>
+                <fieldset class="run-exports" aria-label="Compare or take away">
+                  <button id="run-compare-toggle" class="text-button" type="button" aria-expanded="false" aria-controls="run-compare" disabled>Compare with another run</button>
+                  <button id="run-copy" class="text-button" type="button">Copy safe excerpt</button>
+                  <button id="run-copy-json" class="text-button" type="button" disabled>Copy as JSON</button>
+                  <button id="run-download-json" class="text-button" type="button" disabled>Download JSON</button>
+                  <span id="run-copy-status" class="count" role="status"></span>
+                </fieldset>
                 <section id="run-compare" class="run-compare" aria-labelledby="run-compare-heading" hidden>
                   <h3 id="run-compare-heading" tabindex="-1">Compare with another run</h3>
                   <label class="field">Compare with<select id="run-compare-select"><option value="">Choose a run…</option></select></label>
@@ -278,33 +292,37 @@
           </section>
 
           <section id="view-relationships" class="view" aria-labelledby="view-title" hidden>
-            <fieldset class="toolbar" aria-label="Graph options">
-              <label class="field">Graph view
-                <select id="graph-view">
-                  <option value="communication">Communication</option>
-                  <option value="dependencies">Task dependencies</option>
-                </select>
-              </label>
-            </fieldset>
-            <fieldset id="graph-scale" class="toolbar" aria-label="Graph scale options" hidden>
-              <label class="field">Group by
-                <select id="graph-group"><option value="none">No grouping</option></select>
-              </label>
-              <label class="field">Focus distance
-                <select id="graph-hops">
-                  <option value="1">1 hop</option>
-                  <option value="2">2 hops</option>
-                  <option value="3">3 hops</option>
-                </select>
-              </label>
-              <div class="toolbar-actions graph-pager">
-                <span id="graph-focus-state" class="count">No node focused. Use Focus on a node in the list.</span>
-                <button id="graph-focus-clear" class="text-button" type="button" hidden>Clear focus</button>
-                <button id="graph-prev" class="text-button" type="button" disabled>Previous 50</button>
-                <span id="graph-page-state" class="count" role="status"></span>
-                <button id="graph-next" class="text-button" type="button" disabled>Next 50</button>
-              </div>
-            </fieldset>
+            <div class="graph-bar">
+              <fieldset class="toolbar" aria-label="Graph options">
+                <label class="field">Show
+                  <select id="graph-view" aria-label="Graph view">
+                    <option value="communication">Communication</option>
+                    <option value="dependencies">Task dependencies</option>
+                  </select>
+                </label>
+              </fieldset>
+              <fieldset id="graph-scale" class="toolbar" aria-label="Graph scale options" hidden>
+                <label class="field">Group by
+                  <select id="graph-group"><option value="none">No grouping</option></select>
+                </label>
+                <div id="graph-focus" class="toolbar-actions" hidden>
+                  <span id="graph-focus-state" class="count"></span>
+                  <label class="field">within
+                    <select id="graph-hops" aria-label="Focus distance">
+                      <option value="1">1 hop</option>
+                      <option value="2">2 hops</option>
+                      <option value="3">3 hops</option>
+                    </select>
+                  </label>
+                  <button id="graph-focus-clear" class="text-button" type="button" hidden>Clear focus</button>
+                </div>
+                <div id="graph-pager" class="toolbar-actions" hidden>
+                  <button id="graph-prev" class="text-button" type="button" disabled>Previous 50</button>
+                  <span id="graph-page-state" class="count" role="status"></span>
+                  <button id="graph-next" class="text-button" type="button" disabled>Next 50</button>
+                </div>
+              </fieldset>
+            </div>
             <div class="view-meta graph-meta">
               <p id="graph-note" class="note">Waiting for graph data.</p>
               <details class="info" data-key="info-graph-coverage">
@@ -318,7 +336,7 @@
 
           <section id="view-usage" class="view" aria-labelledby="view-title" hidden>
             <fieldset class="toolbar" aria-label="Usage options">
-              <label class="field">Chart for<select id="usage-lane"><option value="">All agents</option></select></label>
+              <label class="field">Show<select id="usage-lane"><option value="">All agents</option></select></label>
               <div class="toolbar-actions">
                 <button id="usage-refresh" class="text-button" type="button">Refresh</button>
               </div>
@@ -340,8 +358,8 @@
               <span id="evidence-count" class="count" role="status"></span>
               <span id="evidence-note" class="inline-note"></span>
               <details class="info" data-key="info-evidence">
-                <summary>How to read this gallery</summary>
-                <p>Each card is one captured screenshot or recording. Images up to 2 MiB load as they scroll into view; larger files, videos and unfamiliar types wait for a click. Files are fetched with your dashboard session and shown from memory, never opened as web addresses. Capturing happens elsewhere, with crewplane evidence append.</p>
+                <summary>How to read this list</summary>
+                <p>Each row is one captured screenshot or recording. Images up to 2 MiB load as they scroll into view; larger files, videos and unfamiliar types wait for a click. Files are fetched with your dashboard session and shown from memory, never opened as web addresses. Capturing happens elsewhere, with crewplane evidence append.</p>
               </details>
             </div>
             <div id="evidence-list"></div>
@@ -387,47 +405,63 @@
           </section>
 
           <section id="view-system" class="view" aria-labelledby="view-title" hidden>
-            <div class="system-grid">
-              <section class="panel" aria-labelledby="headless-heading">
-                <div class="panel-head">
-                  <h2 id="headless-heading">Headless supervisor</h2>
+            <section class="panel" aria-labelledby="processes-heading">
+              <div class="panel-head">
+                <h2 id="processes-heading">Processes</h2>
+                <span class="count">As of their last check. A live process is not proof of model activity.</span>
+              </div>
+              <section class="process" aria-labelledby="headless-heading">
+                <div class="process-head">
+                  <h3 id="headless-heading">Supervisor</h3>
                   <span id="headless-status" role="status">Checking…</span>
+                  <p class="note">Starts agents on their tasks and enforces the limits.</p>
+                  <div id="headless-actions"></div>
                 </div>
-                <div id="headless-note"></div>
-                <div id="headless-budgets"></div>
-                <p class="note">Process liveness is a point-in-time observation, not model activity. Usage covers retained records, not billing.</p>
+                <div class="process-body">
+                  <div id="headless-note"></div>
+                  <div id="headless-budgets"></div>
+                </div>
               </section>
-              <section class="panel" aria-labelledby="monitor-heading">
-                <div class="panel-head">
-                  <h2 id="monitor-heading">Coordination watcher</h2>
+              <section class="process" aria-labelledby="monitor-heading">
+                <div class="process-head">
+                  <h3 id="monitor-heading">Watcher</h3>
                   <span id="monitor-status" role="status">Checking…</span>
+                  <p class="note">Reports open questions and stalled work. Agents still post their own progress.</p>
                 </div>
-                <p id="monitor-note" class="note"></p>
-                <div id="monitor-alerts"></div>
+                <div class="process-body">
+                  <div id="monitor-alerts"></div>
+                  <div id="monitor-note"></div>
+                </div>
               </section>
-              <section class="panel" aria-labelledby="watchdog-heading">
-                <div class="panel-head">
-                  <h2 id="watchdog-heading">Watchdog</h2>
+              <section class="process" aria-labelledby="watchdog-heading">
+                <div class="process-head">
+                  <h3 id="watchdog-heading">Watchdog</h3>
                   <span id="watchdog-status" role="status">Checking…</span>
+                  <p class="note">Checks the supervisor from outside. It reports and never restarts anything.</p>
                 </div>
-                <div id="watchdog-note"></div>
-                <div id="watchdog-alerts"></div>
-              </section>
-              <section id="orphans-panel" class="panel" aria-labelledby="orphans-heading" hidden>
-                <div class="panel-head">
-                  <h2 id="orphans-heading">Assignments without task cards</h2>
-                  <span id="orphans-count" class="count"></span>
+                <div class="process-body">
+                  <div id="watchdog-alerts"></div>
+                  <div id="watchdog-note"></div>
                 </div>
-                <div id="orphans"></div>
               </section>
-              <section class="panel system-wide" aria-labelledby="milestones-heading">
-                <div class="panel-head"><h2 id="milestones-heading">Milestone status &amp; verification notes</h2></div>
-                <pre id="milestones" data-scroll-key="milestones"></pre>
-              </section>
-            </div>
-            <p class="note">Task cards, project notes and the shared local board update by themselves while this page is open. No external services are used.</p>
+            </section>
+            <section id="orphans-panel" class="panel" aria-labelledby="orphans-heading" hidden>
+              <div class="panel-head">
+                <h2 id="orphans-heading">Assignments without task cards</h2>
+                <span id="orphans-count" class="count"></span>
+              </div>
+              <div id="orphans"></div>
+            </section>
+            <section class="panel" aria-labelledby="milestones-heading">
+              <div class="panel-head">
+                <h2 id="milestones-heading">Project notes</h2>
+                <span class="count">Milestone status and verification, as written in the project</span>
+              </div>
+              <div id="milestones"></div>
+            </section>
           </section>
         </main>
+        <div id="keybar" class="keybar" hidden></div>
       </div>
     </div>
   </body>

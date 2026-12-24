@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <!-- Source of public/og.png. Render it with `bun run og` in site/. -->
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="../../src/engine/dashboard/theme.css" />
+    <style>
+      @font-face { font-family: "Commit Mono"; font-weight: 400; src: url("../public/fonts/commit-mono-400.woff2"); }
+      @font-face { font-family: "Commit Mono"; font-weight: 700; src: url("../public/fonts/commit-mono-700.woff2"); }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1200px; height: 630px; padding: 64px 72px 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-ui); }
+      .brand { display: flex; align-items: center; gap: 16px; font-size: 32px; font-weight: 700; }
+      .brand svg { width: 44px; height: 44px; }
+      .lead { fill: var(--sidebar-accent); }
+      h1 { margin-top: 44px; font-size: 48px; line-height: 1.25; letter-spacing: -0.02em; max-width: 1050px; }
+      .frame { margin-top: 62px; padding: 0 28px 10px; border: 2px solid var(--border-strong); }
+      .frame p { width: fit-content; margin: -19px 0 6px -14px; padding: 0 14px; background: var(--bg); font-size: 24px; font-weight: 700; }
+      table { width: 100%; border-collapse: collapse; font-size: 23px; }
+      td { padding: 13px 0; }
+      tr + tr td { border-top: 1px solid var(--border); }
+      td:first-child { width: 260px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 22 22" fill="currentColor"><rect x="1" y="3" width="15" height="4" /><rect class="lead" x="6" y="9" width="15" height="4" /><rect x="1" y="15" width="15" height="4" /></svg>
+      Crewplane
+    </div>
+    <h1>Run several coding agents on one repository, one branch per task.</h1>
+    <div class="frame"><p>At a glance</p><table>
+      <tr><td>Works with</td><td>Codex, Claude Code, OpenCode; pi as a reviewer</td></tr>
+      <tr><td>Runs on</td><td>Linux and macOS, one executable</td></tr>
+      <tr><td>Merging</td><td>Always left to you</td></tr>
+    </table></div>
+  </body>
+</html>

@@ -1,11 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { PALETTES } from "./app/prefs-core.js";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const read = (name: string) => readFileSync(join(dir, name), "utf8");
 const theme = read("theme.css");
+const viewStyles = readdirSync(join(dir, "styles")).map(
+  (name) => `styles/${name}`,
+);
 
 /** The declarations inside the block that starts with `opener`. */
 function block(css: string, opener: string) {
@@ -31,9 +35,35 @@ const tokens = (body: string) =>
       (m[2] as string).trim(),
     ]),
   );
-const light = tokens(block(theme, ":root {"));
-const darkAttr = tokens(block(theme, ':root[data-theme="dark"]'));
-const darkMedia = tokens(block(theme, ':root:not([data-theme="light"])'));
+/** Each theme's opening selector, and what the reader calls it. */
+const themes = {
+  crewplane: '[data-palette="crewplane"] {',
+  instrument: '[data-palette="instrument"] {',
+  amber: '[data-palette="amber"] {',
+  paper: '[data-palette="paper"] {',
+};
+const isColour = (value: string) => value.startsWith("light-dark(");
+/** Typefaces, spacing and corners: the values a theme has besides colours. */
+const shape = [
+  "--font-ui",
+  "--font-text",
+  "--font-mono",
+  "--word-gap",
+  "--mono-size",
+  "--radius",
+  "--radius-sm",
+];
+/** One theme's colours in one brightness. */
+function colours(opener: string, half: 1 | 2) {
+  const set = new Map<string, string>();
+  for (const [name, value] of tokens(block(theme, opener))) {
+    if (!isColour(value)) continue;
+    const parts = /^light-dark\(\s*([^,]+),\s*([^,]+?)\s*\)$/.exec(value);
+    if (!parts) throw new Error(`${name}: cannot read ${value}`);
+    set.set(name, parts[half] as string);
+  }
+  return set;
+}
 
 // An independent WCAG 2.x implementation (sRGB relative luminance).
 const channel = (v: number) => {
@@ -61,10 +91,29 @@ it("measures contrast the way WCAG defines it", () => {
   expect(ratio("#ffffff", "#ffffff")).toBeCloseTo(1, 5);
 });
 
-it("defines the same tokens in light and dark, and the two dark blocks agree", () => {
-  expect([...darkAttr.keys()].sort()).toEqual([...light.keys()].sort());
-  expect([...darkMedia.entries()]).toEqual([...darkAttr.entries()]);
-  expect(light.get("color-scheme")).toBeUndefined();
+it("gives every theme the same tokens, each colour with a light and a dark value", () => {
+  expect(
+    [...theme.matchAll(/^\[data-palette="([a-z]+)"\]/gm)].map((m) => m[1]),
+  ).toEqual(Object.keys(themes));
+  const names = [...tokens(block(theme, themes.crewplane)).keys()].sort();
+  for (const opener of Object.values(themes)) {
+    const set = tokens(block(theme, opener));
+    expect([...set.keys()].sort()).toEqual(names);
+    expect([...set].filter(([, v]) => !isColour(v)).map(([k]) => k)).toEqual(
+      shape,
+    );
+    expect(colours(opener, 1).size).toBe(names.length - shape.length);
+  }
+});
+
+it("offers in Preferences and applies at boot exactly the themes the stylesheet has", () => {
+  expect(Object.keys(PALETTES)).toEqual(Object.keys(themes));
+  const boot = read("theme-boot.js");
+  const listed = /palette: \["crewplane\.palette", \[([^\]]+)\]/.exec(
+    boot,
+  )?.[1];
+  // The default is the absence of the attribute.
+  expect(listed?.match(/[a-z]+/g)).toEqual(Object.keys(themes).slice(1));
 });
 
 /** [foreground, background, minimum]. 4.5 for text, 3 for graphics. */
@@ -86,10 +135,12 @@ const pairs: [string, string, number][] = [
   ["--on-accent", "--accent-solid", TEXT],
   ["--on-accent", "--accent-solid-hover", TEXT],
   ["--on-accent", "--danger-solid", TEXT],
+  ["--on-call", "--call-solid", TEXT],
+  ["--on-call", "--call-solid-hover", TEXT],
   ["--text", "--graph-task-fill", TEXT],
+  ["--text", "--sidebar", TEXT],
   ["--sidebar-text", "--sidebar", TEXT],
   ["--sidebar-text", "--sidebar-2", TEXT],
-  ["--sidebar-text", "--sidebar-active", TEXT],
   ["--sidebar-text", "--sidebar-border", TEXT],
   ["--sidebar-muted", "--sidebar", TEXT],
   ["--sidebar-muted", "--sidebar-2", TEXT],
@@ -101,6 +152,16 @@ const pairs: [string, string, number][] = [
   ["--tone-success-text", "--tone-success-bg", TEXT],
   ["--tone-warning-text", "--tone-warning-bg", TEXT],
   ["--tone-danger-text", "--tone-danger-bg", TEXT],
+  // States stand on the page itself, on a panel and on a selected row.
+  ...["neutral", "info", "success", "warning", "danger"].flatMap((tone) =>
+    ["--bg", "--surface", "--accent-weak"].map(
+      (ground): [string, string, number] => [
+        `--tone-${tone}-text`,
+        ground,
+        TEXT,
+      ],
+    ),
+  ),
   ["--danger-text", "--surface", TEXT],
   ["--danger-text", "--surface-2", TEXT],
   ["--danger-text", "--bg", TEXT],
@@ -122,7 +183,6 @@ const pairs: [string, string, number][] = [
   ["--accent", "--surface-2", GRAPHIC],
   ["--accent", "--accent-weak", GRAPHIC],
   ["--sidebar-accent", "--sidebar", GRAPHIC],
-  ["--sidebar-accent", "--sidebar-active", GRAPHIC],
   ["--dot-ok", "--sidebar-2", GRAPHIC],
   ["--dot-bad", "--sidebar-2", GRAPHIC],
   // Text fields: the border is all that sets them off from their surface.
@@ -146,11 +206,15 @@ const pairs: [string, string, number][] = [
   ["--meter-bad", "--surface", GRAPHIC],
 ];
 
-for (const [name, set] of [
-  ["light", light],
-  ["dark", darkAttr],
-] as const) {
-  it(`keeps every foreground and background pair legible in the ${name} theme`, () => {
+for (const [name, half, opener] of Object.entries(themes).flatMap(
+  ([label, start]) =>
+    [
+      [`${label}, light`, 1, start],
+      [`${label}, dark`, 2, start],
+    ] as const,
+)) {
+  it(`keeps every foreground and background pair legible: ${name}`, () => {
+    const set = colours(opener, half);
     const failures: string[] = [];
     for (const [fg, bg, min] of pairs) {
       const a = set.get(fg);
@@ -169,14 +233,11 @@ for (const [name, set] of [
 
 it("uses only defined tokens and no raw colours outside theme.css", () => {
   const defined = new Set([
-    ...light.keys(),
-    "--font-sans",
-    "--font-mono",
-    "--radius",
-    "--radius-sm",
+    ...tokens(block(theme, themes.crewplane)).keys(),
     "--topbar-height",
+    "--keybar-height",
   ]);
-  for (const name of ["dashboard.css", "graph-renderer.css"]) {
+  for (const name of ["dashboard.css", "graph-renderer.css", ...viewStyles]) {
     const css = read(name);
     const used = [...css.matchAll(/var\((--[a-z0-9-]+)/g)].map(
       (m) => m[1] as string,
@@ -205,32 +266,33 @@ it("declares both colour schemes and applies the saved theme before paint", () =
   expect(boot).toBeGreaterThan(0);
   expect(boot).toBeLessThan(html.indexOf('href="/dashboard.css"'));
   expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
-  expect(block(theme, ':root[data-theme="dark"]')).toContain(
-    "color-scheme: dark",
-  );
-  expect(block(theme, ":root {")).toContain("color-scheme: light");
-  expect(theme).toContain(':root[data-theme="dark"]');
-  expect(theme).toContain("@media (prefers-color-scheme: dark)");
+  expect(block(theme, ":root {")).toContain("color-scheme: light dark");
+  for (const choice of ["light", "dark"])
+    expect(block(theme, `:root[data-theme="${choice}"]`)).toContain(
+      `color-scheme: ${choice}`,
+    );
 });
 
-it("prints light whatever the theme: a print block that mirrors the light tokens and outranks both dark blocks", () => {
-  const start = theme.indexOf("@media print");
-  expect(start).toBeGreaterThan(0);
-  const print = tokens(block(theme.slice(start), "html:root"));
-  expect([...print.entries()]).toEqual([...light.entries()]);
-  expect(block(theme.slice(start), "html:root")).toContain(
-    "color-scheme: light",
+it("prints light whatever the theme or brightness", () => {
+  const print = theme.slice(theme.indexOf("@media print"));
+  // Specificity: html:root:not(.x) is (0,2,1); a chosen brightness is (0,2,0).
+  expect(block(print, "html:root:not(.print-never)").trim()).toBe(
+    "color-scheme: light;",
   );
-  // Specificity: html:root:not(.x) is (0,2,1); the dark blocks are (0,2,0).
-  expect(theme.slice(start)).toContain("html:root:not(.print-never)");
-  expect(theme.indexOf("@media print")).toBeGreaterThan(
-    theme.lastIndexOf(':root[data-theme="dark"]'),
+  expect(theme.lastIndexOf(':root[data-theme="dark"]')).toBeLessThan(
+    theme.indexOf("@media print"),
   );
 });
 
 it("print styles hide the chrome and keep tables", () => {
-  const css = read("dashboard.css");
+  const css = read("styles/print.css");
   const print = css.slice(css.lastIndexOf("@media print"));
+  // Loaded last, so that no view's own rule can win over it on paper.
+  const sheets = [
+    ...read("index.html").matchAll(/rel="stylesheet" href="\/([^"]+)"/g),
+  ].map((m) => m[1]);
+  expect(sheets.at(-1)).toBe("styles/print.css");
+  expect(sheets).toEqual(expect.arrayContaining(viewStyles));
   for (const selector of [".skip-link", ".sidebar", "dialog", ".toolbar"])
     expect(print).toContain(selector);
   expect(print).toMatch(/display:\s*none/);
@@ -247,7 +309,7 @@ it("sets text field borders and placeholders from tokens the ratios above cover"
   expect(block(css, "\ninput,\nselect {\n  width")).toContain(
     "var(--input-border)",
   );
-  expect(block(css, ".control-field textarea")).toContain(
-    "var(--input-border)",
-  );
+  expect(
+    block(read("styles/controls.css"), ".control-field textarea"),
+  ).toContain("var(--input-border)");
 });

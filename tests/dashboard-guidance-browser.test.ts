@@ -507,13 +507,13 @@ it("shows a whole request and opens a run in view on a phone", async () => {
 it("fits the usage page at tablet widths", async () => {
   for (const width of [740, 760, 820, 880, 912]) {
     const page = await open(readOnly, "#/usage", { width, height: 1000 }, true);
-    await page.locator(".lane-usage table").first().waitFor();
+    await page.locator(".usage-table").first().waitFor();
     const wide = await page.evaluate(() => {
       const limit = document.documentElement.clientWidth;
       const over = [...document.querySelectorAll("#usage-body *")]
         .filter((n) => n.getBoundingClientRect().right > limit + 1)
         .map((n) => `${n.tagName}.${n.className}`);
-      const cards = [...document.querySelectorAll(".lane-usage")]
+      const cards = [...document.querySelectorAll("#usage-body .panel")]
         .filter((n) => n.scrollWidth > n.clientWidth + 1)
         .map((n) => `card ${n.scrollWidth}>${n.clientWidth}`);
       return [...over, ...cards];

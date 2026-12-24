@@ -128,6 +128,7 @@ it("only ever suggests the fixed commands", () => {
     "crewplane recover",
     "crewplane stop",
     "crewplane start",
+    "crewplane monitor",
     "crewplane doctor",
   ]);
   expect(nextSteps({ state: "not-configured" })).toEqual([

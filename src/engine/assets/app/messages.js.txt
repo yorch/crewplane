@@ -11,7 +11,7 @@ import {
   link,
 } from "./dom.js";
 import { clearButton, hasClearable, syncClear } from "./filters.js";
-import { agentLink, taskLink } from "./links.js";
+import { agentLink, taskLink, taskTitle } from "./links.js";
 import {
   aborted,
   abortMessageRequests,
@@ -257,46 +257,39 @@ function visibleMessage(message, params) {
     params.q,
   );
 }
+const kindMark = (kind, waiting) =>
+  waiting ? badge(kind, "warning") : el("span", kind, "message-kind");
 function messageRow(message, open, index) {
   const row = el("li");
   const selected = store.route.params.thread === message.id;
+  const settled = settledRequest(store.data, message.id);
+  const waiting = open && !settled;
   const anchor = link(
     hrefFor("messages", { ...store.route.params, thread: message.id }),
     undefined,
-    `message-row${selected ? " is-selected" : ""}`,
+    `message-row${waiting ? " is-open" : ""}${selected ? " is-selected" : ""}`,
   );
   anchor.dataset.focusKey = `message:${message.id}`;
   anchor.dataset.messageId = message.id;
   if (selected) anchor.setAttribute("aria-current", "true");
-  const head = el("span", undefined, "message-row-head");
-  head.append(
-    badge(
-      message.kind,
-      open && !settledRequest(store.data, message.id) ? "warning" : "neutral",
-    ),
-    el("span", `${message.from} → ${message.to}`, "message-route"),
-    timeEl(message.at, true),
+  const route = el("span", undefined, "message-route");
+  route.append(
+    el(waiting ? "strong" : "span", message.from),
+    ` → ${message.to}`,
   );
+  const note = (text) => route.append(" ", el("span", text, "message-note"));
   const replies = (index.children.get(message.id) ?? []).length;
-  const meta = el("span", undefined, "message-row-meta");
-  meta.append(el("span", message.task ?? "General", "mono"));
-  if (replies)
-    meta.append(
-      el("span", `${replies} ${replies === 1 ? "reply" : "replies"}`),
-    );
+  if (replies) note(`${replies} ${replies === 1 ? "reply" : "replies"}`);
+  // Under "Open" every row waits; only the other reasons are worth a word.
   const review = open ? reviewState(store.data, message.id) : null;
-  if (open)
-    meta.append(
-      el(
-        "span",
-        REVIEW_LABELS[review?.state] ?? "Awaiting answer",
-        settledRequest(store.data, message.id) ? undefined : "text-warning",
-      ),
-    );
+  if (REVIEW_LABELS[review?.state]) note(REVIEW_LABELS[review.state]);
+  else if (open && store.route.params.filter === "all") note("unanswered");
   anchor.append(
-    head,
+    kindMark(message.kind, waiting),
+    route,
+    timeEl(message.at, true),
     el("span", firstLine(message.text), "message-row-text"),
-    meta,
+    el("span", message.task ?? "General", "mono message-task"),
   );
   row.append(anchor);
   return row;
@@ -381,6 +374,7 @@ function renderMessageList(index, list) {
   $("messages-all").setAttribute("aria-pressed", String(!showOpen));
   $("questions").hidden = !showOpen;
   $("messages").hidden = showOpen;
+  $("message-agent-help").hidden = !params.agent;
   const emptyNode = (title, hint) => {
     if (store.partial)
       return emptyState(
@@ -507,8 +501,8 @@ function renderThreadDetail(index) {
     pane.removeAttribute("aria-labelledby");
     pane.replaceChildren(
       emptyState(
-        "Select a conversation",
-        "Pick a message to read its full thread and context.",
+        "No message selected",
+        "The whole thread opens here, with the command to answer it if it is still open.",
       ),
     );
     return;
@@ -568,31 +562,44 @@ function renderThreadDetail(index) {
   const root = thread[0]?.message;
   const header = el("div", undefined, "detail-header");
   const tags = el("div", undefined, "detail-tags");
+  const task = store.data.tasks.find((t) => t.id === root?.task);
   if (root?.task) tags.append(taskLink(root.task, "mono"));
   else tags.append(el("span", "General", "mono"));
-  tags.append(
-    badge(
-      `${thread.length} ${thread.length === 1 ? "message" : "messages"}`,
-      "neutral",
+  if (task) tags.append(el("span", taskTitle(task), "thread-subject"));
+  const kind = root?.kind ?? "message";
+  header.append(
+    tags,
+    detailHeading(
+      `${kind.charAt(0).toUpperCase()}${kind.slice(1)} from ${root?.from}`,
+      "thread-detail-title",
     ),
   );
-  if (openCount) tags.append(badge(`${openCount} open`, "warning"));
-  header.append(tags, detailHeading("Thread", "thread-detail-title"));
+  const count = el("div", undefined, "detail-tags");
+  count.append(
+    el(
+      "span",
+      `${thread.length} ${thread.length === 1 ? "message" : "messages"}`,
+      "count",
+    ),
+  );
+  if (openCount) count.append(badge(`${openCount} open`, "warning"));
+  header.append(count);
   const list = el("ol", undefined, "thread");
   for (const { message, depth } of thread) {
-    const item = el("li", undefined, `thread-item depth-${Math.min(depth, 2)}`);
-    const card = el(
-      "article",
+    const target = message.id === id && thread.length > 1;
+    const item = el(
+      "li",
       undefined,
-      `thread-message${message.id === id ? " is-target" : ""}`,
+      `thread-item depth-${Math.min(depth, 2)}${target ? " is-target" : ""}`,
     );
+    const card = el("article", undefined, "thread-message");
     card.id = `message-${message.id}`;
     const meta = el("div", undefined, "thread-meta");
     meta.append(
-      badge(message.kind, openIds.has(message.id) ? "warning" : "neutral"),
-      agentLink(message.from),
+      agentLink(message.from, "thread-from"),
       el("span", "→", "thread-arrow"),
       agentLink(message.to),
+      kindMark(message.kind, openIds.has(message.id)),
       timeEl(message.at),
     );
     card.append(meta);

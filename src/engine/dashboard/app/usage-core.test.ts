@@ -10,12 +10,15 @@ import {
   costText,
   coverageNotes,
   durationRows,
+  highestCost,
   hourLabel,
   laneMeter,
   niceMax,
   retiredCostNote,
   seriesRows,
+  tokenCoverage,
   tokenFacts,
+  totalCoverage,
   totalsNote,
 } from "./usage-core.js";
 
@@ -441,4 +444,45 @@ it("writes a CSV a spreadsheet reads as text and numbers", () => {
     "crewplane-cost-2026-12-23.csv",
   );
   expect(costFileName(undefined)).toBe("crewplane-cost-export.csv");
+});
+
+it("says how many records reported the token counters", () => {
+  const tokens = {
+    retainedRecords: 2,
+    retiredRecords: 3,
+    recordsReportingInput: 4,
+    recordsReportingOutput: 4,
+  };
+  expect(tokenCoverage(tokens)).toBe("4 of 5 records");
+  expect(tokenCoverage({ ...tokens, recordsReportingOutput: 1 })).toBe(
+    "input 4, output 1 of 5 records",
+  );
+  expect(
+    tokenCoverage({
+      retainedRecords: 1,
+      recordsReportingInput: 0,
+      recordsReportingOutput: 0,
+    }),
+  ).toBe("0 of 1 record");
+  // An unknown count is not a zero.
+  expect(tokenCoverage(undefined)).toBeNull();
+  expect(tokenCoverage({ retainedRecords: 1 })).toBeNull();
+
+  const other = { retainedRecords: 1, recordsReportingInput: 0 };
+  expect(totalCoverage([{ tokens }, { tokens: other }], "input")).toBe(
+    "reported by 4 of 6 records",
+  );
+  expect(totalCoverage([{ tokens }, { tokens: other }], "output")).toBeNull();
+});
+
+it("names the agent whose run cost the most, or nobody", () => {
+  expect(
+    highestCost([
+      { lane: "a", cost: { maxObservedUsd: 1.5 } },
+      { lane: "b", cost: { maxObservedUsd: 2.25 } },
+      { lane: "c", cost: { maxObservedUsd: null } },
+    ]),
+  ).toEqual({ lane: "b", cost: "$2.25" });
+  expect(highestCost([{ lane: "a", cost: {} }])).toBeNull();
+  expect(highestCost(undefined)).toBeNull();
 });

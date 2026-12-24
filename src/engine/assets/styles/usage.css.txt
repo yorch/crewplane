@@ -1,0 +1,279 @@
+/* Usage: totals and the last day side by side, then one table per question. */
+#usage-body {
+  gap: 14px;
+}
+#view-usage .field {
+  white-space: nowrap;
+}
+.usage-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 20px;
+  align-items: start;
+}
+@media (min-width: 1200px) {
+  .usage-top {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+.coverage-list {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  max-width: 70ch;
+  font-size: 12px;
+}
+.coverage-list dt {
+  margin-top: 8px;
+  font-weight: 650;
+}
+.coverage-list dd {
+  color: var(--muted);
+}
+.usage-ledger > div {
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(8ch, 6fr) minmax(0, 11fr);
+  gap: 0 14px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+.usage-ledger dd {
+  overflow-wrap: anywhere;
+}
+.usage-ledger dt + dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.usage-ledger dt + dd:not(.is-unknown) {
+  font-size: 15px;
+  font-weight: 700;
+}
+#view-usage .note-item {
+  padding: 0;
+  border: 0;
+}
+/* What it cost: the same money by agent and by model, side by side. */
+.usage-cost-tables {
+  display: grid;
+  gap: 18px 36px;
+  align-items: start;
+  margin-top: 14px;
+}
+.usage-cost-table {
+  min-width: 0;
+}
+.usage-cost-table h3 {
+  font-size: 13px;
+  font-weight: 700;
+}
+@media (min-width: 1200px) {
+  .usage-cost-tables {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+.usage-cost-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0 0 -12px;
+}
+.usage-cell {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.is-number > .usage-cell {
+  justify-items: end;
+}
+.usage-table .is-number:last-child {
+  padding-right: 0;
+}
+.usage-table .is-number + :not(.is-number) {
+  padding-left: 14px;
+}
+.usage-table td:first-child {
+  min-width: 88px;
+}
+.usage-table .agent-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Eight columns fit a small window once headings wrap and the bar moves down. */
+@media (min-width: 721px) and (max-width: 1200px) {
+  .usage-table :is(th, td) {
+    padding-right: 9px;
+  }
+  .usage-table th {
+    white-space: normal;
+    vertical-align: bottom;
+  }
+  .usage-table .is-number + :not(.is-number) {
+    padding-left: 6px;
+  }
+  .usage-table .meter-line {
+    display: grid;
+    gap: 4px;
+  }
+  .usage-table .meter {
+    width: 64px;
+  }
+}
+.meter-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.meter-text {
+  min-width: 6ch;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.meter {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  min-width: 0;
+  height: 8px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--seg-neutral);
+  overflow: hidden;
+}
+.meter::-webkit-meter-bar {
+  height: 8px;
+  border: 0;
+  border-radius: 0;
+  background: var(--seg-neutral);
+}
+.meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.meter::-webkit-meter-suboptimum-value {
+  background: var(--meter-warn);
+}
+.meter::-webkit-meter-even-less-good-value {
+  background: var(--meter-bad);
+}
+.meter::-moz-meter-bar {
+  background: var(--accent);
+}
+.meter:-moz-meter-sub-optimum::-moz-meter-bar {
+  background: var(--meter-warn);
+}
+.meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+  background: var(--meter-bad);
+}
+.meter-line .meter {
+  flex: 0 1 110px;
+}
+.chart-frame {
+  min-width: 0;
+}
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.chart-base {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.chart-axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.chart-value {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.chart-bar {
+  fill: var(--accent);
+}
+.chart-zero {
+  fill: var(--accent);
+}
+.chart-hit {
+  fill: transparent;
+}
+.chart-slot:hover .chart-hit {
+  fill: var(--accent-weak);
+}
+.chart-unknown {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+}
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cross-link {
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .usage-ledger > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .usage-ledger dd + dd {
+    grid-column: 1 / -1;
+  }
+  .usage-table td.is-number,
+  .usage-table .is-number + :not(.is-number) {
+    padding: 3px 0;
+  }
+  .usage-table td {
+    align-items: center;
+  }
+  .is-number > .usage-cell {
+    justify-items: start;
+  }
+}
+@media (forced-colors: active) {
+  .chart-slot:hover .chart-hit {
+    fill: transparent;
+  }
+  .meter {
+    border: 1px solid CanvasText;
+  }
+  .meter::-webkit-meter-optimum-value,
+  .meter::-webkit-meter-suboptimum-value,
+  .meter::-webkit-meter-even-less-good-value {
+    background: Highlight;
+  }
+  .meter::-moz-meter-bar {
+    background: Highlight;
+  }
+  .chart-bar,
+  .chart-zero {
+    fill: CanvasText;
+  }
+  .chart-unknown,
+  .chart-grid,
+  .chart-base {
+    stroke: CanvasText;
+  }
+  .chart-axis,
+  .chart-value {
+    fill: CanvasText;
+  }
+}
+@media (pointer: coarse) {
+  .cross-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

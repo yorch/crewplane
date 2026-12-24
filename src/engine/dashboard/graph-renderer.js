@@ -1,10 +1,10 @@
 const selectableKinds = new Set(["task", "lane", "cluster"]);
 const svgNamespace = "http://www.w3.org/2000/svg";
 let detailCounter = 0;
-const pill = { width: 128, height: 34 };
+const pill = { width: 148, height: 42 };
 
 const CELL_WIDTH = 180;
-const CELL_HEIGHT = 56;
+const CELL_HEIGHT = 62;
 const DEFAULT_WIDTH = 1080;
 /** How many 180 unit columns fit the canvas; never fewer than one. */
 function columnsFor(pixels) {
@@ -185,14 +185,14 @@ function pillEdge(from, to) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const scale = Math.min(
-    dx ? (pill.width / 2 + 6) / Math.abs(dx) : Number.POSITIVE_INFINITY,
-    dy ? (pill.height / 2 + 6) / Math.abs(dy) : Number.POSITIVE_INFINITY,
+    dx ? (pill.width / 2 + 3) / Math.abs(dx) : Number.POSITIVE_INFINITY,
+    dy ? (pill.height / 2 + 3) / Math.abs(dy) : Number.POSITIVE_INFINITY,
   );
   return { x: from.x + dx * scale, y: from.y + dy * scale };
 }
 function shorten(label) {
   const text = String(label);
-  return text.length > 18 ? `${text.slice(0, 17)}…` : text;
+  return text.length > 16 ? `${text.slice(0, 15)}…` : text;
 }
 
 const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -208,9 +208,23 @@ const leftOut = (rows) =>
     })
     .filter(Boolean)
     .join(" ");
+/**
+ * What a node is doing, as marks with a word: `[{ text, tone }]`, the most
+ * telling first. The host can supply its own words with `options.states`.
+ */
+const plainStates = (node) =>
+  (node.kind === "task"
+    ? [node.accepted ? "accepted" : node.taskStatus]
+    : [node.processStatus, node.taskStatus]
+  )
+    .filter(Boolean)
+    .map((text) => ({ text, tone: "neutral" }));
+const clusterText = (node) =>
+  `${node.clusterCount ?? 0} ${node.clusterNoun ?? "nodes"}`;
 /** Render only the supplied bounded graph projection. Selection IDs are opaque. */
 export function renderGraph(document, host, initialSnapshot, options = {}) {
   const formatTime = options.formatTime ?? ((value) => String(value));
+  const statesOf = options.states ?? plainStates;
   const root = document.createElement("section");
   root.className = "relay-graph";
   root.setAttribute("aria-label", "Operational relationships");
@@ -227,15 +241,16 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
     parent?.append(element);
     return element;
   };
-  const title = make("h2");
-  const legend = make("p", "Arrows run from source to target.");
-  legend.className = "relay-graph-legend";
-  const controls = make("div");
+  const top = make("div");
+  top.className = "relay-graph-head";
+  const title = make("h2", undefined, top);
+  const controls = make("div", undefined, top);
   controls.className = "relay-graph-controls";
-  const searchLabel = make("label", "Filter text ", controls);
+  const searchLabel = make("label", "Find ", controls);
   const search = make("input", undefined, searchLabel);
   search.type = "search";
-  const kindLabel = make("label", "Node kind ", controls);
+  search.placeholder = "Name, state or model…";
+  const kindLabel = make("label", "Kind ", controls);
   const kind = make("select", undefined, kindLabel);
   for (const [value, label] of [
     ["", "All nodes"],
@@ -246,15 +261,23 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
     option.value = value;
   }
   // Short polite live message; the long coverage detail is static and not live.
-  const summary = make("p");
+  const info = make("div");
+  info.className = "relay-graph-info";
+  const summary = make("p", undefined, info);
   summary.className = "relay-graph-summary";
   summary.setAttribute("role", "status");
-  const detail = make("p");
+  const legend = make("p", undefined, info);
+  legend.className = "relay-graph-legend";
+  const openLegend = make("p", "waits for an answer", info);
+  openLegend.className = "relay-graph-legend is-open";
+  const detail = make("p", undefined, info);
   detail.id = `relay-graph-detail-${detailCounter++}`;
   detail.className = "relay-graph-detail";
   search.setAttribute("aria-describedby", detail.id);
   // The diagram is a visual aid; node buttons and the table carry the same data.
-  const canvas = make("div");
+  const picture = make("div");
+  picture.className = "relay-graph-body";
+  const canvas = make("div", undefined, picture);
   canvas.className = "relay-graph-canvas";
   canvas.setAttribute("aria-hidden", "true");
   const svg = svgElement(
@@ -263,27 +286,55 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
     { class: "relay-graph-svg", "data-touch-exempt": "equivalent" },
     canvas,
   );
-  const nodesHost = make("div");
+  const nodesHost = make("div", undefined, picture);
   nodesHost.className = "relay-graph-nodes";
   const details = make("details");
   details.open = true;
-  make("summary", "Relationship table (accessible graph fallback)", details);
+  make("summary", "All relationships as a table", details);
   const tableScroller = make("div", undefined, details);
   tableScroller.className = "relay-graph-table";
   const table = make("table", undefined, tableScroller);
-  make("caption", "Explicit directed relationships", table);
+  make("caption", "Every line of the picture, one per row", table);
   const head = make("thead", undefined, table);
   const header = make("tr", undefined, head);
-  for (const text of ["Source → target", "Kind / state", "Select thread"])
+  for (const text of ["From → to", "Kind and state", "Thread"])
     make("th", text, header).scope = "col";
   const body = make("tbody", undefined, table);
   host.append(root);
   // The layout wraps at the canvas width, so it follows the canvas.
   if (typeof ResizeObserver === "function")
     new ResizeObserver(() => {
-      if (drawn.nodes.length && columnsFor(canvas.clientWidth) !== columnsUsed)
+      const width = canvas.clientWidth;
+      if (
+        drawn.nodes.length &&
+        (columnsFor(width) !== columnsUsed || (shrinks && width !== widthUsed))
+      )
         draw();
     }).observe(canvas);
+  /** The badge marks of the page, drawn in the picture. */
+  const drawMark = (parent, tone) => {
+    if (tone === "warning")
+      svgElement("path", { d: "M0-5L5 0L0 5L-5 0z", class: "is-full" }, parent);
+    else if (tone === "danger")
+      svgElement(
+        "rect",
+        { x: -4.5, y: -4.5, width: 9, height: 9, class: "is-full" },
+        parent,
+      );
+    else {
+      svgElement(
+        "circle",
+        { r: 3.5, class: tone === "success" ? "is-full" : "is-ring" },
+        parent,
+      );
+      if (tone === "info")
+        svgElement(
+          "path",
+          { d: "M0-3.5A3.5 3.5 0 0 0 0 3.5z", class: "is-full" },
+          parent,
+        );
+    }
+  };
   const nodeElements = new Map();
   const nodeParts = new Map();
   // With a focus action each node is a wrapper holding its button and a
@@ -295,6 +346,9 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
   let selected = null;
   let drawn = { nodes: [], edges: [], view: "communication" };
   let columnsUsed = 0;
+  let widthUsed = 0;
+  // Whether the drawing is a ring, which follows every change of width.
+  let shrinks = false;
   const draw = () => {
     const { nodes, edges, view } = drawn;
     canvas.hidden = nodes.length === 0;
@@ -309,8 +363,13 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
         ? layeredLayout(nodes, edges, columns)
         : circularLayout(nodes);
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    svg.setAttribute("width", String(width));
-    svg.setAttribute("height", String(height));
+    // A ring cannot wrap like the rows do: on a phone it shrinks a little first.
+    const room = canvas.clientWidth || width;
+    widthUsed = canvas.clientWidth;
+    shrinks = !grouped && view !== "dependencies";
+    const scale = width > room ? Math.max(0.72, room / width) : 1;
+    svg.setAttribute("width", String(Math.floor(width * scale)));
+    svg.setAttribute("height", String(Math.ceil(height * scale)));
     const defs = svgElement("defs", {}, svg);
     for (const [id, className] of [
       ["relay-arrow", "relay-arrow"],
@@ -350,6 +409,7 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       pair.open ||= edge.unanswered;
       pairs.set(key, pair);
     }
+    const counts = [];
     for (const pair of pairs.values()) {
       const from = positions.get(pair.from);
       const to = positions.get(pair.to);
@@ -359,8 +419,10 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const length = Math.hypot(dx, dy) || 1;
-      const controlX = (start.x + end.x) / 2 - (dy / length) * 18;
-      const controlY = (start.y + end.y) / 2 + (dx / length) * 18;
+      const bend = Math.min(18, length * 0.16);
+      const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+      const controlX = middle.x - (dy / length) * bend;
+      const controlY = middle.y + (dx / length) * bend;
       svgElement(
         "path",
         {
@@ -372,15 +434,18 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
         },
         svg,
       );
-      if (pair.count > 1) {
-        const label = svgElement(
-          "text",
-          { x: controlX, y: controlY, class: "relay-edge-count" },
-          svg,
-        );
-        label.textContent = `×${pair.count}`;
-      }
+      // On the curve itself, whose middle is half way to the control point.
+      if (pair.count > 1)
+        counts.push({
+          text: `×${pair.count}`,
+          x: (middle.x + controlX) / 2,
+          y: (middle.y + controlY) / 2 + 4,
+        });
     }
+    // After every line, so that none crosses a count.
+    for (const { text, x, y } of counts)
+      svgElement("text", { x, y, class: "relay-edge-count" }, svg).textContent =
+        text;
     for (const node of nodes) {
       const position = positions.get(node.id);
       const isSelected =
@@ -402,18 +467,46 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
           y: position.y - pill.height / 2,
           width: pill.width,
           height: pill.height,
-          rx: 8,
+          rx: 3,
         },
         group,
       );
-      svgElement(
-        "text",
-        { x: position.x, y: position.y + 4 },
-        group,
-      ).textContent =
-        node.kind === "cluster"
-          ? shorten(`${node.clusterOpen ? "▾" : "▸"} ${node.label}`)
-          : shorten(node.label);
+      const left = position.x - pill.width / 2 + 12;
+      const text = (y, words, className) => {
+        svgElement(
+          "text",
+          { x: y.x, y: y.y, class: className },
+          group,
+        ).textContent = words;
+      };
+      text(
+        { x: left, y: position.y - 4 },
+        shorten(node.label),
+        "relay-node-name",
+      );
+      const [state] = node.kind === "cluster" ? [] : statesOf(node);
+      if (state) {
+        const mark = svgElement(
+          "g",
+          {
+            class: `relay-mark tone-${state.tone}`,
+            transform: `translate(${left + 4.5} ${position.y + 10})`,
+          },
+          group,
+        );
+        drawMark(mark, state.tone);
+      }
+      const words = state
+        ? state.text
+        : node.kind === "cluster"
+          ? `${node.clusterOpen ? "▾" : "▸"} ${clusterText(node)}`
+          : "";
+      if (words)
+        text(
+          { x: left + (state ? 15 : 0), y: position.y + 14 },
+          shorten(words),
+          `relay-node-state${state ? ` tone-${state.tone}` : ""}`,
+        );
     }
   };
   const choose = (value) => {
@@ -459,18 +552,29 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
     button.addEventListener("click", () =>
       choose({ kind: button.dataset.kind, id }),
     );
-    const heading = make("span", undefined, button);
-    heading.className = "relay-node-heading";
-    const label = make("span", undefined, heading);
-    label.className = "relay-node-label";
-    const nodeKind = make("span", undefined, heading);
-    nodeKind.className = "relay-node-kind";
-    const primary = make("span", undefined, button);
-    primary.className = "relay-node-line";
-    const secondary = make("span", undefined, button);
-    secondary.className = "relay-node-line relay-node-muted";
-    nodeParts.set(id, { label, nodeKind, primary, secondary });
+    const part = (className) => {
+      const span = make("span", undefined, button);
+      span.className = className;
+      return span;
+    };
+    nodeParts.set(id, {
+      label: part("relay-node-label"),
+      states: part("relay-node-states"),
+      facts: part("relay-node-facts"),
+    });
     return button;
+  };
+  const showStates = (parent, states) => {
+    const key = JSON.stringify(states);
+    if (parent.dataset.key === key) return;
+    parent.dataset.key = key;
+    parent.replaceChildren();
+    for (const { text, tone } of states) {
+      const mark = make("span", undefined, parent);
+      mark.className = `badge tone-${tone}`;
+      make("span", undefined, mark).className = "badge-dot";
+      make("span", text, mark);
+    }
   };
   const createFocusButton = (id) => {
     const focus = document.createElement("button");
@@ -490,6 +594,11 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       next.view === "dependencies"
         ? "Task dependencies"
         : "Communication threads";
+    const dependencies = next.view === "dependencies";
+    legend.textContent = dependencies
+      ? "from a task to what it needs first"
+      : "from sender to recipient";
+    openLegend.hidden = dependencies;
     const suppliedNodes = next.nodes.slice(0, 50);
     const suppliedEdges = next.edges.slice(0, 100);
     const known = new Map(suppliedNodes.map((node) => [node.id, node]));
@@ -531,12 +640,6 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       button.disabled = !selectableKinds.has(node.kind);
       const parts = nodeParts.get(node.id);
       parts.label.textContent = node.label;
-      parts.nodeKind.textContent =
-        node.kind === "lane"
-          ? "Agent"
-          : node.kind === "cluster"
-            ? "Group"
-            : node.kind;
       const focusButton = focusButtons.get(node.id);
       if (focusButton) {
         const focused = next.scale?.focus?.id === node.id;
@@ -550,27 +653,35 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
       }
       if (node.kind === "cluster") {
         const trouble = node.clusterTrouble ?? 0;
-        parts.primary.textContent = `${node.clusterCount ?? 0} ${node.clusterNoun ?? "nodes"}${trouble ? ` · ${trouble} blocked, paused or stale` : ""}`;
-        parts.secondary.textContent = node.clusterOpen
-          ? "Expanded. Choose to collapse this group."
-          : "Collapsed. Choose to show its members.";
+        showStates(
+          parts.states,
+          trouble
+            ? [
+                {
+                  text: `${trouble} blocked, paused or stale`,
+                  tone: "warning",
+                },
+              ]
+            : [],
+        );
+        parts.facts.textContent = `${clusterText(node)}, ${node.clusterOpen ? "shown. Choose to fold them." : "folded. Choose to show them."}`;
         button.setAttribute("aria-expanded", String(Boolean(node.clusterOpen)));
         button.removeAttribute("aria-pressed");
-      } else button.removeAttribute("aria-expanded");
-      if (node.kind === "cluster") {
-        // handled above
-      } else if (node.kind === "task") {
-        parts.primary.textContent = `Task status: ${node.taskStatus ?? "unknown"}`;
-        parts.secondary.textContent = `Accepted: ${node.accepted ? "yes" : "no"}`;
       } else {
-        parts.primary.textContent = `Process: ${node.processStatus ?? "unknown"} · Task status: ${node.taskStatus ?? "unknown"}`;
-        parts.secondary.textContent = `Role: ${node.role ?? "unknown"} · Harness: ${node.harness ?? "unknown"} · Observed model: ${node.observedModel ?? "unknown"} · Task: ${node.taskId ?? "unknown"} · Accepted: ${node.accepted ? "yes" : "no"}`;
-      }
-      if (node.kind !== "cluster")
+        showStates(parts.states, statesOf(node));
+        parts.facts.textContent = (
+          node.kind === "task"
+            ? []
+            : [node.taskId, node.harness, node.observedModel, node.role]
+        )
+          .filter(Boolean)
+          .join(" · ");
+        button.removeAttribute("aria-expanded");
         button.setAttribute(
           "aria-pressed",
           String(selected?.kind === node.kind && selected?.id === node.id),
         );
+      }
       nodeOrder.push(nodeItems.get(node.id) ?? button);
     }
     for (const [id, element] of nodeElements)
@@ -610,7 +721,7 @@ export function renderGraph(document, host, initialSnapshot, options = {}) {
         edgeElements.set(edge.id, row);
       }
       row.children[0].textContent = `${nameOf(edge.from)} → ${nameOf(edge.to)}`;
-      row.children[1].textContent = `${edge.kind}: ${edge.label} · ${edge.unanswered ? "unanswered" : "not marked unanswered"}${edge.at ? ` · Recorded: ${formatTime(edge.at)}` : ""}`;
+      row.children[1].textContent = `${edge.label}${edge.unanswered ? " · unanswered" : ""}${edge.at ? ` · Recorded: ${formatTime(edge.at)}` : ""}`;
       const cell = row.children[2];
       if (edge.threadId !== null) {
         let button = cell.querySelector("button");

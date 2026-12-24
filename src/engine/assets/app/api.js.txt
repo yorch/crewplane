@@ -1,3 +1,4 @@
+import { el } from "./dom.js";
 import {
   applyHeartbeat,
   contentSignature,
@@ -142,6 +143,13 @@ function applySupervision(supervision) {
 function beat(heartbeat) {
   if (applyHeartbeat(store.data, heartbeat)) paintHeartbeat(heartbeat);
 }
+function hideBanner() {
+  // The button goes with the banner; a keyboard user keeps a place on the page.
+  if ($("error-banner").contains(document.activeElement))
+    $("view-title").focus({ preventScroll: true });
+  $("error").hidden = true;
+  $("error-banner").hidden = true;
+}
 function setConnection(state, text) {
   $("connection-wrap").dataset.state = state;
   if ($("connection").textContent !== text) $("connection").textContent = text;
@@ -181,7 +189,7 @@ export function markFresh(at, heartbeat) {
   setConnection("live", "Live");
   checkedAt = clock(at);
   paintChecked();
-  $("error").hidden = true;
+  hideBanner();
 }
 /**
  * Applies a snapshot. A pushed one (`stream`) older than what the page already
@@ -246,7 +254,7 @@ export function applySnapshot(next, { stream = false } = {}) {
   setConnection("live", "Live");
   checkedAt = clock(next.updatedAt);
   paintChecked();
-  $("error").hidden = true;
+  hideBanner();
   return true;
 }
 /**
@@ -273,7 +281,13 @@ export function showDisconnected(
       ? `Showing the last snapshot from ${date(store.lastSuccess)}; it may be out of date.`
       : "No snapshot has been received yet.";
   const text = `${message} ${context}${expired ? "" : ` Retrying ${retry}.`}`;
-  if ($("error").textContent !== text) $("error").textContent = text;
+  if ($("error").textContent !== text)
+    $("error").replaceChildren(
+      el("strong", message),
+      text.slice(message.length),
+    );
+  $("error-retry").hidden = expired;
+  $("error-banner").hidden = false;
   $("error").hidden = false;
   if (!store.data)
     $("loading").textContent = expired

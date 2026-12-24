@@ -1,3 +1,4 @@
+import { isCheckpointed } from "./attention-core.js";
 import { badge, progressBadge, taskBadge } from "./badges.js";
 import { LAYOUT_KEY } from "./config.js";
 import {
@@ -14,7 +15,7 @@ import {
 } from "./dom.js";
 import { evidenceLink } from "./evidence-link.js";
 import { clearButton, syncClear } from "./filters.js";
-import { BOARD_COLUMNS, phaseLabel, STATE_GROUPS } from "./labels.js";
+import { BOARD_COLUMNS, STATE_GROUPS } from "./labels.js";
 import { agentLink, noTasksText, taskLink, taskTitle } from "./links.js";
 import {
   answeredNow,
@@ -100,7 +101,22 @@ function nextSection(task) {
     );
   return section(next.title, ...nodes);
 }
-function taskCard(task) {
+/** Reasons that only point at the report: the report itself says more. */
+const REPORT_SAYS_MORE = new Set([
+  "scheduled",
+  "dependency-blocked",
+  "checkpointed",
+]);
+/** The one thing worth reading about a task before it is opened. */
+function whatMatters(task) {
+  const report = firstLine(task.live?.status?.text);
+  if (!task.live || task.live.accepted || !task.scheduling) return task.goal;
+  if (agentMark(task) || REPORT_SAYS_MORE.has(task.scheduling.code))
+    return report || task.scheduling.label;
+  return task.scheduling.label;
+}
+/** A strip. In a column the state is said only when it is not the column's. */
+function taskCard(task, inColumn) {
   const selected = store.route.params.task === task.id;
   const card = el(
     "article",
@@ -108,10 +124,7 @@ function taskCard(task) {
     `card${selected ? " is-selected" : ""}`,
   );
   card.dataset.taskId = task.id;
-  const head = el("div", undefined, "card-head");
-  head.append(el("span", task.id, "mono card-id"), taskBadge(task.state, task));
-  const body = el("div", undefined, "card-body");
-  const title = el("h3", undefined, "card-title");
+  const title = el(inColumn ? "h3" : "h2", undefined, "card-title");
   const anchor = link(
     hrefFor("tasks", { ...store.route.params, task: task.id }),
     taskTitle(task),
@@ -120,21 +133,85 @@ function taskCard(task) {
   anchor.dataset.focusKey = `task:${task.id}`;
   if (selected) anchor.setAttribute("aria-current", "true");
   title.append(anchor);
-  body.append(title, el("p", task.goal, "card-goal"));
+  const body = el("div", undefined, "card-body");
+  const state = el("div", undefined, "card-state");
+  if (!inColumn || task.state === "blocked" || isCheckpointed(task))
+    state.append(taskBadge(task.state, task));
   const mark = agentMark(task);
-  const step = store.data.taskSteps?.[task.id];
-  if (task.live && !task.live.accepted && task.scheduling) {
-    const note = el("p", undefined, "card-note");
-    // The badge says it all in the little room there is; the detail says more.
-    note.append(mark ? badge(mark.text, mark.tone) : task.scheduling.label);
-    body.append(note);
-  } else if (step?.kind === "assign")
-    body.append(el("p", "Not assigned yet", "card-note"));
-  const foot = el("div", undefined, "card-foot");
-  foot.append(agentLink(task.owner, "card-owner"));
-  if (task.live?.status?.at) foot.append(timeEl(task.live.status.at));
-  card.append(head, body, foot);
+  if (mark && task.live && !task.live.accepted)
+    state.append(badge(mark.text, mark.tone));
+  body.append(title);
+  if (inColumn && state.childElementCount) body.append(state);
+  body.append(el("p", whatMatters(task), "card-now"));
+  const updated = el("span", undefined, "card-updated");
+  if (task.live?.status?.at) updated.append(timeEl(task.live.status.at));
+  else if (store.data.taskSteps?.[task.id]?.kind === "assign")
+    updated.append("Not assigned yet");
+  const id = el("span", task.id, "mono card-id");
+  const owner = agentLink(task.owner, "card-owner");
+  if (inColumn) card.append(id, updated, body);
+  else card.append(id, body, state);
+  card.append(owner);
+  if (!inColumn) card.append(updated);
   return card;
+}
+/** Trouble first, then in the order they were given. */
+const blockedFirst = (tasks) =>
+  tasks.toSorted(
+    (a, b) => Number(b.state === "blocked") - Number(a.state === "blocked"),
+  );
+function columns(tasks) {
+  return BOARD_COLUMNS.flatMap(([name, states]) => {
+    const own = blockedFirst(tasks.filter((t) => states.includes(t.state)));
+    if (!own.length && name === "Cancelled") return [];
+    const column = el(
+      "section",
+      undefined,
+      `column${own.length ? "" : " is-empty"}`,
+    );
+    const heading = el("h2", undefined, "column-title");
+    heading.append(el("span", name), el("span", String(own.length), "count"));
+    column.append(heading, ...own.map((task) => taskCard(task, true)));
+    return [column];
+  });
+}
+/** One table-like list: what moves or waits for somebody above what is over. */
+const LIST_ORDER = [
+  "blocked",
+  "review",
+  "working",
+  "assigned",
+  "todo",
+  "completed",
+  "cancelled",
+];
+function rows(tasks) {
+  const head = el("div", undefined, "list-head");
+  head.setAttribute("aria-hidden", "true");
+  for (const name of ["ID", "Task", "State", "Owner", "Updated"])
+    head.append(el("span", name));
+  const rank = (task) => LIST_ORDER.indexOf(task.state);
+  return [
+    head,
+    ...tasks
+      .toSorted((a, b) => rank(a) - rank(b))
+      .map((task) => taskCard(task, false)),
+  ];
+}
+let revealed = null;
+/** Scrolls the board to the strip whose pane was just opened, once. */
+function revealSelected(board, id) {
+  if (revealed === id) return;
+  revealed = id;
+  if (!id || !board.hasAttribute("tabindex")) return;
+  requestAnimationFrame(() => {
+    const card = board.querySelector(".card.is-selected");
+    if (!card) return;
+    const frame = board.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    if (box.right > frame.right) board.scrollLeft += box.right - frame.right;
+    else if (box.left < frame.left) board.scrollLeft -= frame.left - box.left;
+  });
 }
 export function renderTasks() {
   const params = store.route.params;
@@ -174,28 +251,22 @@ export function renderTasks() {
     board.replaceChildren(empty);
   } else
     board.replaceChildren(
-      ...BOARD_COLUMNS.flatMap(([name, states]) => {
-        const tasks = filtered
-          .filter((task) => states.includes(task.state))
-          .sort(
-            (a, b) =>
-              Number(b.state === "blocked") - Number(a.state === "blocked"),
-          );
-        if (!tasks.length && (layout === "list" || name === "Cancelled"))
-          return [];
-        const column = el("section", undefined, "column");
-        const heading = el("h2", undefined, "column-title");
-        heading.append(
-          el("span", name),
-          el("span", String(tasks.length), "count"),
-        );
-        column.append(heading);
-        if (tasks.length) column.append(...tasks.map(taskCard));
-        else column.append(el("p", "No tasks", "column-empty"));
-        return [column];
-      }),
+      ...(layout === "list" ? rows(filtered) : columns(filtered)),
     );
   renderTaskDetail();
+  revealSelected(board, params.task);
+}
+/** A commit, branch or path; null stays null, which reads "Not recorded". */
+const code = (value) => (value ? el("span", value, "mono") : null);
+/** Whether the card's words about dependencies add to the scheduled list. */
+function saysMore(text, scheduled) {
+  if (!scheduled.length) return true;
+  if (text.startsWith("None listed")) return false;
+  const rest = scheduled.reduce(
+    (left, { taskId }) => left.replaceAll(taskId, ""),
+    text,
+  );
+  return /[\p{L}\p{N}]/u.test(rest);
 }
 function relatedMessages(taskId) {
   return store.data.messages.filter((message) => message.task === taskId);
@@ -255,17 +326,18 @@ function renderTaskDetail() {
   const nodes = [closeLink(closeHref, "Close task details")];
   const header = el("div", undefined, "detail-header");
   const titleLine = el("div", undefined, "detail-tags");
-  titleLine.append(
-    el("span", task.id, "mono"),
-    taskBadge(task.state, task),
-    el("span", phaseLabel(task.phase), "badge tone-neutral"),
-  );
+  const state = taskBadge(task.state, task);
+  titleLine.append(el("span", task.id, "mono"), state);
   header.append(
     titleLine,
     detailHeading(taskTitle(task), "task-detail-title"),
-    fields([["Owner", agentLink(task.owner)]], "fields-inline"),
+    el("p", task.goal, "task-lead"),
+    fields([
+      ["Owner", agentLink(task.owner)],
+      ["Phase", task.phase === "unphased" ? "None" : task.phase],
+    ]),
   );
-  nodes.push(header, section("Goal", el("p", task.goal)));
+  nodes.push(header);
   const mark = agentMark(task);
   if (mark) {
     const tag = el("p");
@@ -280,16 +352,17 @@ function renderTaskDetail() {
   const live = task.live;
   const progress = el("div");
   if (live?.status) {
+    const reported = progressBadge(live.status.state, true, task);
     progress.append(
-      fields([
-        [
-          live.accepted ? "Last report before acceptance" : "Reported",
-          progressBadge(live.status.state, true, task),
-        ],
-        ["Updated", timeEl(live.status.at)],
-        ["Commit", live.status.commit],
-      ]),
       el("p", live.status.text, "prose"),
+      fields([
+        // The header says it already unless the two differ.
+        ...(reported.textContent === state.textContent
+          ? []
+          : [["Reported", reported]]),
+        ["Updated", timeEl(live.status.at)],
+        ["Commit", code(live.status.commit)],
+      ]),
     );
     if (live.status.checkpointed)
       progress.append(el("p", "Checkpointed for a safe handover.", "note"));
@@ -306,23 +379,33 @@ function renderTaskDetail() {
       el("p", `Documented status: ${task.documentedStatus}`, "prose"),
     );
   if (task.scheduling?.label && !mark)
-    progress.append(el("p", task.scheduling.label, "note"));
-  progress.append(
-    el(
-      "p",
-      "Updates reflect reported progress; they do not prove a harness is running.",
-      "note",
+    progress.append(el("p", `${task.scheduling.label}.`, "note"));
+  if (live?.status)
+    progress.append(
+      el(
+        "p",
+        "Updates reflect reported progress; they do not prove a harness is running.",
+        "note",
+      ),
+    );
+  nodes.push(
+    section(
+      live?.accepted
+        ? "Last report before acceptance"
+        : live?.status
+          ? "Latest report"
+          : "Status",
+      progress,
     ),
   );
-  nodes.push(section("Progress", progress));
 
   if (live?.accepted) {
     nodes.push(
       section(
         "Acceptance",
         fields([
-          ["Commit", live.accepted.commit],
-          ["Source commit", live.accepted.sourceCommit],
+          ["Commit", code(live.accepted.commit)],
+          ["Source commit", code(live.accepted.sourceCommit)],
           ["Accepted", timeEl(live.accepted.at)],
         ]),
         el("p", live.accepted.text, "prose"),
@@ -334,6 +417,31 @@ function renderTaskDetail() {
       ),
     );
   }
+
+  const dependencies = el("div");
+  const scheduled = live?.scheduling?.dependsOn ?? [];
+  if (scheduled.length) {
+    const list = el("ul", undefined, "dependency-list");
+    for (const { taskId, require } of scheduled) {
+      const row = el("li");
+      const other = store.data.tasks.find((t) => t.id === taskId);
+      row.append(
+        taskLink(taskId, "mono"),
+        el(
+          "span",
+          other ? taskTitle(other) : "Not in this snapshot",
+          `dependency-title${other ? "" : " is-unknown"}`,
+        ),
+      );
+      if (other) row.append(taskBadge(other.state, other));
+      row.append(el("span", `requires ${require}`, "note"));
+      list.append(row);
+    }
+    dependencies.append(list);
+  }
+  if (saysMore(task.dependencies, scheduled))
+    dependencies.append(el("p", task.dependencies, "prose"));
+  nodes.push(section("Dependencies", dependencies));
 
   const messages = relatedMessages(task.id);
   const info = taskOpen(store.data, task.id);
@@ -393,7 +501,7 @@ function renderTaskDetail() {
         loading
           ? "Loading…"
           : fetched?.state === "error" || fetched?.failed
-            ? "Could not load — try again"
+            ? "Could not load. Try again"
             : more
               ? "Load more"
               : remaining === null
@@ -420,32 +528,20 @@ function renderTaskDetail() {
     ...[evidenceLink(task.id)].filter(Boolean),
   );
   conversations.append(actions);
-  nodes.push(section("Conversations & runs", conversations));
-
-  const dependencies = el("div");
-  const scheduled = Boolean(live?.scheduling?.dependsOn?.length);
-  // "None listed" above a list of them would contradict it.
-  if (!scheduled || !task.dependencies.startsWith("None listed"))
-    dependencies.append(el("p", task.dependencies, "prose"));
-  if (scheduled) {
-    const list = el("ul", undefined, "link-list");
-    for (const dep of live.scheduling.dependsOn) {
-      const row = el("li");
-      row.append(taskLink(dep.taskId, "mono"), ` requires ${dep.require}`);
-      list.append(row);
-    }
-    dependencies.append(list);
-  }
-  nodes.push(section("Dependencies", dependencies));
+  nodes.push(section("Questions, runs and evidence", conversations));
 
   const workspaceRows = [
-    ["Base commit", live?.assignment?.baseCommit],
+    ["Base commit", code(live?.assignment?.baseCommit)],
     ["Assigned", live?.assignment ? timeEl(live.assignment.at) : null],
-    ["Claim branch", live?.claim?.branch],
-    ["Worktree", live?.claim?.worktree],
+    ["Branch", code(live?.claim?.branch)],
+    ["Worktree", code(live?.claim?.worktree)],
   ];
   const workspace = el("div");
-  workspace.append(fields(workspaceRows));
+  workspace.append(
+    live?.assignment || live?.claim
+      ? fields(workspaceRows)
+      : el("p", "Not assigned, so it has no base commit or worktree.", "note"),
+  );
   if (live?.scope?.paths?.length) {
     const scope = el("ul", undefined, "path-list");
     scope.append(...live.scope.paths.map((path) => el("li", path, "mono")));
@@ -455,13 +551,7 @@ function renderTaskDetail() {
     workspace.append(
       detail("Assignment brief", live.assignment.text, `assign-${task.id}`),
     );
-  nodes.push(section("Assignment & workspace", workspace));
-
-  nodes.push(
-    section(
-      "Task card",
-      detail("Scope, dependencies & task card", task.markdown, task.id),
-    ),
-  );
+  workspace.append(detail("Whole task card", task.markdown, task.id));
+  nodes.push(section("Assignment and workspace", workspace));
   pane.replaceChildren(...nodes);
 }

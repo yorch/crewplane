@@ -81,13 +81,21 @@ export function setFollow(on) {
   if (on) logResource.load({ force: true });
 }
 
+/** A command that did what it was asked says so in one line. */
 const reasonCell = (entry) => {
   const reason = explainReason(entry);
+  const attention = needsAttention(entry);
   const cell = el("div", undefined, "reason-cell");
-  if (reason.code) cell.append(el("code", reason.code, "mono reason-code"));
-  cell.append(
-    el("span", reason.text, reason.known ? "reason-text" : "reason-text note"),
-  );
+  if (reason.known || attention || !reason.code)
+    cell.append(
+      el(
+        "span",
+        reason.text,
+        reason.known ? "reason-text" : "reason-text is-unknown",
+      ),
+    );
+  if (reason.code && (attention || !reason.known))
+    cell.append(el("code", reason.code, "mono reason-code"));
   return cell;
 };
 const targetCell = (entry) => {
@@ -218,7 +226,7 @@ function decisionNodes(entry, model) {
 
 function entryRow(entry) {
   const selected = store.route.params.seq === String(entry.seq);
-  const open = link(detailHref(entry), `#${entry.seq}`, "agent-name mono");
+  const open = link(detailHref(entry), `#${entry.seq}`, "mono");
   open.dataset.focusKey = `audit:${entry.seq}`;
   open.setAttribute(
     "aria-label",
@@ -256,7 +264,7 @@ function summaryLine(model) {
     );
     anchor.append(
       badge(info.label, info.tone),
-      el("strong", String(counts[key])),
+      el("span", String(counts[key]), "count"),
     );
     line.append(anchor);
   }
@@ -352,13 +360,6 @@ function detailPane(model) {
   }
   const reason = explainReason(entry);
   const info = outcomeInfo(entry.outcome);
-  const header = el("div", undefined, "detail-header");
-  const tags = el("div", undefined, "detail-tags");
-  tags.append(outcomeBadge(entry), el("span", `#${entry.seq}`, "mono"));
-  header.append(
-    tags,
-    detailHeading(`Command #${entry.seq}`, "audit-detail-title"),
-  );
   const links = el("div", undefined, "detail-actions");
   for (const target of entryLinks(entry))
     links.append(
@@ -371,19 +372,20 @@ function detailPane(model) {
     );
   const nodes = [
     closeLink(closeHref, "Close command details"),
-    header,
+    detailHeading(`Command #${entry.seq}`, "audit-detail-title"),
     el(
       "p",
       `${info.label}: ${reason.text}`,
-      needsAttention(entry) ? "detail-outcome is-attention" : "detail-outcome",
+      needsAttention(entry) ? `audit-answer tone-${info.tone}` : "audit-answer",
     ),
     fields([
       ["Time", entry.at ? timeEl(entry.at) : null],
       ["Issued by", entry.issuer],
-      ["Action", entry.action],
-      ["Scope", scopeLabel(entry.scope)],
-      ["Target", entry.target],
-      ["Outcome", info.label],
+      ["Command", entry.action],
+      [
+        "Target",
+        [scopeLabel(entry.scope), entry.target].filter(Boolean).join(" "),
+      ],
       [
         "Reason code",
         reason.code ? el("code", reason.code, "mono") : null,
@@ -581,10 +583,10 @@ export function renderAudit() {
       dataTable({
         label: "Control log",
         columns: [
-          "Command",
+          "No.",
           "Time",
           "Issued by",
-          "Action",
+          "Command",
           "Target",
           "Outcome",
           "Reason",

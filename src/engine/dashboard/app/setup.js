@@ -31,7 +31,6 @@ import {
   commandList,
   errorPanel,
   loadingNote,
-  noteList,
   panel,
   staleNote,
 } from "./view-parts.js";
@@ -40,12 +39,9 @@ const retry = () => configResource.load({ force: true });
 
 function statusPanel(config) {
   const info = stateInfo(config);
-  const steps = nextSteps(config, store.data?.headless?.state);
-  const head = badge(info.label, info.tone);
-  const nodes = [
-    el("p", info.headline, "setup-headline"),
-    el("p", info.text, "note"),
-  ];
+  const verdict = el("p", undefined, "setup-verdict");
+  verdict.append(el("strong", info.headline), ` ${info.text}`);
+  const nodes = [verdict];
   if (config.legacyLayout === true)
     nodes.push(
       el(
@@ -54,47 +50,70 @@ function statusPanel(config) {
         "text-warning",
       ),
     );
-  if (steps.length) {
-    const heading = el("h3", "What to do next", "subheading");
-    nodes.push(
-      heading,
-      el(
-        "p",
-        "Run these yourself in a terminal in the project. The dashboard never runs them.",
-        "note",
-      ),
-      commandList(steps, "next"),
-    );
-  }
-  return panel("setup-status-heading", "Installed configuration", nodes, head);
+  return panel(
+    "setup-status-heading",
+    "Installed configuration",
+    nodes,
+    badge(info.label, info.tone),
+  );
+}
+function commandsPanel(config) {
+  const steps = nextSteps(config, store.data?.headless?.state);
+  if (!steps.length) return null;
+  return panel(
+    "setup-commands-heading",
+    "What to do next",
+    [commandList(steps, "next")],
+    el(
+      "span",
+      "Run these in a terminal in the project. The dashboard never runs them.",
+      "count",
+    ),
+  );
 }
 
+/** A problem or a warning: what it is, the agent it stops, its code. */
+function problemHead(title, tone, code, lane) {
+  const head = el("div", undefined, "problem-head");
+  head.append(badge(title, tone));
+  if (lane)
+    head.append(link(hrefFor("agents", { agent: lane }), lane, "agent-name"));
+  head.append(el("code", code, "problem-code mono"));
+  return head;
+}
 function problemItem(problem) {
   const info = describeProblem(problem);
   const item = el("li", undefined, "problem-item");
   item.dataset.code = info.code;
-  const head = el("div", undefined, "problem-head");
-  head.append(badge(info.code, info.known ? "danger" : "warning"));
-  head.lastElementChild?.classList.add("mono");
-  if (info.lane)
-    head.append(
-      el("span", "Agent", "count"),
-      link(hrefFor("agents", { agent: info.lane }), info.lane, "agent-name"),
-    );
   const body = el("div", undefined, "problem-body");
-  body.append(el("strong", info.title));
   if (info.message) body.append(el("p", info.message, "problem-message"));
   if (info.advice) body.append(el("p", info.advice, "note"));
   const run = el("p", undefined, "problem-run");
-  run.append(el("span", "Then run ", "note"));
+  run.append(el("span", "Then run "));
   info.commands.forEach((step, index) => {
-    if (index) run.append(el("span", " or ", "note"));
+    if (index) run.append(el("span", " or "));
     run.append(el("code", step.command, "command-text"));
   });
   body.append(run);
   if (stopFirst(info.commands, store.data?.headless?.state) !== info.commands)
     body.append(el("p", "Stop the supervisor first (crewplane stop).", "note"));
-  item.append(head, body);
+  item.append(
+    problemHead(
+      info.title,
+      info.known ? "danger" : "warning",
+      info.code,
+      info.lane,
+    ),
+    body,
+  );
+  return item;
+}
+function warningItem(warning) {
+  const item = el("li", undefined, "problem-item");
+  item.dataset.code = warning.code;
+  item.append(problemHead(warning.text, "warning", warning.code));
+  if (warning.detail)
+    item.append(el("p", warning.detail, "problem-body problem-message"));
   return item;
 }
 function problemsPanel(config) {
@@ -107,104 +126,114 @@ function problemsPanel(config) {
         ? el(
             "p",
             `The configuration has no problems${warnings.length ? ", but see the warnings below" : ""}. crewplane doctor also checks the board, the supervisor's files and updates.`,
-            "note",
+            "setup-lead",
           )
-        : el("p", "No individual problems were listed.", "note"),
+        : el("p", "No individual problems were listed.", "setup-lead"),
     );
-  else {
+  if (problems.length || warnings.length) {
     const list = el("ol", undefined, "problem-list");
-    list.append(...problems.map(problemItem));
+    list.append(...problems.map(problemItem), ...warnings.map(warningItem));
     nodes.push(list);
   }
   for (const text of truncationNotes(config).filter((n) => /problems/.test(n)))
     nodes.push(el("p", text, "text-warning"));
-  if (warnings.length) {
-    nodes.push(el("h3", "Warnings", "subheading"));
-    for (const warning of warnings)
-      nodes.push(
-        el(
-          "p",
-          [warning.text, warning.detail, `(${warning.code})`]
-            .filter(Boolean)
-            .join(" "),
-          "text-warning",
-        ),
-      );
-  }
   return panel(
     "setup-problems-heading",
     "Problems",
     nodes,
     el(
       "span",
-      problems.length
-        ? `${problems.length}${config.problemsTruncated ? "+" : ""}`
-        : warnings.length
-          ? `None, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`
+      [
+        problems.length
+          ? `${problems.length}${config.problemsTruncated ? "+" : ""}`
           : "None",
+        warnings.length &&
+          `${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`,
+      ]
+        .filter(Boolean)
+        .join(", "),
       "count",
     ),
   );
 }
 
-function laneCells(row) {
+/** The agent's name, and its state only where that is not "enabled and fine". */
+function laneName(row) {
   const name = el("div", undefined, "lane-name");
-  name.append(
-    link(hrefFor("agents", { agent: row.id }), row.id, "agent-name"),
-    row.valid
-      ? badge(
-          row.enabled ? "Enabled" : "Disabled",
-          row.enabled ? "success" : "neutral",
-        )
-      : badge("Invalid", "danger"),
-  );
-  const harness = el("div", undefined, "pair");
-  for (const [label, value] of [
-    ["Harness", row.harness],
-    ["Model", row.model],
-  ]) {
-    const line = el("div", undefined, "pair-line");
-    line.append(
-      el("span", label, "pair-label"),
-      el(
-        "span",
-        value ?? "Not recorded",
-        value ? "pair-value" : "pair-value is-unknown",
-      ),
-    );
-    harness.append(line);
-  }
-  const limits = row.caps.length
-    ? (() => {
-        const list = el("ul", undefined, "mini-list");
-        for (const [label, value] of row.caps)
-          list.append(el("li", `${label}: ${value}`));
-        return list;
-      })()
-    : null;
+  name.append(link(hrefFor("agents", { agent: row.id }), row.id, "agent-name"));
+  if (!row.valid) name.append(badge("Invalid", "danger"));
+  else if (row.binary.tone !== "success")
+    name.append(badge(row.binary.text, row.binary.tone));
+  if (row.valid && row.instructions === "Invalid")
+    name.append(badge("Instructions invalid", "danger"));
+  if (!row.enabled) name.append(badge("Disabled", "neutral"));
+  return name;
+}
+/** "8 (default)" with the part that repeats on most rows kept quiet. */
+function limitCell(row, label) {
+  const value = row.caps.find(([name]) => name === label)?.[1];
+  if (!value) return null;
+  const own = value.replace(" (default)", "");
+  if (own === value) return value;
+  const cell = el("span", own);
+  cell.append(el("span", " (default)", "limit-default"));
+  return cell;
+}
+const LIMITS = ["Runs per hour", "Minutes per run", "Cost per run"];
+function laneCells(row) {
+  return [
+    laneName(row),
+    row.role,
+    row.harness,
+    row.valid && !row.model
+      ? el("span", "Set by the harness", "is-unknown")
+      : row.model,
+    row.permissions,
+    ...LIMITS.map((label) => limitCell(row, label)),
+  ];
+}
+function laneDetailCells(row) {
   const env = row.valid
     ? row.passEnv.length
-      ? el("span", row.passEnv.join(", "), "mono env-names")
+      ? el("span", row.passEnv.join(", "), "env-names")
       : el("span", "None", "is-unknown")
     : null;
   const binary = el("div", undefined, "binary-status");
   binary.append(badge(row.binary.text, row.binary.tone));
   if (row.binary.detail)
-    binary.append(el("span", row.binary.detail, "binary-detail mono"));
-  const coverage = row.usageCoverage
-    ? el("span", `Usage coverage: ${row.usageCoverage}`, "note")
-    : null;
-  if (coverage) binary.append(coverage);
+    binary.append(el("span", row.binary.detail, "binary-detail"));
   return [
-    name,
-    row.role,
-    row.valid ? harness : null,
-    row.permissions,
+    link(hrefFor("agents", { agent: row.id }), row.id, "agent-name"),
     row.instructions,
-    limits,
     env,
     binary,
+    row.usageCoverage,
   ];
+}
+function laneDetails(rows) {
+  const node = el("details", undefined, "disclosure lane-details");
+  node.dataset.key = "setup-lane-details";
+  node.append(
+    el("summary", "Instructions, environment and harness programs"),
+    dataTable({
+      label: "Instructions, environment and harness programs",
+      columns: [
+        "Agent",
+        "Instructions",
+        "Passed env names",
+        "Harness program",
+        "Usage coverage",
+      ],
+      rows: rows.map((row) => ({ key: row.id, cells: laneDetailCells(row) })),
+      className: "lane-details-table",
+    }),
+    el(
+      "p",
+      "Environment variables are listed by name only; values are never read or shown.",
+      "note",
+    ),
+  );
+  return node;
 }
 function lanesPanel(config) {
   const rows = laneRows(config);
@@ -223,34 +252,25 @@ function lanesPanel(config) {
         columns: [
           "Agent",
           "Role",
-          "Harness and model",
+          "Harness",
+          "Model",
           "Permissions",
-          "Instructions",
-          "Effective limits",
-          "Passed env names",
-          "Binary",
+          ...LIMITS,
         ],
         rows: rows.map((row) => ({ key: row.id, cells: laneCells(row) })),
         className: "lanes-table",
-        scrollable: true,
       }),
-      el(
-        "p",
-        "Environment variables are listed by name only; values are never read or shown. Limits show the effective value from the installed configuration; “(default)” means the agent uses the shared default.",
-        "note",
-      ),
+      laneDetails(rows),
     );
   for (const text of truncationNotes(config).filter((n) => /agents/.test(n)))
     nodes.push(el("p", text, "text-warning"));
+  const total = `${rows.length}${config.lanesTruncated ? "+" : ""}`;
+  const enabled = rows.filter((row) => row.enabled).length;
   return panel(
     "setup-lanes-heading",
     "Agents",
     nodes,
-    el(
-      "span",
-      rows.length ? `${rows.length}${config.lanesTruncated ? "+" : ""}` : "",
-      "count",
-    ),
+    el("span", rows.length ? `${enabled} of ${total} enabled` : "", "count"),
   );
 }
 
@@ -258,28 +278,39 @@ function budgetsPanel(config) {
   const budgets = config.budgets;
   const rows = budgetRows(budgets);
   const supervisor = store.data?.headless?.state;
+  // Both columns only where they can differ; otherwise the note says it once.
+  const compare =
+    rows.some((row) => row.loaded !== null) &&
+    !rows.every((row) => row.differs === false);
   const nodes = [
     dataTable({
       label: "Budgets: installed and loaded",
-      columns: [
-        "Setting",
-        "Installed configuration",
-        loadedLast(supervisor)
-          ? "Supervisor last loaded"
-          : "Running supervisor",
-        "Status",
-      ],
+      className: "budgets-table",
+      columns: compare
+        ? [
+            "Setting",
+            "Installed",
+            loadedLast(supervisor)
+              ? "Supervisor last loaded"
+              : "Running supervisor",
+            "Comparison",
+          ]
+        : ["Setting", "Installed"],
       rows: rows.map((row) => ({
         key: row.label,
         cells: [
           row.label,
           row.configured,
-          row.loaded,
-          row.differs === null
-            ? el("span", "Cannot compare", "is-unknown")
-            : row.differs
-              ? badge("Differs", "warning")
-              : badge("Same", "success"),
+          ...(compare
+            ? [
+                row.loaded,
+                row.differs === null
+                  ? el("span", "Cannot compare", "is-unknown")
+                  : row.differs
+                    ? badge("Differs", "warning")
+                    : el("span", "Same", "is-unknown"),
+              ]
+            : []),
         ],
       })),
     }),
@@ -291,81 +322,89 @@ function budgetsPanel(config) {
         "p",
         note,
         budgets.reloadPending === true && !supervisorIdle(supervisor)
-          ? "text-warning"
+          ? "text-warning budgets-note"
           : "note",
       ),
     );
-  nodes.push(
-    el(
-      "p",
-      "Every effective limit in the agents table comes from the installed configuration. The supervisor does not record per-agent values, so the loaded column shows shared defaults only.",
-      "note",
-    ),
-  );
-  return panel("setup-budgets-heading", "Budgets", nodes);
+  if (compare)
+    nodes.push(
+      el(
+        "p",
+        "Limits in the agents table are the installed ones. The supervisor does not record what it loaded per agent.",
+        "note",
+      ),
+    );
+  return panel("setup-budgets-heading", "Limits", nodes);
 }
 
 function digestPanel(config) {
   const facts = digestFacts(config, store.data?.headless?.state);
   const roles = config.roles;
-  const digestCell = facts.short
-    ? (() => {
-        const wrap = el("span", undefined, "digest-line");
-        wrap.append(
-          el("code", facts.short, "mono"),
-          copyButton(facts.digest, {
-            key: "digest",
-            what: "full configuration digest",
-          }),
-        );
-        return wrap;
-      })()
-    : null;
+  let digestCell = null;
+  if (facts.short) {
+    digestCell = el("span", undefined, "digest-line");
+    digestCell.append(
+      el("code", facts.short, "mono"),
+      copyButton(facts.digest, {
+        key: "digest",
+        what: "full configuration digest",
+      }),
+    );
+  }
+  const same = config.digestsMatch === true;
   const nodes = [
     fields([
-      ["Digest (short)", digestCell, "Not available"],
-      [
-        "Loaded by supervisor",
-        facts.loadedShort ? el("code", facts.loadedShort, "mono") : null,
-        "Not recorded",
-      ],
+      ...(roles
+        ? [
+            ["Coordinator", roles.coordinator],
+            [
+              "Reviewers",
+              roles.reviewers?.length ? roles.reviewers.join(", ") : null,
+              "None",
+            ],
+          ]
+        : []),
+      ["Digest", digestCell, "Not available"],
+      ...(same
+        ? []
+        : [
+            [
+              "Loaded digest",
+              facts.loadedShort ? el("code", facts.loadedShort, "mono") : null,
+              "Not recorded",
+            ],
+          ]),
       ["Comparison", facts.match],
     ]),
+  ];
+  const hint = rolesNote(roles);
+  if (hint) nodes.push(el("p", hint, "text-warning"));
+  const about = el("details", undefined, "info");
+  about.dataset.key = "info-setup-digest";
+  about.append(
+    el("summary", "What the digest is"),
     el(
       "p",
-      "The digest fingerprints the scheduling fields of the installed configuration. It is not a secret and not a signature.",
-      "note",
+      "It fingerprints the scheduling fields of the installed configuration. It is not a secret and not a signature.",
     ),
-  ];
-  if (roles) {
-    nodes.push(
-      fields([
-        ["Coordinator", roles.coordinator],
-        [
-          "Reviewers",
-          roles.reviewers?.length ? roles.reviewers.join(", ") : null,
-          "None",
-        ],
-      ]),
-    );
-    const hint = rolesNote(roles);
-    if (hint) nodes.push(el("p", hint, "text-warning"));
-  }
+  );
+  nodes.push(about);
   return panel("setup-digest-heading", "Fingerprint and roles", nodes);
 }
 
 function noticesPanel(config) {
-  const items = [
+  const list = el("ul", undefined, "setup-notices");
+  for (const text of [
     config.credentials === "not-probed"
       ? "Credentials are not probed. This page cannot tell whether a harness is signed in or has an API key; the first run will show that."
       : "Credential checks are not reported.",
     config.binariesExecuted === false
       ? "Binaries are never executed. Checks look only at the file system (existence, type, permissions and who can write to the path), so “found” does not prove the program works."
       : "Whether binaries were executed is not reported.",
-    "This page is read-only. Install or change a configuration from a terminal.",
-  ];
+  ])
+    list.append(el("li", text));
   return panel("setup-notices-heading", "What this page does not check", [
-    noteList(items),
+    list,
   ]);
 }
 
@@ -382,9 +421,20 @@ export function renderSetup() {
   }
   const nodes = [];
   if (status === "error") nodes.push(staleNote(error, loadedAt, retry));
-  nodes.push(statusPanel(data), problemsPanel(data), lanesPanel(data));
-  if (data.installed) nodes.push(budgetsPanel(data), digestPanel(data));
-  nodes.push(noticesPanel(data));
+  const main = el("div", undefined, "setup-column");
+  main.append(
+    ...[statusPanel(data), problemsPanel(data), commandsPanel(data)].filter(
+      Boolean,
+    ),
+  );
+  const top = el("div", undefined, "setup-top");
+  top.append(main);
+  if (data.installed) {
+    const side = el("div", undefined, "setup-column");
+    side.append(budgetsPanel(data), digestPanel(data));
+    top.append(side);
+  }
+  nodes.push(top, lanesPanel(data), noticesPanel(data));
   if (loadedAt) {
     const stamp = el("p", "Read ", "note");
     stamp.append(timeEl(loadedAt));

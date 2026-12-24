@@ -14,6 +14,7 @@ import {
 import { CATEGORIES, CATEGORY_LABELS } from "./notify-core.js";
 import {
   browserStorage,
+  PALETTES,
   resetViewState,
   THEME_LABELS,
   THEMES,
@@ -23,7 +24,15 @@ import {
   setSingleKeys,
   singleKeysEnabled,
 } from "./shortcuts.js";
-import { currentTheme, onThemeChange, setTheme } from "./theme.js";
+import {
+  currentMonoText,
+  currentPalette,
+  currentTheme,
+  onThemeChange,
+  setMonoText,
+  setPalette,
+  setTheme,
+} from "./theme.js";
 
 let modal = null;
 let refs = null;
@@ -47,12 +56,18 @@ export function syncPreferences() {
     else node.setAttribute("aria-pressed", String(on));
   }
   if (!refs) return;
+  for (const [name, input] of refs.palettes)
+    input.checked = name === currentPalette();
+  refs.monoText.checked = currentMonoText();
   const prefs = alertPrefs();
   refs.shortcuts.checked = singleKeysEnabled();
   refs.badge.checked = prefs.badge;
   refs.desktop.checked = prefs.desktop && notificationSupport() === "granted";
-  refs.desktop.disabled = notificationSupport() !== "granted";
-  refs.enable.hidden = notificationSupport() === "granted";
+  const granted = notificationSupport() === "granted";
+  refs.desktop.disabled = !granted;
+  refs.desktopWrap.hidden = !granted;
+  refs.desktopName.hidden = granted;
+  refs.enable.hidden = granted;
   refs.enable.disabled = ["denied", "unsupported"].includes(
     notificationSupport(),
   );
@@ -61,13 +76,33 @@ export function syncPreferences() {
     box.checked = prefs.categories[name];
   refs.permission.textContent = permissionText();
 }
+/** One line of the list: a name, its control at the right, help below. */
+let helpCount = 0;
+function row(name, control, help) {
+  const node = el("div", undefined, "pref-row");
+  node.append(name, ...(control ? [control] : []));
+  if (help) {
+    const note = typeof help === "string" ? el("p", help, "note") : help;
+    note.id = `pref-help-${++helpCount}`;
+    node
+      .querySelector("input, button")
+      ?.setAttribute("aria-describedby", note.id);
+    node.append(note);
+  }
+  return node;
+}
 function checkbox(label, onChange) {
-  const wrap = el("label", undefined, "check pref-check");
+  const wrap = el("label", undefined, "pref-check");
   const input = el("input");
   input.type = "checkbox";
   input.addEventListener("change", () => onChange(input.checked));
-  wrap.append(input, ` ${label}`);
+  wrap.append(el("span", label), input);
   return [wrap, input];
+}
+function group(title, ...rows) {
+  const node = el("fieldset", undefined, "pref-group");
+  node.append(el("legend", title), ...rows);
+  return node;
 }
 function update(change) {
   const prefs = alertPrefs();
@@ -81,13 +116,41 @@ function build() {
     title: "Preferences",
     className: "preferences-dialog",
   });
-  refs = { categories: new Map() };
+  refs = { categories: new Map(), palettes: new Map() };
 
-  const theme = el("fieldset", undefined, "pref-group");
-  theme.append(el("legend", "Theme"));
+  // Each theme draws its own sample: the attribute gives the sample that
+  // theme's colours, in the brightness the page has now.
+  const palettes = el("div", undefined, "theme-cards");
+  palettes.setAttribute("role", "radiogroup");
+  palettes.setAttribute("aria-label", "Theme");
+  for (const [name, { label, about }] of Object.entries(PALETTES)) {
+    const card = el("label", undefined, "theme-card");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "pref-palette";
+    input.value = name;
+    input.addEventListener("change", () => setPalette(name));
+    refs.palettes.set(name, input);
+    const sample = el("span", undefined, "theme-sample");
+    sample.dataset.palette = name;
+    sample.setAttribute("aria-hidden", "true");
+    sample.append(
+      el("span", "Aa", "theme-sample-text"),
+      ...["link", "success", "warning", "danger"].map((tone) =>
+        el("span", undefined, `theme-sample-mark is-${tone}`),
+      ),
+    );
+    const words = el("span", undefined, "theme-card-words");
+    words.append(el("span", label, "theme-name"), el("span", about, "count"));
+    card.append(input, sample, words);
+    palettes.append(card);
+  }
+  const [monoWrap, monoBox] = checkbox("Monospace everywhere", setMonoText);
+  refs.monoText = monoBox;
+
   const radios = el("div", undefined, "pref-radios");
   for (const choice of THEMES) {
-    const wrap = el("label", undefined, "check pref-check");
+    const wrap = el("label", undefined, "pref-radio");
     const input = el("input");
     input.type = "radio";
     input.name = "pref-theme";
@@ -96,45 +159,16 @@ function build() {
       setTheme(choice);
       syncPreferences();
     });
-    wrap.append(input, ` ${THEME_LABELS[choice]}`);
+    wrap.append(input, el("span", THEME_LABELS[choice]));
     radios.append(wrap);
   }
-  theme.append(
-    radios,
-    el(
-      "p",
-      "System follows your operating system setting. The choice is saved in this browser only.",
-      "note",
-    ),
-  );
 
-  const keys = el("fieldset", undefined, "pref-group");
-  keys.append(el("legend", "Keyboard"));
   const [shortcutsWrap, shortcutsBox] = checkbox(
     "Single-key shortcuts",
-    (on) => {
-      setSingleKeys(on);
-    },
+    setSingleKeys,
   );
   refs.shortcuts = shortcutsBox;
-  keys.append(
-    shortcutsWrap,
-    el(
-      "p",
-      "Turn these off if your assistive technology uses single keys. Ctrl or Cmd+K and the Search button keep working.",
-      "note",
-    ),
-  );
 
-  const alerts = el("fieldset", undefined, "pref-group");
-  alerts.append(el("legend", "Alerts"));
-  alerts.append(
-    el(
-      "p",
-      "Alerts are off until you turn them on. They show counts and fixed phrases only, never message text, and they compare consecutive updates, so nothing is announced for what was already on screen when the page opened.",
-      "note",
-    ),
-  );
   const [badgeWrap, badgeBox] = checkbox(
     "Show a count in the tab title",
     (on) =>
@@ -143,25 +177,31 @@ function build() {
       }),
   );
   refs.badge = badgeBox;
-  const enable = el("button", "Enable desktop alerts", "text-button");
-  enable.type = "button";
-  enable.addEventListener("click", async () => {
-    await requestDesktopPermission();
-    if (notificationSupport() === "granted")
-      update((prefs) => {
-        prefs.desktop = true;
-      });
-    else syncPreferences();
-  });
-  refs.enable = enable;
+  // Until the browser allows alerts, the button that asks stands in the place
+  // of the switch.
   const [desktopWrap, desktopBox] = checkbox("Desktop alerts", (on) =>
     update((prefs) => {
       prefs.desktop = on;
     }),
   );
   refs.desktop = desktopBox;
+  refs.desktopWrap = desktopWrap;
+  refs.desktopName = el("span", "Desktop alerts");
+  refs.enable = el("button", "Enable desktop alerts");
+  refs.enable.type = "button";
+  refs.enable.addEventListener("click", async () => {
+    await requestDesktopPermission();
+    if (notificationSupport() === "granted") {
+      update((prefs) => {
+        prefs.desktop = true;
+      });
+      refs.desktop.focus();
+    } else syncPreferences();
+  });
   refs.permission = el("p", undefined, "note");
   refs.permission.setAttribute("role", "status");
+  const desktopRow = row(desktopWrap, null, refs.permission);
+  desktopRow.prepend(refs.desktopName, refs.enable);
   const [visibleWrap, visibleBox] = checkbox(
     "Also alert while this tab is open and focused",
     (on) =>
@@ -170,29 +210,17 @@ function build() {
       }),
   );
   refs.visible = visibleBox;
-  const what = el("fieldset", undefined, "pref-sub");
-  what.append(el("legend", "Alert me when"));
-  for (const name of CATEGORIES) {
+  const what = CATEGORIES.map((name) => {
     const [wrap, box] = checkbox(CATEGORY_LABELS[name], (on) =>
       update((prefs) => {
         prefs.categories[name] = on;
       }),
     );
     refs.categories.set(name, box);
-    what.append(wrap);
-  }
-  alerts.append(
-    badgeWrap,
-    desktopWrap,
-    enable,
-    refs.permission,
-    visibleWrap,
-    what,
-  );
+    return row(wrap);
+  });
 
-  const reset = el("fieldset", undefined, "pref-group");
-  reset.append(el("legend", "Saved view state"));
-  const resetButton = el("button", "Reset saved view state", "text-button");
+  const resetButton = el("button", "Reset saved view state");
   resetButton.type = "button";
   const resetStatus = el("p", undefined, "note");
   resetStatus.setAttribute("role", "status");
@@ -203,16 +231,49 @@ function build() {
       ? "Saved layout, scroll positions and open notes were cleared. Theme, shortcut and alert choices were kept."
       : "Some saved state could not be cleared (storage is not available).";
   });
-  reset.append(
+  const resetRow = row(
+    el("span", "Saved view state"),
     resetButton,
-    resetStatus,
-    el(
-      "p",
-      "Forgets the remembered Tasks layout and the scroll and open-note memory kept for a reload.",
-      "note",
-    ),
+    "Forgets the Tasks layout, and the scroll positions and open notes kept for a reload.",
   );
-  modal.body.append(theme, keys, alerts, reset);
+  resetRow.append(resetStatus);
+
+  modal.body.append(
+    group(
+      "Theme",
+      palettes,
+      row(
+        el("span", "Brightness"),
+        radios,
+        "System follows your operating system setting.",
+      ),
+      row(
+        monoWrap,
+        null,
+        "Also sets requests, reports and messages in the fixed-width typeface.",
+      ),
+    ),
+    group(
+      "This browser",
+      row(
+        shortcutsWrap,
+        null,
+        "Turn these off if your assistive technology uses single keys. Ctrl or Cmd+K and the Search button keep working.",
+      ),
+      resetRow,
+    ),
+    group(
+      "Alerts",
+      row(
+        badgeWrap,
+        null,
+        "Alerts are off until you turn them on. They show counts and fixed phrases only, never message text, and nothing is announced for what was already on screen when the page opened.",
+      ),
+      desktopRow,
+      row(visibleWrap),
+    ),
+    group("Alert me when", ...what),
+  );
   onSingleKeysChange(syncPreferences);
 }
 export function openPreferences() {

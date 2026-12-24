@@ -1,64 +1,109 @@
+/* Relationships: the picture on the left, the same nodes as buttons beside it.
+   Every colour is a token of theme.css. */
+.graph-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.graph-bar .field {
+  white-space: nowrap;
+}
+.graph-meta {
+  margin-bottom: 18px;
+}
+.graph-meta > .note {
+  margin: 0;
+}
 .relay-graph {
+  container-type: inline-size;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--border, #dfe3e9);
-  border-radius: 10px;
-  background: var(--surface, #ffffff);
-  color: var(--text, #1a2230);
-  font-size: 14px;
-  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .relay-graph * {
   box-sizing: border-box;
 }
+.relay-graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 20px;
+  padding-bottom: 6px;
+}
 .relay-graph h2 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
-}
-.relay-graph-legend,
-.relay-graph-detail,
-.relay-graph-summary {
-  margin: 4px 0 0;
-  color: var(--muted, #566072);
-  font-size: 12px;
-}
-.relay-graph-detail:empty {
-  margin: 0;
+  font-weight: 700;
 }
 .relay-graph-controls {
   display: flex;
+  flex: 0 1 460px;
   flex-wrap: wrap;
-  gap: 10px 14px;
-  margin-top: 10px;
+  gap: 6px 16px;
 }
 .relay-graph label {
-  display: grid;
-  flex: 1 1 180px;
-  gap: 4px;
-  color: var(--muted, #566072);
+  display: flex;
+  flex: 1 1 150px;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 500;
 }
-.relay-graph input,
-.relay-graph select {
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-strong, #c3cad5);
-  border-radius: 7px;
-  background: var(--surface, #ffffff);
-  color: var(--text, #1a2230);
-  font: inherit;
+.relay-graph :is(input, select) {
+  flex: 1;
+  color: var(--text);
+}
+/* Count, legend and what is left out: one line above the picture. */
+.relay-graph-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 20px;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.relay-graph-info p {
+  margin: 0;
+}
+.relay-graph-legend::before {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  margin-right: 7px;
+  border-top: 2px solid var(--graph-edge);
+  vertical-align: middle;
+}
+.relay-graph-legend.is-open::before {
+  border-top: 2px dashed var(--graph-edge-open);
+}
+.relay-graph-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
 }
 .relay-graph-canvas {
-  max-height: 480px;
-  margin-top: 12px;
+  align-self: center;
+  max-height: 560px;
+  padding-block: 8px;
   overflow: auto;
-  border: 1px solid var(--border, #dfe3e9);
-  border-radius: 7px;
-  background: var(--surface-2, #f8f9fb);
+}
+.relay-graph-nodes {
+  min-width: 0;
+}
+@container (min-width: 860px) {
+  .relay-graph-body {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 34%);
+  }
+  .relay-graph-nodes {
+    max-height: 560px;
+    overflow-y: auto;
+    border-left: 1px solid var(--border-strong);
+  }
+  .relay-graph-canvas[hidden] + .relay-graph-nodes {
+    grid-column: 1 / -1;
+  }
 }
 .relay-graph-svg {
   display: block;
@@ -67,126 +112,160 @@
 }
 .relay-edge {
   fill: none;
-  stroke: var(--graph-edge, #8290a3);
-  stroke-width: 1.4;
+  stroke: var(--graph-edge);
+  stroke-width: 1.3;
 }
 .relay-edge-open {
-  stroke: var(--graph-edge-open, #b8821f);
+  stroke: var(--graph-edge-open);
   stroke-width: 1.8;
   stroke-dasharray: 5 3;
 }
 .relay-arrow {
-  fill: var(--graph-edge, #8290a3);
+  fill: var(--graph-edge);
 }
 .relay-arrow-open {
-  fill: var(--graph-edge-open, #b8821f);
+  fill: var(--graph-edge-open);
 }
+/* The page colour behind the count keeps it readable where lines cross. */
 .relay-edge-count {
-  fill: var(--muted, #566072);
+  fill: var(--text);
+  stroke: var(--bg);
+  stroke-width: 4;
+  paint-order: stroke;
   font-size: 11px;
   text-anchor: middle;
 }
 .relay-node {
   cursor: pointer;
 }
-.relay-node rect {
-  fill: var(--surface, #ffffff);
-  stroke: var(--graph-edge, #8290a3);
-  stroke-width: 1.2;
+.relay-node > rect {
+  fill: var(--surface);
+  stroke: var(--input-border);
+  stroke-width: 1;
 }
-.relay-node-cluster rect {
+.relay-node-cluster > rect {
   stroke-dasharray: 5 3;
-  stroke-width: 1.8;
 }
-.relay-node-task rect {
-  fill: var(--graph-task-fill, #eef3fd);
+.relay-node:hover > rect {
+  fill: var(--surface-2);
 }
-.relay-node.is-selected rect {
-  stroke: var(--accent, #2f5bd7);
+.relay-node.is-selected > rect {
+  fill: var(--accent-weak);
+  stroke: var(--accent);
   stroke-width: 2.4;
 }
-.relay-node text {
-  fill: var(--text, #1a2230);
+.relay-node-name {
+  fill: var(--text);
   font-size: 12px;
-  text-anchor: middle;
+  font-weight: 700;
 }
-.relay-graph-nodes {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 8px;
-  margin-block: 12px;
+.relay-node-state {
+  fill: var(--muted);
+  font-size: 11px;
 }
-.relay-graph button {
-  max-width: 100%;
-  min-height: 36px;
-  padding: 7px 10px;
-  border: 1px solid var(--border-strong, #c3cad5);
-  border-radius: 7px;
-  background: var(--surface, #ffffff);
-  color: var(--text, #1a2230);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
+.relay-mark {
+  color: var(--tone-neutral-text);
 }
-.relay-graph-nodes button {
-  display: grid;
-  gap: 2px;
+.relay-mark .is-full {
+  fill: currentColor;
 }
-.relay-graph button:hover:not(:disabled) {
-  background: var(--accent-weak, #e9effc);
+.relay-mark .is-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
 }
-.relay-graph button:disabled {
-  cursor: default;
+.relay-mark.tone-info {
+  color: var(--tone-info-text);
 }
-.relay-graph button[aria-pressed="true"] {
-  border-color: var(--accent, #2f5bd7);
-  box-shadow: inset 0 0 0 1px var(--accent, #2f5bd7);
-  background: var(--accent-weak, #e9effc);
+.relay-mark.tone-success {
+  color: var(--tone-success-text);
+}
+.relay-mark.tone-warning {
+  color: var(--tone-warning-text);
+}
+.relay-mark.tone-danger {
+  color: var(--tone-danger-text);
+}
+.relay-mark.tone-unknown {
+  color: var(--muted);
+}
+.relay-mark.tone-unknown .is-ring {
+  stroke-width: 1;
+  stroke-dasharray: 2 1.5;
+}
+.relay-node-state:is(.tone-warning, .tone-danger) {
+  fill: var(--text);
 }
 .relay-node-item {
   display: grid;
-  gap: 4px;
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
 }
-.relay-graph .relay-node-focus {
-  min-height: 32px;
-  padding: 4px 10px;
-  color: var(--accent-strong, #2348b5);
-  font-size: 12px;
+.relay-graph-nodes > * + * {
+  border-top: 1px solid var(--border);
 }
-.relay-graph button[aria-expanded] {
-  border-style: dashed;
+.relay-graph-nodes button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
 }
-.relay-node-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+.relay-graph-nodes button:not(.relay-node-focus) {
+  display: grid;
+  grid-template-columns: minmax(84px, 2fr) minmax(0, 3fr);
+  gap: 1px 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 12px 8px;
+}
+.relay-graph button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+/* A task is known by its title, which needs the whole line. */
+.relay-graph-nodes button[data-kind="task"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.relay-node-facts:empty {
+  display: none;
+}
+.relay-graph-nodes button[data-kind][aria-pressed="true"] {
+  background: var(--accent-weak);
 }
 .relay-node-label {
   min-width: 0;
-  font-weight: 600;
+  font-weight: 700;
 }
-.relay-node-kind,
-.relay-node-muted {
-  color: var(--muted, #566072);
+.relay-node-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  min-width: 0;
+}
+.relay-node-states .badge {
+  white-space: normal;
+}
+.relay-node-facts {
+  grid-column: 1 / -1;
+  color: var(--muted);
   font-size: 12px;
 }
-.relay-node-line {
-  display: block;
+.relay-graph .relay-node-focus {
+  align-self: stretch;
+  padding: 4px 12px;
+  color: var(--accent-strong);
+  font-size: 12px;
 }
 .relay-graph :focus-visible {
-  outline: 2px solid var(--focus, #2f5bd7);
-  outline-offset: 2px;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .relay-graph details {
-  margin-top: 4px;
+  margin-top: 14px;
 }
 .relay-graph summary {
+  width: fit-content;
   padding-block: 4px;
-  color: var(--accent-strong, #2348b5);
-  font-size: 13px;
+  color: var(--accent-strong);
   cursor: pointer;
 }
 .relay-graph-table {
@@ -194,65 +273,69 @@
 }
 .relay-graph table {
   width: 100%;
-  margin-block: 8px 0;
   border-collapse: collapse;
-  font-size: 13px;
   table-layout: fixed;
+}
+.relay-graph th:first-child {
+  width: 34%;
+}
+.relay-graph th:last-child {
+  width: 24%;
 }
 .relay-graph caption {
   padding-bottom: 4px;
-  color: var(--muted, #566072);
+  color: var(--muted);
   font-size: 12px;
   text-align: left;
 }
-.relay-graph th,
-.relay-graph td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border, #dfe3e9);
+.relay-graph :is(th, td) {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--border);
   text-align: left;
-  vertical-align: top;
+  vertical-align: baseline;
   overflow-wrap: anywhere;
 }
 .relay-graph th {
-  color: var(--muted, #566072);
+  border-bottom-color: var(--text);
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
 }
-@media (max-width: 450px) {
-  .relay-graph {
-    padding: 10px;
-  }
-  .relay-graph th,
-  .relay-graph td {
-    padding: 4px;
-  }
-  .relay-graph td button {
-    padding: 4px;
-  }
+.relay-graph td button {
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  text-align: left;
 }
-
+.relay-graph td button[aria-pressed="true"] {
+  font-weight: 700;
+}
 @media (pointer: coarse) {
-  .relay-graph .relay-node-focus {
-    min-height: 44px;
-  }
-  .relay-graph button,
-  .relay-graph input,
-  .relay-graph select {
+  .relay-graph :is(td button, button, input, select, summary) {
     min-height: 44px;
   }
   .relay-graph summary {
-    min-height: 44px;
-    padding-block: 10px;
+    padding-block: 12px;
+  }
+  .relay-graph td {
+    vertical-align: middle;
   }
 }
-
 @media (forced-colors: active) {
-  .relay-node rect {
+  .relay-node > rect {
     fill: Canvas;
     stroke: CanvasText;
   }
-  .relay-node text {
+  .relay-node text,
+  .relay-edge-count {
     fill: CanvasText;
+    stroke: none;
+  }
+  .relay-mark {
+    color: CanvasText;
   }
   .relay-edge {
     stroke: CanvasText;
@@ -260,13 +343,19 @@
   .relay-arrow {
     fill: CanvasText;
   }
-  .relay-node.is-selected rect {
+  .relay-node.is-selected > rect {
     stroke: Highlight;
     stroke-width: 4;
   }
   .relay-graph button[aria-pressed="true"]:not(:focus-visible) {
     outline: 3px solid Highlight;
     outline-offset: -3px;
+  }
+}
+@media print {
+  .relay-graph-nodes {
+    max-height: none;
+    overflow: visible;
   }
 }
 .relay-graph [hidden] {
