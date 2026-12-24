@@ -24,9 +24,11 @@ kbd {
   color: var(--text);
   overflow: hidden;
 }
+/* A column, not a grid: WebKit stretches a grid with a flexible row to the
+   dialog's largest allowed height. */
 .modal[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
 }
 .modal::backdrop {
   background: var(--backdrop);
@@ -53,6 +55,7 @@ kbd {
   align-content: start;
   gap: 18px;
   min-width: 0;
+  min-height: 0;
   padding: 4px 20px 20px;
   overflow: auto;
 }
@@ -64,9 +67,6 @@ kbd {
 }
 .palette .modal-head {
   display: none;
-}
-.palette[open] {
-  grid-template-rows: minmax(0, 1fr);
 }
 .palette .modal-body {
   padding: 0;
@@ -313,9 +313,6 @@ kbd {
   /* No Escape key here, so the palette shows its Close button instead of keys. */
   .palette .modal-head {
     display: flex;
-  }
-  .palette[open] {
-    grid-template-rows: auto minmax(0, 1fr);
   }
   .palette-hint {
     display: none;
