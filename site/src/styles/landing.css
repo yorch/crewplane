@@ -321,8 +321,10 @@ pre {
 .recording {
   margin-top: 36px;
 }
+/* No wider word gap here: it would push each line past the last column. */
 #player {
   overflow-x: auto;
+  word-spacing: 0;
 }
 .asciinema-player-theme-crewplane {
   --term-color-foreground: var(--text);

@@ -1395,7 +1395,8 @@ body:has(.lightbox[open]) {
 .theme-switch button:hover:not(:disabled) {
   background: var(--sidebar-2);
 }
-.theme-switch button[aria-pressed="true"] {
+.theme-switch button[aria-pressed="true"],
+.theme-switch button[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--sidebar-active);
   color: var(--sidebar-strong);
   font-weight: 700;

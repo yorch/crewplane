@@ -312,6 +312,18 @@ it("themes: chosen in Preferences or the palette, applied at once and before fir
   expect((await root()).bg).not.toBe(dark);
   await page.keyboard.press("Escape");
 
+  // The chosen brightness stays readable while the pointer rests on it.
+  const chosen = page.locator('.theme-switch [data-theme-choice="light"]');
+  const look = () =>
+    chosen.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor, style.color];
+    });
+  await page.mouse.move(0, 0);
+  const resting = await look();
+  await chosen.hover();
+  expect(await look()).toEqual(resting);
+
   await page.addInitScript(() => {
     document.addEventListener("readystatechange", () => {
       const w = window as unknown as { __early?: string | undefined };
