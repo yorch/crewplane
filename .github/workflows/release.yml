@@ -165,3 +165,23 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
         # No --clobber: published assets are immutable (see docs/RELEASING.md).
         run: gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY"
+      # Last, and only here: until now the release is a draft, so installers and
+      # self-update keep resolving the previous version if anything above fails.
+      # "legacy" lets GitHub choose the latest release by version, so that
+      # re-running an older release cannot displace a newer one.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          expected="$(cd release && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          actual="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' | LC_ALL=C sort)"
+          if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
+            printf 'the draft holds unexpected files, not publishing:\n%s\n' "$actual" >&2
+            exit 1
+          fi
+          id="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json databaseId --jq .databaseId)"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" \
+            -F draft=false -f make_latest=legacy --jq .html_url

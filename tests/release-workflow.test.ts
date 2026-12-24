@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -118,4 +119,95 @@ test("publish refuses extra, missing, misplaced and non-regular files", () => {
   };
   for (const [name, result] of Object.entries(bad))
     assert.notEqual(result.status, 0, name);
+});
+
+test("a release starts as a draft, with its tag, and is published last", () => {
+  const config = JSON.parse(
+    readFileSync(
+      new URL("../release-please-config.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  // Without the tag, the jobs have nothing to check out and the next release
+  // PR cannot find where its changelog starts.
+  assert.equal(config.packages["."].draft, true);
+  assert.equal(config.packages["."]["force-tag-creation"], true);
+
+  const names = steps("publish").map((s) => /^name: (.+)$/m.exec(s)?.[1]);
+  assert.deepEqual(names.slice(-2), [
+    "Attach binaries to the release",
+    "Publish the release",
+  ]);
+  // No other step makes a release public, and none runs after a failure.
+  assert.equal(workflow.match(/draft=false/g)?.length, 1);
+  assert.doesNotMatch(workflow, /always\(\)|failure\(\)|continue-on-error/);
+});
+
+// Runs the workflow's own shell against a stand-in for gh.
+function publish(local: string[], attached: string[]) {
+  const step = steps("publish").find((s) =>
+    s.startsWith("name: Publish the release"),
+  );
+  assert.ok(step, "publish step not found");
+  const script = (step.split(/^ {8}run: \|\n/m)[1] ?? "").replace(
+    /^ {10}/gm,
+    "",
+  );
+  const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+  try {
+    mkdirSync(join(dir, "release"));
+    mkdirSync(join(dir, "bin"));
+    for (const file of local) writeFileSync(join(dir, "release", file), "x");
+    writeFileSync(
+      join(dir, "attached"),
+      attached.map((f) => `${f}\n`).join(""),
+    );
+    writeFileSync(
+      join(dir, "bin/gh"),
+      `#!/bin/sh
+case "$*" in
+  "release view v1.2.3 --repo o/r --json assets "*) cat attached ;;
+  "release view v1.2.3 --repo o/r --json databaseId "*) echo 42 ;;
+  "api "*) echo "$*" > published ;;
+  *) echo "unexpected: gh $*" >&2; exit 9 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const run = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+        TAG: "v1.2.3",
+        GITHUB_REPOSITORY: "o/r",
+      },
+      encoding: "utf8",
+    });
+    const call = join(dir, "published");
+    return {
+      status: run.status,
+      call: existsSync(call) ? readFileSync(call, "utf8").trim() : null,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("publishing needs every file attached and leaves 'latest' to the version", () => {
+  const files = good.map((f) => f.split("/")[1] ?? "");
+  assert.deepEqual(publish(files, [...files].reverse()), {
+    status: 0,
+    call: "api --method PATCH repos/o/r/releases/42 -F draft=false -f make_latest=legacy --jq .html_url",
+  });
+  for (const [name, local, attached] of [
+    ["none attached", files, []],
+    ["one missing", files, files.slice(1)],
+    ["one extra", files, [...files, "other"]],
+    ["nothing built", [], []],
+  ] as const) {
+    const result = publish([...local], [...attached]);
+    assert.notEqual(result.status, 0, name);
+    assert.equal(result.call, null, name);
+  }
 });
