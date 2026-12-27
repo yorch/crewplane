@@ -1,0 +1,25 @@
+{
+  "baseline": "e86189e",
+  "priorBaseline": "4488b84",
+  "version": "0.13.1",
+  "cliVersion": "2.1.319",
+  "canonicalModels": [
+    "claude-opus-5-5"
+  ],
+  "mode": "review",
+  "permission": "readonly",
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash"
+  ],
+  "permissionDenials": [],
+  "turns": 36,
+  "durationMs": 358600,
+  "costUsd": 2.9645,
+  "isError": false,
+  "subtype": "success",
+  "delegatedAgents": 0,
+  "session": "2ce5fefa-a99a-4552-b727-09c21623d964"
+}
