@@ -810,7 +810,7 @@ crewplane: no supervisor is running; this nudge is bound to the current generati
 --- stderr:
 crewplane: no supervisor is running; this rollout is bound to the current generation and will be refused as stale by the next start. Run crewplane start, then run rollout again
 
-```
+
 
 ### CMD: crewplane setup --non-interactive true --template codex --binary /usr/bin/true --tasks T1 --out /tmp/cp-output-review2/generated2.json
 --- exit: 0
