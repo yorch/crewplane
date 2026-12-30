@@ -68,6 +68,12 @@ const baseNames = new Set([
   "HTTPS_PROXY",
   "ALL_PROXY",
   "NO_PROXY",
+  // The lower-case spellings are the ones many tools read (curl reads only
+  // `http_proxy`); names are matched case-sensitively outside Windows.
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
