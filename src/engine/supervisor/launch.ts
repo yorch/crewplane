@@ -168,7 +168,10 @@ async function start(
     record.reason =
       "Native launch preparation failed; inspect storage and retry";
     record.finishedAt = new Date().toISOString();
-    await trace.finish("paused", null, { failure: true, outcome: "failed" });
+    // The next start settles a trace left open; the cause must not be lost.
+    await trace
+      .finish("paused", null, { failure: true, outcome: "failed" })
+      .catch(() => {});
     throw error;
   }
   // From here to the save below nothing is awaited: the process, its identity,

@@ -1110,3 +1110,30 @@ it("counts a turn that waits on nothing current as no progress", async () => {
     await f.stop();
   }
 }, 25000);
+
+it("reports why a launch failed even when its trace cannot be finished", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await fixture();
+  const { publishJson } = await import("../io.ts");
+  let failed = false;
+  const serving = f.run({
+    writeState: async (path, value) => {
+      const record = (value as State).records[key];
+      if (!failed && record?.status === "running" && !record.pid) {
+        failed = true;
+        await rm(join(f.root, ".crewplane-state", "operational-traces"), {
+          recursive: true,
+        });
+        throw new Error("Synthetic launch ENOSPC");
+      }
+      await publishJson(path, value);
+    },
+  });
+  await expect(serving).rejects.toThrow("Synthetic launch ENOSPC");
+  expect(await f.record()).toMatchObject({
+    status: "paused",
+    pauseKind: "failure",
+    reason: "Native launch preparation failed; inspect storage and retry",
+  });
+  expect(await f.prompts()).toEqual([]);
+}, 25000);
