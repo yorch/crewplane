@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Config, RecordState, State } from "../contracts.ts";
 import { controlDirectory } from "../control.ts";
 import { processIdentity, recordOwnedRun } from "../run-ownership.ts";
+import { liveSupervisorRegistrations } from "../update.ts";
 import { validState } from "./control-policy.ts";
 import { snapshot } from "./dashboard.ts";
 import { boundedNotes, serve } from "./supervisor.ts";
@@ -1109,6 +1110,146 @@ it("counts a turn that waits on nothing current as no progress", async () => {
   } finally {
     await f.stop();
   }
+}, 25000);
+
+/** The lane's last run was idle Codex work; `running` is a crash's leftover. */
+async function switchFixture(running: boolean, record: Partial<RecordState>) {
+  const f = await fixture();
+
+  vi.stubEnv("CREWPLANE_CACHE_DIR", join(f.root, "cache"));
+  const statePath = join(f.directory, "state.json");
+  const state: State = {
+    version: 2,
+    running,
+    checkedAt: "2020-01-01T00:00:00.000Z",
+    pid: process.pid,
+    draining: false,
+    held: [],
+    commands: [],
+    notices: {},
+    records: {
+      [key]: {
+        key,
+        lane: "coordinator",
+        task: null,
+        cwd: f.root,
+        harness: "codex",
+        sessionEpoch: "old-epoch",
+        sessionId: "00000000-0000-4000-8000-000000000001",
+        status: "idle",
+        reason: "",
+        seen: [],
+        runs: [],
+        noProgress: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        ...record,
+      },
+    },
+  };
+  await writeFile(statePath, JSON.stringify(state));
+  const old: Config = {
+    ...f.config,
+    lanes: { coordinator: { enabled: false, sessionEpoch: "old-epoch" } },
+  };
+  const switched: Config = {
+    ...f.config,
+    binaries: { claude: f.config.binary as string },
+    lanes: {
+      coordinator: {
+        enabled: false,
+        harness: "claude",
+        model: "opus",
+        claudePermissionMode: "plan",
+        claudeMcp: "strict",
+        claudeSettingSources: ["project"],
+        sessionEpoch: "new-epoch",
+      },
+    },
+  };
+  /** Starts, runs `during` once it is up, stops; returns why it was refused. */
+  const start = async (config: Config, during = async () => {}) => {
+    await writeFile(join(f.directory, "config.json"), JSON.stringify(config));
+    const controller = new AbortController();
+    let started = false;
+    const serving = serve(config, f.directory, controller.signal, {
+      onStarted: () => {
+        started = true;
+      },
+    });
+    const refusal = serving.then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    try {
+      await Promise.race([
+        refusal,
+        eventually(() => expect(started).toBe(true)),
+      ]);
+      if (started) await during();
+    } finally {
+      controller.abort();
+    }
+    return refusal;
+  };
+  const raw = () => readFile(statePath, "utf8");
+  return { ...f, old, switched, start, raw };
+}
+
+it("refuses a harness switch after a crash on every start, and changes nothing", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await switchFixture(true, {});
+  const before = await f.raw();
+  const refusals = [await f.start(f.switched), await f.start(f.switched)];
+  expect(refusals).toEqual([
+    expect.stringContaining("drained idle lane"),
+    expect.stringContaining("drained idle lane"),
+  ]);
+  expect(await f.raw()).toBe(before);
+  const left = await readdir(f.directory);
+  expect(left).not.toContain("watcher.lock");
+  expect(left).not.toContain("desired.json");
+  expect(await liveSupervisorRegistrations()).toEqual([]);
+  expect(errors.mock.calls.flat().join("\n")).not.toContain("supervisor fault");
+  // What to put back, where, and how to go on.
+  expect(refusals[1]).toContain("coordinator");
+  expect(refusals[1]).toContain('harness "codex" and sessionEpoch "old-epoch"');
+  expect(refusals[1]).toContain(join(f.directory, "config.json"));
+  expect(refusals[1]).toContain("crewplane stop");
+}, 25000);
+
+it("accepts the switch once the previous harness was started and stopped", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  // The crash also interrupted a run: it needs an explicit retry first.
+  const f = await switchFixture(true, { status: "running" });
+  expect(await f.start(f.switched)).toContain("drained idle lane");
+  expect(
+    await f.start(f.old, async () => {
+      await f.command({ action: "retry", lane: "coordinator" });
+      await eventually(async () =>
+        expect((await f.record()).status).toBe("idle"),
+      );
+    }),
+  ).toBe("");
+  expect((await f.load()).running).toBe(false);
+  expect(await f.start(f.switched)).toBe("");
+  // The agent is disabled throughout: the way out starts no run.
+  expect(await f.prompts()).toEqual([]);
+}, 25000);
+
+it("asks only for a fresh sessionEpoch when the lane is drained and idle", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await switchFixture(false, {});
+  const { sessionEpoch: _, ...lane } = f.switched.lanes
+    .coordinator as NonNullable<Config["lanes"][string]>;
+  const refusal = await f.start({
+    ...f.switched,
+    lanes: { coordinator: lane },
+  });
+  expect(refusal).toContain("fresh explicit sessionEpoch");
+  expect(refusal).toContain("coordinator");
+  expect(refusal).not.toContain("crewplane stop");
+  expect(await f.start(f.switched)).toBe("");
 }, 25000);
 
 it("reports why a launch failed even when its trace cannot be finished", async () => {
