@@ -3,17 +3,10 @@
   "priorBaseline": "4488b84",
   "version": "0.13.1",
   "cliVersion": "2.1.319",
-  "canonicalModels": [
-    "claude-opus-5-5"
-  ],
+  "canonicalModels": ["claude-opus-5-5"],
   "mode": "review",
   "permission": "readonly",
-  "tools": [
-    "Read",
-    "Grep",
-    "Glob",
-    "Bash"
-  ],
+  "tools": ["Read", "Grep", "Glob", "Bash"],
   "permissionDenials": [],
   "turns": 36,
   "durationMs": 358600,

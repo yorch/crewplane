@@ -10,6 +10,7 @@ import {
   type HarnessStream,
   harnessCommand,
   harnessKey,
+  safeModel,
   validateHarness,
   validFinal,
   validSessionId,
@@ -1109,4 +1110,26 @@ it("validates the optional lane passEnv list", () => {
     expect(() =>
       validateHarness(config, { ...lane, passEnv } as never),
     ).toThrow("Invalid passEnv");
+});
+
+it("withholds a model name that looks like a credential, not one that only contains the letters", () => {
+  for (const model of [
+    "openrouter/acme/task-large",
+    "mistral/tokenizer-v2",
+    "acme/secretary-1",
+    "anthropic/claude-opus-5-5",
+    "ask-anything",
+  ])
+    expect(safeModel(model)).toBe(model);
+  for (const model of [
+    "sk-private",
+    "openai/sk-abc123",
+    "provider:sk-abc123",
+    "my-token-abc",
+    "TOKEN",
+    "acme/secret",
+    "password_1",
+    "https://example.invalid/model",
+  ])
+    expect(safeModel(model)).toBeUndefined();
 });

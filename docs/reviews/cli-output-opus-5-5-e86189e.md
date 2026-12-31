@@ -20,6 +20,7 @@ stands: it is a hand-written state file used to exercise the instance-hold proje
 This review is read-only. Nothing was run or edited. Line numbers refer to HEAD `e86189e`, and "§" refers to sections of `.cli-output-corpus.md`.
 
 **Corpus caveats.**
+
 - The `setup --non-interactive` capture is empty and falls outside the code fence (corpus lines 815-818). The setup report shape therefore rests on source alone.
 - The §3 "instance-hold" `state.json` is synthetic: `pid: 1`, microsecond timestamps, no `generation`. That synthetic file is what exposed findings N3 and N4.
 
@@ -28,11 +29,13 @@ This review is read-only. Nothing was run or edited. Line numbers refer to HEAD 
 The CLI now has a written contract. Its rules are mostly true for the happy paths and plainly wrong in a few places that matter.
 
 **Biggest improvements:**
+
 - The two P0s are fixed. `agent list` now shows instance holds (§3: `instanceHeld: true`, lanes `held: true`, `LANE_HELD`). Help forms now parse.
 - `doctor` gives a real pass/fail (`ok`, `problems`, exit 2).
 - Errors now name the flag or value that was wrong.
 
 **What still makes it unsafe to rely on blindly:**
+
 - The contract's general rules (streams, closed enums, "0 is measured", key presence) are broken by commands the contract itself describes elsewhere.
 - Liveness still has two answers.
 
@@ -40,48 +43,48 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 
 ## 2. Prior findings disposition
 
-| # | Severity then | Status now | Evidence at HEAD |
-|---|---|---|---|
-| 1 | P0 | **Resolved** | `headless.ts:177`; §3 `agent list` shows `instanceHeld:true`, lanes held, `pauseKind:"operator"`; CONTRACTS:171-173 |
-| 2 | P0 | **Resolved** | `help.ts:28-47` uses explicit `true`; `help.test.ts:89-105` bans bare forms; §1 `pause --all` gives "--all requires a value". The test design is still weak: see N12 |
-| 3 | P1 | **Partial** | A contract exists (CONTRACTS:23-189), but version markers are still mixed and deferred (:180-182). §1: `init`/`doctor`/`migrate`/`recover` have `version`; `status`, `agent list`, `task list`, controls and `monitor` have none. No golden tests |
-| 4 | P1 | **Open** | Now documented as an exception (CONTRACTS:175), but `status.ts:171` still prints raw `state`, and `status` is allowed to headless lanes (`cli.ts:150-159`). Worse than before: see N2 |
-| 5 | P1 | **Open** | `status.ts:65,115-119`: PID probe, fixed 60 s, `dead`. `headless.ts:104-117`: no PID probe, `interval×2+5`, `stopped`/`draining`. Two vocabularies remain; see N4 |
-| 6 | P1 | **Partial** | 2/3/124 are documented (help.ts:78-80, CONTRACTS:50-65) and tested (`cli-usability.test.ts:182,191`). Still: exit 1 is overloaded (deferred :185); `{queued: verb}` (`control.ts:504`) vs `{outcome:"queued"}` (`:482,500`); the id is printed only after the wait (`:485-501`); N1 |
-| 7 | P1 | **Partial** | Banner moved to stderr (`watch.ts:388`). Event keys `at`/`messages` (`:289-294`) vs `--status` keys `checkedAt`/`messageCount`/`health` (`:369-380`), deferred. Poll error still unprefixed (`:308`) |
-| 8 | P1 | **Resolved** | No conflict markers in `docs/*.md`. No regression test (`tests/docs.test.ts` has no marker check) |
-| 9 | P1 | **Open** | §2: `configState:"unknown (runtime provenance unavailable)"`, `harness:"codex (configured); no session recorded"`, `configuredModel:"CLI default (unspecified)"`. Deferred only in part (:188-189); see N9 |
-| 10 | P2 | **Open** | §1: `status` is `{desired:null,state:null,view:null}`, `agent list` is `state:"not-started"`, `watchdog status` is `null`, `inbox` is `[]`. Deferred |
-| 11 | P2 | **Resolved (mostly)** | `shared.ts:104,111,113`, `cli.ts:249-258`, `control.ts:82-122` name the offender (§1). The generic fallback remains at `control.ts:123` |
-| 12 | P2 | **Open** | The "queuing … despite the release mismatch" advisory (`cli.ts:393-396`) is still printed before the control is decoded and validated (`control.ts:408-430`). An invalid verb under a mismatch still prints "queuing" and then an error |
-| 13 | P2 | **Partial** | Failure now writes stderr + JSON + exit 1 (`update.ts:22-33`). `unsupported`/disabled still exits 0, so `update && …` still proceeds |
-| 14 | P2 | **Open** | `init.ts:28` `running:false`; `doctor.ts:140` `servicesStarted:false`; `control.ts:482,498,504` `activation:false`. Deferred (:186-188) |
-| 15 | P2 | **Resolved** | `doctor.ts:115-119`; §1 exit 2 with `CONFIG_MISSING`; failures become entries rather than throws |
-| 16 | P2 | **Resolved** | `control.ts:65-71`; §1 `--cancel-active yes` gives "takes an explicit true (got yes)" |
-| 17 | P2 | **Partial** | `--controls` is in help (`help.ts:49-51`), and `dashboard` is not headless (`cli.ts:168-176`). The session and controls tokens still go to stdout (`dashboard.ts:33-39`) |
-| 18 | P2 | **Partial** | `inbox --limit/--since` and brief truncation added (`board/views.ts:66`). `agents board` and `task list` still return the whole message history (`commands/board.ts:19-25`) |
-| 19 | P2 | **Open** | `start` still prints `{lane,event,…}` NDJSON on stdout with no `at`, `runId` or version (`launch.ts:226-233`, `settle.ts:208-216`). The contract mentions only a stderr banner (:73); see N11 |
-| 20 | P3 | **Partial** | `watchdog start` now has a banner (`runner.ts:623`). `status` is still compact `JSON.stringify` with no indent, printing `null` (`runner.ts:591-594`) |
-| 21 | P3 | **Resolved (mostly)** | Per-command help exists (`help.ts:107-123`, `cli.ts:542-549`); `resolve` is listed once; monitor flags are listed. Still missing: `update --auto` (`update.ts:7`), `nudge --task` and `retry --confirm-cleanup --task` (`control.ts:47-49,108-110`) |
-| 22 | P3 | **Partial** | The no-change branch still omits `next` (`pin.ts:151-157`), deferred. The hints drift: `pin` says `configure --file PATH` (`pin.ts:171`), while `init` and `doctor` steer to `setup` (§1) |
+| #   | Severity then | Status now            | Evidence at HEAD                                                                                                                                                                                                                                                                    |
+| --- | ------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | P0            | **Resolved**          | `headless.ts:177`; §3 `agent list` shows `instanceHeld:true`, lanes held, `pauseKind:"operator"`; CONTRACTS:171-173                                                                                                                                                                 |
+| 2   | P0            | **Resolved**          | `help.ts:28-47` uses explicit `true`; `help.test.ts:89-105` bans bare forms; §1 `pause --all` gives "--all requires a value". The test design is still weak: see N12                                                                                                                |
+| 3   | P1            | **Partial**           | A contract exists (CONTRACTS:23-189), but version markers are still mixed and deferred (:180-182). §1: `init`/`doctor`/`migrate`/`recover` have `version`; `status`, `agent list`, `task list`, controls and `monitor` have none. No golden tests                                   |
+| 4   | P1            | **Open**              | Now documented as an exception (CONTRACTS:175), but `status.ts:171` still prints raw `state`, and `status` is allowed to headless lanes (`cli.ts:150-159`). Worse than before: see N2                                                                                               |
+| 5   | P1            | **Open**              | `status.ts:65,115-119`: PID probe, fixed 60 s, `dead`. `headless.ts:104-117`: no PID probe, `interval×2+5`, `stopped`/`draining`. Two vocabularies remain; see N4                                                                                                                   |
+| 6   | P1            | **Partial**           | 2/3/124 are documented (help.ts:78-80, CONTRACTS:50-65) and tested (`cli-usability.test.ts:182,191`). Still: exit 1 is overloaded (deferred :185); `{queued: verb}` (`control.ts:504`) vs `{outcome:"queued"}` (`:482,500`); the id is printed only after the wait (`:485-501`); N1 |
+| 7   | P1            | **Partial**           | Banner moved to stderr (`watch.ts:388`). Event keys `at`/`messages` (`:289-294`) vs `--status` keys `checkedAt`/`messageCount`/`health` (`:369-380`), deferred. Poll error still unprefixed (`:308`)                                                                                |
+| 8   | P1            | **Resolved**          | No conflict markers in `docs/*.md`. No regression test (`tests/docs.test.ts` has no marker check)                                                                                                                                                                                   |
+| 9   | P1            | **Open**              | §2: `configState:"unknown (runtime provenance unavailable)"`, `harness:"codex (configured); no session recorded"`, `configuredModel:"CLI default (unspecified)"`. Deferred only in part (:188-189); see N9                                                                          |
+| 10  | P2            | **Open**              | §1: `status` is `{desired:null,state:null,view:null}`, `agent list` is `state:"not-started"`, `watchdog status` is `null`, `inbox` is `[]`. Deferred                                                                                                                                |
+| 11  | P2            | **Resolved (mostly)** | `shared.ts:104,111,113`, `cli.ts:249-258`, `control.ts:82-122` name the offender (§1). The generic fallback remains at `control.ts:123`                                                                                                                                             |
+| 12  | P2            | **Open**              | The "queuing … despite the release mismatch" advisory (`cli.ts:393-396`) is still printed before the control is decoded and validated (`control.ts:408-430`). An invalid verb under a mismatch still prints "queuing" and then an error                                             |
+| 13  | P2            | **Partial**           | Failure now writes stderr + JSON + exit 1 (`update.ts:22-33`). `unsupported`/disabled still exits 0, so `update && …` still proceeds                                                                                                                                                |
+| 14  | P2            | **Open**              | `init.ts:28` `running:false`; `doctor.ts:140` `servicesStarted:false`; `control.ts:482,498,504` `activation:false`. Deferred (:186-188)                                                                                                                                             |
+| 15  | P2            | **Resolved**          | `doctor.ts:115-119`; §1 exit 2 with `CONFIG_MISSING`; failures become entries rather than throws                                                                                                                                                                                    |
+| 16  | P2            | **Resolved**          | `control.ts:65-71`; §1 `--cancel-active yes` gives "takes an explicit true (got yes)"                                                                                                                                                                                               |
+| 17  | P2            | **Partial**           | `--controls` is in help (`help.ts:49-51`), and `dashboard` is not headless (`cli.ts:168-176`). The session and controls tokens still go to stdout (`dashboard.ts:33-39`)                                                                                                            |
+| 18  | P2            | **Partial**           | `inbox --limit/--since` and brief truncation added (`board/views.ts:66`). `agents board` and `task list` still return the whole message history (`commands/board.ts:19-25`)                                                                                                         |
+| 19  | P2            | **Open**              | `start` still prints `{lane,event,…}` NDJSON on stdout with no `at`, `runId` or version (`launch.ts:226-233`, `settle.ts:208-216`). The contract mentions only a stderr banner (:73); see N11                                                                                       |
+| 20  | P3            | **Partial**           | `watchdog start` now has a banner (`runner.ts:623`). `status` is still compact `JSON.stringify` with no indent, printing `null` (`runner.ts:591-594`)                                                                                                                               |
+| 21  | P3            | **Resolved (mostly)** | Per-command help exists (`help.ts:107-123`, `cli.ts:542-549`); `resolve` is listed once; monitor flags are listed. Still missing: `update --auto` (`update.ts:7`), `nudge --task` and `retry --confirm-cleanup --task` (`control.ts:47-49,108-110`)                                 |
+| 22  | P3            | **Partial**           | The no-change branch still omits `next` (`pin.ts:151-157`), deferred. The hints drift: `pin` says `configure --file PATH` (`pin.ts:171`), while `init` and `doctor` steer to `setup` (§1)                                                                                           |
 
 ## 3. New findings
 
-| # | Sev | Finding | Evidence |
-|---|---|---|---|
-| N1 | P1 | Exit 3 and exit 124 print identical `--wait` documents; `outcome:"queued"` contradicts "stale" | §2 pause→124 vs stop/cancel/resolve/retry/nudge/rollout→3; `control.ts:479-483,500`; CONTRACTS:62-64 |
-| N2 | P1 | `status` gives headless lanes raw state: other lanes' operator nudges, run summaries, delivered notes, session ids | `cli.ts:150-159`; `status.ts:170-172`; `contracts.ts:34,83,170`; `supervisor/verbs.ts:344`; CONTRACTS:7,175,251 |
-| N3 | P1 | `status` prints a `state.json` that the safety reader rejects, exits 0, and calls it `running` | §3 stdout vs stderr; `shared.ts:52-59`; `status.ts:135-149`; `run-ownership.ts:383-386,407-415`; CONTRACTS:9,94 |
-| N4 | P2 | Unknown liveness (EPERM) is reported as `running`; `agent list` never probes the PID | `liveness.ts:112-113`; `status.ts:65,115`; `headless.ts:104-117`; §3 `pid:1`→`running`; CONTRACTS:9 |
-| N5 | P2 | The Streams rule ("a failing command writes nothing to stdout") has four undocumented exceptions | CONTRACTS:31-33 vs `doctor.ts:115`, `configure.ts:93-94`, `status.ts:142`, `control.ts:268-271,443` |
-| N6 | P2 | `status.unsupervisedRuns` is omitted when empty; `agent list` always has it | `status.ts:174`; §1-§3; CONTRACTS:84-87,247 |
-| N7 | P2 | `doctor.update` is undocumented and shows another release's stale cached error as current | §1/§2 `v0.5.0 … 404`, `2026-11-09`; `doctor.ts:79-126`; CONTRACTS:112-155 |
-| N8 | P2 | Headless-allowed `doctor`/`status` print the control directory path that children are "never" given | `doctor.ts:130,125`; `run-ownership.ts:413`; §1, §3 stderr; CONTRACTS:7 |
-| N9 | P2 | Prose in enum-like fields beyond the deferred list | `doctor.ts:94,131-133,137-138`; §2 `configuredModel`; CONTRACTS:45-47,188-189 |
-| N10 | P2 | `monitor --status` reports `0` counts for never-observed state | `watch.ts:375-376`; §1 `health:"not-started"`, `messageCount:0`; CONTRACTS:45 |
-| N11 | P2 | `start` stdout NDJSON is outside the contract | `launch.ts:226-233`; `settle.ts:208-216`; CONTRACTS:35-38,73 |
-| N12 | P2 | The help-parity test bypasses the CLI parser; help omits accepted flags | `help.test.ts:11-86`; `control.ts:41-80`; `help.ts:32-36`; CONTRACTS:27-28 |
-| N13 | P3 | The `migrate` report (17 keys) is undocumented, unlike `recover` | §1; `commands/migrate.ts:56-83`; CONTRACTS:107-110 (recover only) |
+| #   | Sev | Finding                                                                                                            | Evidence                                                                                                        |
+| --- | --- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| N1  | P1  | Exit 3 and exit 124 print identical `--wait` documents; `outcome:"queued"` contradicts "stale"                     | §2 pause→124 vs stop/cancel/resolve/retry/nudge/rollout→3; `control.ts:479-483,500`; CONTRACTS:62-64            |
+| N2  | P1  | `status` gives headless lanes raw state: other lanes' operator nudges, run summaries, delivered notes, session ids | `cli.ts:150-159`; `status.ts:170-172`; `contracts.ts:34,83,170`; `supervisor/verbs.ts:344`; CONTRACTS:7,175,251 |
+| N3  | P1  | `status` prints a `state.json` that the safety reader rejects, exits 0, and calls it `running`                     | §3 stdout vs stderr; `shared.ts:52-59`; `status.ts:135-149`; `run-ownership.ts:383-386,407-415`; CONTRACTS:9,94 |
+| N4  | P2  | Unknown liveness (EPERM) is reported as `running`; `agent list` never probes the PID                               | `liveness.ts:112-113`; `status.ts:65,115`; `headless.ts:104-117`; §3 `pid:1`→`running`; CONTRACTS:9             |
+| N5  | P2  | The Streams rule ("a failing command writes nothing to stdout") has four undocumented exceptions                   | CONTRACTS:31-33 vs `doctor.ts:115`, `configure.ts:93-94`, `status.ts:142`, `control.ts:268-271,443`             |
+| N6  | P2  | `status.unsupervisedRuns` is omitted when empty; `agent list` always has it                                        | `status.ts:174`; §1-§3; CONTRACTS:84-87,247                                                                     |
+| N7  | P2  | `doctor.update` is undocumented and shows another release's stale cached error as current                          | §1/§2 `v0.5.0 … 404`, `2026-11-09`; `doctor.ts:79-126`; CONTRACTS:112-155                                       |
+| N8  | P2  | Headless-allowed `doctor`/`status` print the control directory path that children are "never" given                | `doctor.ts:130,125`; `run-ownership.ts:413`; §1, §3 stderr; CONTRACTS:7                                         |
+| N9  | P2  | Prose in enum-like fields beyond the deferred list                                                                 | `doctor.ts:94,131-133,137-138`; §2 `configuredModel`; CONTRACTS:45-47,188-189                                   |
+| N10 | P2  | `monitor --status` reports `0` counts for never-observed state                                                     | `watch.ts:375-376`; §1 `health:"not-started"`, `messageCount:0`; CONTRACTS:45                                   |
+| N11 | P2  | `start` stdout NDJSON is outside the contract                                                                      | `launch.ts:226-233`; `settle.ts:208-216`; CONTRACTS:35-38,73                                                    |
+| N12 | P2  | The help-parity test bypasses the CLI parser; help omits accepted flags                                            | `help.test.ts:11-86`; `control.ts:41-80`; `help.ts:32-36`; CONTRACTS:27-28                                      |
+| N13 | P3  | The `migrate` report (17 keys) is undocumented, unlike `recover`                                                   | §1; `commands/migrate.ts:56-83`; CONTRACTS:107-110 (recover only)                                               |
 
 ## 4. Detail
 
@@ -90,6 +93,7 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 **What the consumer sees.** `pause --lane A --wait 1` exits 124. `stop --wait 1` exits 3. Both print `{"id":…, "outcome":"queued", "activation":false}`.
 
 **Why it is wrong.**
+
 - For `stop` and `cancel`, exit 3 means the command will be recorded `stale` at the next start (`supervisor/commands.ts:116-128,174`). Nothing will ever stop.
 - The document still says `queued`. It has no `code`, and nothing says no supervisor is running.
 - `cmd --wait 5 | jq .outcome` without `pipefail` reports "queued" for a halt that is dead on arrival. Only stderr prose ("nothing to stop") says otherwise.
@@ -101,10 +105,12 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 ### N2 (P1): `status` hands raw state to headless lanes
 
 **What the consumer sees.**
+
 - `status` is on the headless allowlist (`cli.ts:155`).
 - `state` is the raw file (`status.ts:171`). It includes `notices[lane]`, which holds operator nudge texts (`verbs.ts:344`). It also includes each record's `summary`, `deliveredNotes`, `lastSessionReset.note`, `sessionId`, `cwd` and `failureLog` (`contracts.ts:25-83,170`).
 
 **Why it is wrong.**
+
 - Lane B can read imperative operator text written for lane A. That text could be mistaken for an instruction addressed to B.
 - The dashboard contract says the decision summary is "the only run summary the dashboard forwards" (CONTRACTS:251).
 - The privacy exception (:175) is justified as operator recovery evidence. It never mentions that agents can read it.
@@ -118,6 +124,7 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 **What the consumer sees (§3).** stdout shows a full `state` with `view.supervisor.observed:"running"`, exit 0. stderr says "`…/state.json` cannot be read, so an agent that an older release started would not be listed".
 
 **Why it is wrong.**
+
 - `status` reads through `optional()` (`shared.ts:52-59`). That is a plain `readFile`: it follows symlinks and does no owner, mode or shape check.
 - The liveness and safety path uses `readPrivateJson` + `validState` (`run-ownership.ts:383-386`).
 - CONTRACTS:9 says private state files are read through the shared helpers. CONTRACTS:94 says a damaged `state.json` means exit 1.
@@ -130,6 +137,7 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 ### N4 (P2): unknown liveness is reported as `running`
 
 **What the consumer sees.**
+
 - `isProcessAlive` returns true for EPERM (`liveness.ts:112-113`), so `status` reports a PID it cannot signal (§3 `pid:1`) as `observed:"running"`.
 - `agent list` never probes the PID at all (`headless.ts:109-117`).
 
@@ -142,6 +150,7 @@ The CLI now has a written contract. Its rules are mostly true for the happy path
 ### N5 (P2): the Streams rule overclaims
 
 CONTRACTS:31-33 allows stdout on failure only for `update` and `--wait`. Four other cases also write stdout on failure:
+
 - `doctor` exit 2 (`doctor.ts:115`)
 - `setup` exit 2 (`configure.ts:93-94`)
 - `status` exit 1 with a report (`status.ts:142`; CONTRACTS:94)
@@ -164,6 +173,7 @@ A consumer following the rule throws away `doctor`'s problem list.
 **What the consumer sees.** A 0.13.1 non-release build shows `error: "…v0.5.0…sha256 (HTTP 404)"` from `2026-11-09` (§1, §2).
 
 **Why it is wrong.**
+
 - The block is read verbatim from the user-wide cache (`doctor.ts:83,121-126`), with no record of which release wrote it.
 - It never affects `ok`.
 - It appears nowhere in the doctor section of the contract (:112-155).
@@ -183,6 +193,7 @@ A consumer following the rule throws away `doctor`'s problem list.
 ### N9 (P2): prose in fields the contract calls closed enums
 
 CONTRACTS:45-47 says enum-like fields use closed values. These do not, and they are not on the deferred list:
+
 - `doctor.legacyLayout` is `"present: run \`crewplane migrate\` …"` (`doctor.ts:131-133`).
 - `doctor.globalInstructions` repeats the warning's prose (`:137-138`; §1).
 - `update.retainedReleases` becomes `"(unavailable: …)"` (`:94`).

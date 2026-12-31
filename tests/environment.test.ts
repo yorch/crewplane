@@ -228,6 +228,26 @@ it("forwards only the base, the harness's provider variables and explicit passEn
     if (name !== "SSH_AUTH_SOCK" && name !== "AWS_ACCESS_KEY_ID")
       expect(opted[name]).toBeUndefined();
 });
+it("forwards the lower-case proxy variables, which some tools read exclusively", () => {
+  const input = {
+    PATH: "/tools",
+    http_proxy: "http://proxy.invalid:1",
+    https_proxy: "http://proxy.invalid:2",
+    all_proxy: "socks5://proxy.invalid:3",
+    no_proxy: "localhost",
+    HTTPS_PROXY: "http://proxy.invalid:4",
+    npm_config_proxy: "http://proxy.invalid:5",
+  };
+  for (const harness of ["codex", "claude", "opencode", "pi"])
+    expect(harnessEnvironment(harness, { input, platform: "linux" })).toEqual({
+      PATH: "/tools",
+      http_proxy: "http://proxy.invalid:1",
+      https_proxy: "http://proxy.invalid:2",
+      all_proxy: "socks5://proxy.invalid:3",
+      no_proxy: "localhost",
+      HTTPS_PROXY: "http://proxy.invalid:4",
+    });
+});
 it("derives a Pi or OpenCode provider key from the configured provider only", () => {
   const input = {
     ...common,

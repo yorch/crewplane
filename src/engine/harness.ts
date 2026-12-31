@@ -63,7 +63,11 @@ const openCodeModelId =
 export const safeModel = (value: unknown) =>
   typeof value === "string" &&
   /^[A-Za-z0-9_./:#[\]-]{1,120}$/.test(value) &&
-  !/(sk-|token|secret|password|https?:)/i.test(value)
+  // What a pasted credential looks like, not any name that contains the
+  // letters: `task-large` and `tokenizer-v2` are models.
+  !/(?:^|[/:#])sk-|(?:^|[^a-z0-9])(?:token|secret|password)(?:[^a-z0-9]|$)|https?:/i.test(
+    value,
+  )
     ? value
     : undefined;
 
