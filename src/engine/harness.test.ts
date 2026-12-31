@@ -1,4 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -10,6 +17,8 @@ import {
   type HarnessStream,
   harnessCommand,
   harnessKey,
+  instructionFileProblem,
+  readInstructionFile,
   safeModel,
   validateHarness,
   validFinal,
@@ -1132,4 +1141,32 @@ it("withholds a model name that looks like a credential, not one that only conta
     "https://example.invalid/model",
   ])
     expect(safeModel(model)).toBeUndefined();
+});
+
+it("reads an instruction file whose name starts with two dots but refuses links out of the project", async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "crewplane-dots-")));
+  const root = join(base, "project");
+  try {
+    mkdirSync(join(root, "..notes"), { recursive: true });
+    mkdirSync(join(base, "..sibling"));
+    writeFileSync(join(root, "..notes/x.md"), "inside");
+    writeFileSync(join(root, "..x.md"), "inside");
+    writeFileSync(join(base, "outside.md"), "outside");
+    writeFileSync(join(base, "..sibling/x.md"), "outside");
+    symlinkSync(join(base, "outside.md"), join(root, "file-link.md"));
+    symlinkSync(join(base, "..sibling"), join(root, "dir-link"));
+    symlinkSync(base, join(root, "parent-link"));
+    for (const path of ["..notes/x.md", "..x.md"]) {
+      expect(await readInstructionFile(root, path)).toBe("inside");
+      expect(instructionFileProblem(root, path)).toBeNull();
+    }
+    for (const path of ["file-link.md", "dir-link/x.md", "parent-link"]) {
+      await expect(readInstructionFile(root, path)).rejects.toThrow(
+        "escapes the project root",
+      );
+      expect(instructionFileProblem(root, path)).not.toBeNull();
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

@@ -13,7 +13,7 @@ import { validateConfig } from "./supervisor/config.ts";
 import type { Board, ServeOptions, Supervisor } from "./supervisor/context.ts";
 import { causeOf } from "./supervisor/git.ts";
 import { drainAfterFault, runLoop } from "./supervisor/loop.ts";
-import { readState, startUp } from "./supervisor/startup.ts";
+import { assertSwitches, readState, startUp } from "./supervisor/startup.ts";
 import { save } from "./supervisor/state.ts";
 import { acquireSupervisor } from "./supervisor-lease.ts";
 
@@ -94,6 +94,7 @@ export async function serve(
   let adopted: ReturnType<typeof readState>;
   try {
     adopted = readState(directory, statePath, probe);
+    assertSwitches(directory, config, adopted.state);
   } catch (error) {
     await unregister();
     await release();

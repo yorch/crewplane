@@ -13,6 +13,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { durableMkdir } from "./io.ts";
 import { isOwnerAlive, ownIdentity } from "./liveness.ts";
+import { printablePath } from "./project.ts";
 
 interface Owner {
   pid: number;
@@ -104,12 +105,17 @@ export async function withProcessLock<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   path = resolve(path);
+  // Callers pass resolved paths, so an operator's own symlinks (HOME, a state
+  // base, the project) never get here: one that does appeared afterwards, and
+  // following it could move the lock away from where others look for it.
   let current = "/";
   for (const part of dirname(path).split("/").filter(Boolean)) {
     current = join(current, part);
     try {
       if ((await lstat(current)).isSymbolicLink())
-        throw Error("Unsafe lock ancestor");
+        throw Error(
+          `Unsafe lock ancestor: ${printablePath(current)} is a symbolic link that appeared while this command was running, so the lock is refused. If you put the link there, stop every Crewplane process of this project and run the command again; if not, find out what created it first`,
+        );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }

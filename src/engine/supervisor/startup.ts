@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../../../package.json" with { type: "json" };
-import type { Lane, RecordState, State } from "../../contracts.ts";
+import type { Config, Lane, RecordState, State } from "../../contracts.ts";
 import { durableMkdir, publishJson } from "../../io.ts";
 import type { probeProcess } from "../../liveness.ts";
 import { invalidPrivateState, readPrivateJson } from "../../private-json.ts";
@@ -69,8 +69,16 @@ export function readState(
   return { state, endedRuns };
 }
 
-/** Pauses what was running before: a person retries it. */
-function adoptRecords({ config, state }: Supervisor) {
+/**
+ * Refuses a harness or session switch of a lane that was not drained. Part of
+ * the checks before anything is written: a refusal that saved the state would
+ * clear the `running` a crash left, and the next start would accept the switch.
+ */
+export function assertSwitches(
+  directory: string,
+  config: Config,
+  state: State,
+) {
   const latest = new Map<Lane, RecordState>();
   for (const r of Object.values(state.records).sort((a, b) =>
     (a.startedAt ?? "").localeCompare(b.startedAt ?? ""),
@@ -78,8 +86,29 @@ function adoptRecords({ config, state }: Supervisor) {
     latest.set(r.lane, r);
   for (const [lane, prior] of latest) {
     const configured = config.lanes[lane];
-    if (configured) assertSwitch(configured, prior, state.running);
+    if (!configured) continue;
+    try {
+      assertSwitch(configured, prior, state.running);
+    } catch (error) {
+      throw new Error(
+        `Agent ${lane}: ${(error as Error).message}. ${switchAdvice(directory, prior, state.running)}`,
+      );
+    }
   }
+}
+
+/** The way on from a refused switch; `configure` is refused after a crash. */
+function switchAdvice(directory: string, prior: RecordState, crashed: boolean) {
+  if (!crashed && prior.status === "idle" && !prior.pid)
+    return "It is drained and idle: give it a `sessionEpoch` it has not used before";
+  const epoch = prior.sessionEpoch
+    ? `sessionEpoch ${JSON.stringify(prior.sessionEpoch)}`
+    : "no sessionEpoch";
+  return `${crashed ? "The last supervisor did not stop cleanly" : `Its last run is ${prior.status}, not idle`}. Edit ${join(directory, "config.json")} to give it back harness ${JSON.stringify(prior.harness ?? "codex")} and ${epoch}, with the settings of that harness (\`enabled\` false starts no run). Then run \`crewplane start\`, clear its pauses with \`crewplane retry\`, \`resolve\` or \`resume\`, and run \`crewplane stop\`. After that, switch with a fresh sessionEpoch`;
+}
+
+/** Pauses what was running before: a person retries it. */
+function adoptRecords({ config, state }: Supervisor) {
   for (const record of Object.values(state.records)) {
     returnNotes(state, record);
     if (record.status !== "running" && !record.pid && !record.processGroupId)
