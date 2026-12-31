@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.3](https://github.com/yorch/crewplane/compare/v0.13.2...v0.13.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* keep refusing undrained harness switches and four smaller review bugs ([#65](https://github.com/yorch/crewplane/issues/65)) ([498efa5](https://github.com/yorch/crewplane/commit/498efa5584f3ee83fc02223a20ef701db160c374))
+
 ## [0.13.2](https://github.com/yorch/crewplane/compare/v0.13.1...v0.13.2) (2026-12-31)
 
 
