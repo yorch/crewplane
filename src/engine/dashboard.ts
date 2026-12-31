@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { dashboardInput, plannedTasks, snapshot } from "../board.ts";
 import {
@@ -137,6 +137,18 @@ const tokenMatches = (given: unknown, expected: string) => {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 };
+/**
+ * Answers a failed request with a 503. Once a response has begun that is no
+ * longer possible (a second `writeHead` throws): an unfinished one is then cut
+ * off, never ended, so that the client cannot take it for a complete answer.
+ */
+function sendFailure(response: ServerResponse, body: unknown) {
+  if (!response.headersSent)
+    response
+      .writeHead(503, { "Content-Type": "application/json" })
+      .end(JSON.stringify(body));
+  else if (!response.writableEnded) response.destroy();
+}
 /** Fresh per-launch secret for dashboard read access. */
 export const newSessionToken = () => randomBytes(32).toString("base64url");
 const storeOf = async (root: string) =>
@@ -547,15 +559,10 @@ export function createDashboard(
         guard.remember(id, print, result);
         return reply(200, result);
       } catch (error) {
-        if (!response.headersSent)
-          response.writeHead(503, { "Content-Type": "application/json" });
-        if (!response.writableEnded)
-          response.end(
-            JSON.stringify({
-              error: queueFailure(error),
-              code: "QUEUE_FAILED",
-            }),
-          );
+        sendFailure(response, {
+          error: queueFailure(error),
+          code: "QUEUE_FAILED",
+        });
       }
       return;
     }
@@ -1019,9 +1026,7 @@ export function createDashboard(
       response.setHeader("Content-Type", `${route.type}; charset=utf-8`);
       response.end(embeddedAssets[route.name]);
     } catch (error) {
-      response
-        .writeHead(503, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ error: unreadable(error) }));
+      sendFailure(response, { error: unreadable(error) });
     }
   });
   // Event streams never end on their own: close them with the server, then
