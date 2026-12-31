@@ -198,6 +198,24 @@ it("refuses project documents that escape the root, are special files or exceed 
   }
 });
 
+it("reads project documents in a folder whose name starts with two dots", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "crewplane-dots-")));
+  try {
+    execFileSync("git", ["init", "-q", "--initial-branch=main"], { cwd: root });
+    mkdirSync(join(root, "..cards"));
+    writeFileSync(
+      join(root, "crewplane.json"),
+      JSON.stringify({ version: 1, tasksPath: "..cards" }),
+    );
+    writeFileSync(join(root, "..cards/OK.md"), "# Inside\n");
+    const view = await snapshot(root);
+    expect(view.documentProblems).toEqual([]);
+    expect(view.tasks.find((task) => task.id === "OK")?.title).toBe("Inside");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("does not fail the board snapshot for a symlinked-out or oversized status document", async () => {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "crewplane-status-bad-")),

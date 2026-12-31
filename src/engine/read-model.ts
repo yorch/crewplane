@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import { open, readdir, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { Board, LiveTask } from "../contracts.ts";
 import { checkControlDirectory, controlDirectory } from "../control.ts";
 import { gitEnvironment } from "../environment.ts";
@@ -39,7 +39,8 @@ const projectReadLimit = 1024 * 1024;
 async function readProjectFile(root: string, path: string): Promise<string> {
   const real = await realpath(join(root, path));
   const within = relative(await realpath(root), real);
-  if (within.startsWith("..") || isAbsolute(within))
+  // Only a whole ".." segment leaves the root; "..notes" is an ordinary name.
+  if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within))
     throw new Error("Project document escapes the project root");
   const handle = await open(
     real,

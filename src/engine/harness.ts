@@ -178,7 +178,12 @@ const resolveInstruction = (root: string, rel: string) => {
   const base = realpathSync(root);
   const target = realpathSync(join(base, rel));
   const contained = relative(base, target);
-  if (contained.startsWith("..") || isAbsolute(contained))
+  // Only a whole ".." segment leaves the root; "..notes" is an ordinary name.
+  if (
+    contained === ".." ||
+    contained.startsWith(`..${sep}`) ||
+    isAbsolute(contained)
+  )
     throw new Error("Instruction file escapes the project root");
   if (
     contained
