@@ -2,12 +2,14 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
+  mkdir,
   mkdtemp,
   open,
   readdir,
   readFile,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -185,3 +187,32 @@ it("names the recovery file that a crash left behind", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+it("refuses a symlinked ancestor, names it without control characters and writes nothing through it", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "process-lock-"));
+  const target = join(root, "target");
+  const link = join(root, "planted\u001b[31m\nlink");
+  try {
+    await mkdir(target);
+    await symlink(target, link);
+    let ran = false;
+    const error = await withProcessLock(
+      join(link, "store", "lock"),
+      async () => {
+        ran = true;
+      },
+    ).then(
+      () => null,
+      (reason: Error) => reason,
+    );
+    expect(ran).toBe(false);
+    expect(await readdir(target)).toEqual([]);
+    expect(error?.message).toContain(
+      `Unsafe lock ancestor: ${join(root, "planted?[31m?link")} is a symbolic link`,
+    );
+    expect(error?.message).toContain("run the command again");
+    expect(error?.message).not.toMatch(/\p{Cc}/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

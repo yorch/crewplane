@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,7 +7,8 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { main } from "../src/engine/agents.ts";
 import {
@@ -16,6 +17,7 @@ import {
   supervisorGitEnvironment,
   validPassEnvName,
 } from "../src/environment.ts";
+import { withProcessLock } from "../src/process-lock.ts";
 import { discoverProject, validId } from "../src/project.ts";
 
 it("does not accept agent names that collide with prototype-backed runtime dictionaries", () => {
@@ -164,6 +166,76 @@ it("canonicalizes trailing separators and symlinked ancestors for shared stores 
     rmSync(parent, { recursive: true, force: true });
   }
 });
+
+it("runs every locking command through a symlinked project, home, state base or store, on one shared lock", async () => {
+  const parent = realpathSync(
+    mkdtempSync(join(tmpdir(), "crewplane-symlinked-")),
+  );
+  const actual = join(parent, "actual"),
+    alias = join(parent, "alias");
+  const previous = process.env.CREWPLANE_COORD_DIR;
+  try {
+    for (const name of ["project", "home"])
+      mkdirSync(join(actual, name), { recursive: true });
+    symlinkSync(actual, alias, "dir");
+    execFileSync("git", ["init", "-q"], {
+      cwd: join(actual, "project"),
+      env: gitEnvironment(),
+      stdio: "pipe",
+    });
+    const send = "send --agent coordinator --to all --kind update --text Hi";
+    const base = {
+      ...process.env,
+      HOME: join(alias, "home"),
+      XDG_STATE_HOME: "",
+      CREWPLANE_STATE_DIR: "",
+      CREWPLANE_COORD_DIR: "",
+      CREWPLANE_NO_AUTO_UPDATE: "1",
+    };
+    for (const env of [
+      base,
+      { ...base, XDG_STATE_HOME: join(alias, "xdg") },
+      { ...base, CREWPLANE_STATE_DIR: join(alias, "state") },
+      { ...base, CREWPLANE_COORD_DIR: join(alias, "store") },
+    ])
+      for (const command of [
+        `agents ${send}`,
+        "evidence list",
+        "watchdog once",
+      ]) {
+        const done = spawnSync(
+          "bun",
+          [
+            resolve("src/cli.ts"),
+            "--project",
+            join(alias, "project"),
+            ...command.split(" "),
+          ],
+          { env, encoding: "utf8", timeout: 30000 },
+        );
+        expect(done.status, `${command}: ${done.stderr}`).toBe(0);
+      }
+    // The lock taken by the real path holds back a command by the other one.
+    delete process.env.CREWPLANE_COORD_DIR;
+    let settled = false;
+    let sent: Promise<unknown> = Promise.resolve();
+    await withProcessLock(
+      join(actual, "project/.crewplane-state/board-mutation.lock"),
+      async () => {
+        sent = main(send.split(" "), join(alias, "project")).finally(() => {
+          settled = true;
+        });
+        await delay(500);
+        expect(settled).toBe(false);
+      },
+    );
+    await expect(sent).resolves.toMatchObject({ kind: "update" });
+  } finally {
+    if (previous === undefined) delete process.env.CREWPLANE_COORD_DIR;
+    else process.env.CREWPLANE_COORD_DIR = previous;
+    rmSync(parent, { recursive: true, force: true });
+  }
+}, 60000);
 
 const secrets = {
   GITHUB_TOKEN: "synthetic",
