@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/yorch/crewplane/compare/v0.13.1...v0.13.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* forward lower-case proxy variables to agents and keep model names that only resemble credentials ([#63](https://github.com/yorch/crewplane/issues/63)) ([9880ebb](https://github.com/yorch/crewplane/commit/9880ebb83c3e26f911a1a704326d558fa2c92b21))
+
 ## [0.13.1](https://github.com/yorch/crewplane/compare/v0.13.0...v0.13.1) (2026-12-24)
 
 
